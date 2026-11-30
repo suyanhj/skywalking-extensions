@@ -2,6 +2,13 @@
 package io.github.suyanhj.skywalking.event;
 
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.CountDownLatch;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.scheduling.annotation.EnableAsync;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -43,6 +50,8 @@ public final class AgentSmoke {
         async();
         failure();
         transactional();
+        annotatedAsync();
+        filterFrameworkEvents();
         System.out.println("Spring Event Agent smoke test passed");
         // The official Agent starts background services; the smoke process is disposable.
         System.exit(0);
@@ -115,6 +124,7 @@ public final class AgentSmoke {
         int before;
         int rollback;
         int completion;
+        int checkedCallbacks;
         String operation;
         String trace;
 
@@ -146,6 +156,7 @@ public final class AgentSmoke {
         private void checkCallback(String method) {
             check(("SpringEvent/transactional/process/" + TransactionProbe.class.getName() + "#" + method)
                 .equals(ContextManager.activeSpan().getOperationName()), "callback span missing: " + method);
+            checkedCallbacks++;
         }
     }
 
@@ -190,6 +201,7 @@ public final class AgentSmoke {
                         TransactionSynchronizationManager.getSynchronizations(), TransactionSynchronization.STATUS_ROLLED_BACK);
                     check(probe.calls == 1 && probe.before == 1 && probe.rollback == 1 && probe.completion == 2,
                         "rollback callbacks");
+                    check(probe.checkedCallbacks == 4, "not all phase callback spans were validated");
                 } finally {
                     TransactionSynchronizationManager.clearSynchronization();
                     TransactionSynchronizationManager.setActualTransactionActive(false);
@@ -198,6 +210,70 @@ public final class AgentSmoke {
                 ContextManager.stopSpan();
             }
             check(!ContextManager.isActive(), "transaction callback context leaked");
+        }
+    }
+
+    public static class AsyncProbe {
+        static final CountDownLatch done = new CountDownLatch(1);
+        static volatile String trace;
+        static volatile Thread thread;
+
+        @Async("smokeExecutor")
+        @EventListener
+        public void receive(TestEvent event) {
+            thread = Thread.currentThread();
+            trace = ContextManager.getGlobalTraceId();
+            done.countDown();
+        }
+    }
+
+    @Configuration
+    @EnableAsync
+    public static class AsyncConfig {
+        @Bean
+        public ThreadPoolTaskExecutor smokeExecutor() {
+            ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
+            pool.setThreadNamePrefix("AsyncEventSmoke-");
+            pool.setCorePoolSize(1);
+            pool.setMaxPoolSize(1);
+            return pool;
+        }
+
+        @Bean
+        public AsyncProbe asyncProbe() {
+            return new AsyncProbe();
+        }
+    }
+
+    private static void annotatedAsync() throws Exception {
+        try (AnnotationConfigApplicationContext app = new AnnotationConfigApplicationContext(AsyncConfig.class)) {
+            ContextManager.createLocalSpan("smoke/annotated-async");
+            try {
+                String trace = ContextManager.getGlobalTraceId();
+                app.publishEvent(new TestEvent());
+                check(AsyncProbe.done.await(10, TimeUnit.SECONDS), "annotated async listener not executed");
+                check(AsyncProbe.thread != Thread.currentThread(), "annotated listener not async");
+                check(trace.equals(AsyncProbe.trace), "official async propagation failed: " + AsyncProbe.trace);
+                check("smoke/annotated-async".equals(ContextManager.activeSpan().getOperationName()), "async parent lost");
+            } finally {
+                ContextManager.stopSpan();
+            }
+        }
+    }
+
+    private static void filterFrameworkEvents() {
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        AtomicReference<String> observed = new AtomicReference<>();
+        bus.addApplicationListener((ApplicationListener<ApplicationEvent>) event ->
+            observed.set(ContextManager.activeSpan().getOperationName()));
+        try (AnnotationConfigApplicationContext source = new AnnotationConfigApplicationContext()) {
+            ContextManager.createLocalSpan("smoke/filter");
+            try {
+                bus.multicastEvent(new org.springframework.context.event.ContextRefreshedEvent(source));
+                check("smoke/filter".equals(observed.get()), "framework event should be excluded");
+            } finally {
+                ContextManager.stopSpan();
+            }
         }
     }
 

@@ -12,14 +12,19 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
     @Override
     public void beforeMethod(EnhancedInstance instance, Method method, Object[] args,
                              Class<?>[] types, MethodInvocationContext context) {
+        if (!EventPluginConfig.Plugin.Springevent.ACTIVE) return;
         boolean dispatch = "multicastEvent".equals(method.getName());
+        if (dispatch && !EventPluginConfig.Plugin.Springevent.TRACE_PUBLISH) return;
         boolean transactionCallback = "processEvent".equals(method.getName());
         if (transactionCallback && !EventMetadata.transactional(instance)) {
             return; // Ordinary @EventListener already has a multicaster listener span.
         }
         Object listenerObject = transactionCallback ? instance : dispatch ? null : args[0];
         boolean transactional = EventMetadata.transactional(listenerObject);
+        if (transactional && !EventPluginConfig.Plugin.Springevent.TRACE_TRANSACTIONAL) return;
+        if (!dispatch && !transactional && !EventPluginConfig.Plugin.Springevent.TRACE_LISTENER) return;
         String event = EventMetadata.eventType(args[dispatch || transactionCallback ? 0 : 1]);
+        if (!EventPluginConfig.accepts(event)) return;
         String listener = listenerObject == null ? null : EventMetadata.listener(listenerObject);
         String operation = dispatch ? "SpringEvent/publish/" + event
             : transactionCallback ? "SpringEvent/transactional/process/" + listener

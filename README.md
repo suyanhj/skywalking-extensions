@@ -32,6 +32,21 @@ Copy the matching JAR from `plugins/spring-event/target/` into the official Agen
 
 Targets Spring 5.2–6.2's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Legacy (5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
 
+### Event configuration
+
+Optional settings in the Agent's agent.config (or -Dskywalking.<key>=<value>):
+
+```properties
+plugin.springevent.active=true
+plugin.springevent.trace_publish=true
+plugin.springevent.trace_listener=true
+plugin.springevent.trace_transactional=true
+plugin.springevent.include_packages=
+plugin.springevent.exclude_packages=org.springframework.
+```
+
+The package filter applies to the resolved event/payload class name; exclusions win. Framework lifecycle events are excluded by default. Empty exclude value removes that default. Restart to apply. To use environment variables, add e.g. `plugin.springevent.include_packages=${SW_EXTENSION_EVENT_INCLUDE:}` to agent.config. The plugin does not add separate async propagation or promise the actual business-method execution time for @Async; the official plugins handle async context.
+
 ## Manual test demo
 
 See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then run `bash demo/run.sh` to exercise events, executor load and repeated spans in your own OAP. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
