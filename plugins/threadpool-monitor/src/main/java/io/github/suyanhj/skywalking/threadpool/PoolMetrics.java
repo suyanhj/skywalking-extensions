@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.ToDoubleFunction;
 import org.apache.skywalking.apm.agent.core.meter.Counter;
+import org.apache.skywalking.apm.agent.core.meter.CounterMode;
 import org.apache.skywalking.apm.agent.core.meter.Histogram;
 import org.apache.skywalking.apm.agent.core.meter.MeterFactory;
 
@@ -74,7 +75,7 @@ final class PoolMetrics {
     }
 
     private static Counter counter(String metric, String name) {
-        return MeterFactory.counter(metric).tag("pool_name", name).mode(Counter.Mode.RATE).build();
+        return MeterFactory.counter(metric).tag("pool_name", name).mode(CounterMode.RATE).build();
     }
 
     private static Histogram histogram(String metric, String name) {
