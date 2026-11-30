@@ -15,7 +15,11 @@ See [design and acceptance criteria](docs/design.md).
 Requirements: JDK 8+, stable Maven 3.9.0 or newer, Bash, curl, tar and sha512sum. The build script checks Maven before any Agent or dependency download; install or upgrade Maven manually if the check fails.
 
 ```bash
-bash scripts/build.sh
+bash scripts/build.sh                                # all three JARs
+bash scripts/build.sh -pl plugins/spring-event       # Spring Event only
+bash scripts/build.sh -pl plugins/threadpool-monitor # ThreadPool only
+bash scripts/build.sh -pl demo                       # Demo only
+bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # both plugins
 # Test an upgrade without changing the default:
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 ```
@@ -34,13 +38,13 @@ Targets Spring 5.x through the latest stable Spring Framework standard SimpleApp
 
 ## Configuration
 
-Append [config/agent.config](config/agent.config) once to the official Agent's configuration when building an image:
+Append missing plugin configuration to the official Agent's configuration using [config/agent.config](config/agent.config):
 
 ```bash
-cat config/agent.config >> /opt/skywalking-agent/config/agent.config
+bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
 ```
 
-The template contains only extension settings with official-style environment placeholders. Install the matching plugin JARs in plugins/ and enable the official async propagation plugin as needed. Both extensions are on by default; no application config is needed. Restart to apply.
+Each plugin's existing active property (including false) skips its entire configuration block; otherwise only missing keys are appended. Existing values are never replaced. To adopt new settings for an already configured plugin, add the desired keys manually from the template. The template contains only extension settings with official-style environment placeholders. Install the matching plugin JARs in plugins/ and enable the official async propagation plugin as needed. Both extensions are on by default; no application config is needed. Restart to apply.
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
@@ -70,7 +74,7 @@ bash scripts/build.sh -DskipTests
 bash scripts/start.sh
 ```
 
-`start.sh` reuses the built Demo, matching plugin JARs and Agent distribution without running Maven. Use `bash demo/run.sh` for build + start in one command. Export the same `SW_AGENT_VERSION` and `SW_AGENT_HOME` for both commands when overriding the defaults. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
+`start.sh` reuses the built Demo, matching plugin JARs and Agent distribution without running Maven. Export the same `SW_AGENT_VERSION` and `SW_AGENT_HOME` for both commands when overriding the defaults. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
 
 ## Framework versions
 
@@ -84,7 +88,7 @@ bash scripts/smoke-test.sh
 
 Use a supported JDK. Framework-only cases test standard imperative events and read-only meters, not full Boot 4 or reactive transaction compatibility. New release branches should be added after checking upstream signatures. See [AGENTS.md](AGENTS.md) for maintenance policy.
 
-The root POM defines all supported Spring/Boot pairs. Default: Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE. Switch with `bash scripts/build.sh -Pboot-2.7` or `-Pboot-3.5`; use JDK 21 for the latter. The two plugins remain single Java 8-targeted JARs per Agent version, not per Boot version. The demo selects a profile with `bash demo/run.sh --boot=3.5`. See CI results before claiming compatibility.
+The root POM defines all supported Spring/Boot pairs. Default: Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE. Switch with `bash scripts/build.sh -Pboot-2.7` or `-Pboot-3.5`; use JDK 21 for the latter. The two plugins remain single Java 8-targeted JARs per Agent version, not per Boot version. Build the Demo with `bash scripts/build.sh -pl demo -Pboot-3.5`, then start using `bash scripts/start.sh` (both matching plugin JARs must already exist). See CI results before claiming compatibility.
 
 ## Compatibility targets
 

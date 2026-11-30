@@ -40,7 +40,7 @@ case "$source_agent/" in "$agent/"*) fail "SW_AGENT_HOME must not point to the d
 rm -rf -- "$agent"
 mkdir -p "$agent"
 cp -a "$source_agent/." "$agent/"
-cat config/agent.config >> "$agent/config/agent.config"
+bash scripts/append-config.sh "$agent/config/agent.config"
 cp "${threadpool[0]}" "$agent/plugins/"
 rm -f "$agent/plugins/"spring-event-plugin-*-agent-*.jar "$agent/plugins/"threadpool-monitor-plugin-*-agent-*.jar
 cp "${jars[@]}" "$agent/plugins/"

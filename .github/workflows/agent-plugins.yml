@@ -42,6 +42,8 @@ jobs:
         with:
           path: .agent/${{ steps.agent.outputs.version }}
           key: skywalking-agent-v2-${{ runner.os }}-${{ steps.agent.outputs.version }}
+      - name: Check config append behavior
+        run: bash scripts/config-smoke.sh
       - name: Build against official Agent
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}

@@ -13,7 +13,7 @@ temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
 cp -a "$source_agent" "$temp/agent"
 agent="$temp/agent"
-cat config/agent.config >> "$agent/config/agent.config"
+bash scripts/append-config.sh "$agent/config/agent.config"
 # Use the actual version-aligned plugin and the official context propagation plugin.
 rm -f "$agent/plugins/"spring-event-plugin-*.jar
 cp "$module/target/spring-event-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
