@@ -1,0 +1,8 @@
+# Agent upgrade
+
+1. Build the candidate: SW_AGENT_VERSION=x.y.z bash scripts/build.sh, or run Agent plugin compatibility with the candidate input.
+2. Review upstream release notes and compiler/test failures. The exact Agent distribution is the compile dependency, including its relocated Byte Buddy classes; no Agent Fork, no copied Core, no separate Byte Buddy version.
+3. Verify plugin loading and real traces with the candidate Agent. Exercise synchronous/async/nested Spring events, listener exceptions, no listeners, and existing threadpool propagation. Check Trace/Segment references, dropped spans, context cleanup, and application behavior.
+4. Update the single skywalking.version property in the root POM, rerun CI, and deploy the matching version-labelled artifact. Rollback by removing the extension or restoring the previous matching Agent/plugin pair.
+
+The current CI covers build and focused unit tests, not an OAP-backed compatibility guarantee. A new Agent may change its internal plugin API; compilation alone is not sufficient. Never silently reuse an older build against a new Agent.

@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version="${SW_AGENT_VERSION:-$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)}"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid agent version: $version" >&2; exit 1; }
+if [[ -n "${SW_AGENT_HOME:-}" ]]; then
+    agent_jar="$(cd "$SW_AGENT_HOME" && pwd)/skywalking-agent.jar"
+else
+    cache="$PWD/.agent/$version"
+    mkdir -p "$cache"
+    archive="apache-skywalking-java-agent-$version.tgz"
+    if [[ ! -f "$cache/.verified" || ! -f "$cache/skywalking-agent/skywalking-agent.jar" ]]; then
+        temp="$(mktemp -d)"
+        trap 'rm -rf "$temp"' EXIT
+        downloaded=false
+        for host in https://downloads.apache.org https://archive.apache.org/dist; do
+            url="$host/skywalking/java-agent/$version/$archive"
+            if curl -fsSL --retry 2 "$url" -o "$temp/$archive" &&
+               curl -fsSL --retry 2 "$url.sha512" -o "$temp/checksum"; then
+                downloaded=true
+                break
+            fi
+        done
+        [[ "$downloaded" == true ]] || { echo "Official agent distribution unavailable" >&2; exit 1; }
+        checksum="$(grep -Eo '[[:xdigit:]]{128}' "$temp/checksum" | head -n 1)"
+        printf '%s  %s\n' "$checksum" "$temp/$archive" | sha512sum -c -
+        tar -xzf "$temp/$archive" -C "$temp"
+        test -f "$temp/skywalking-agent/skywalking-agent.jar"
+        rm -rf "$cache/skywalking-agent"
+        mv "$temp/skywalking-agent" "$cache/"
+        touch "$cache/.verified"
+    fi
+    agent_jar="$cache/skywalking-agent/skywalking-agent.jar"
+fi
+test -f "$agent_jar"
+# Install under a private coordinate; do not depend on continued upstream Core publishing.
+mvn -B -N org.apache.maven.plugins:maven-install-plugin:3.1.3:install-file \
+    -Dfile="$agent_jar" -DgroupId=local.skywalking -DartifactId=agent-distribution \
+    -Dversion="$version" -Dpackaging=jar -DgeneratePom=true
+mvn -B -Dskywalking.version="$version" clean verify "$@"

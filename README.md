@@ -2,35 +2,40 @@
 
 Independent extensions for Apache SkyWalking, focused on asynchronous business tracing, executor observability and large trace readability.
 
-**Status: planning only. No implementation yet.**
-
-| Module | Purpose |
+| Module | Status |
 | --- | --- |
-| Spring Event Plugin | Trace Spring application events and listeners, including asynchronous and nested events. |
-| ThreadPool Monitor Plugin | Monitor executor state, queue delay, execution time and rejection. |
-| Span Grouping | Collapse repeated sibling spans without changing the original trace. |
+| Spring Event Plugin | Initial implementation; runtime compatibility unverified |
+| ThreadPool Monitor Plugin | Planned |
+| Span Grouping | Planned |
 
 See [design and acceptance criteria](docs/design.md).
 
-## Compatibility targets
+## Build
 
-Java 8+, Spring Framework 5 / Spring Boot 2, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with Elasticsearch or BanyanDB. Newer versions and Horizon integration require validation. These are targets, not verified compatibility claims.
+Requirements: JDK 8+, Maven 3.9+, Bash, curl, tar and sha512sum.
 
-## Planned layout
-
-```text
-plugins/spring-event/       # Maven module
-plugins/threadpool-monitor/ # Maven module
-ui/span-grouping/           # UI / trace analysis
-config/                     # Optional agent, MAL and UI config
-examples/                   # Minimal reproducible applications
-docs/                       # Design and usage
+```bash
+bash scripts/build.sh
+# Test an upgrade without changing the default:
+SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 ```
 
-Create build files, directories and CI only when needed. No empty scaffolding.
+The default Java Agent version lives in the root `pom.xml`. The script downloads the corresponding official binary distribution, checks its SHA-512, and installs the exact Agent JAR under a local Maven coordinate with provided scope. This avoids relying on upstream publishing Agent Core to Maven Central. The plugin compiles against the Agent's already-relocated Byte Buddy API; it does not bundle the Agent.
 
-## Principles
+For offline Agent preparation, set `SW_AGENT_HOME` to an extracted distribution and `SW_AGENT_VERSION` to its actual version. The caller must verify that supplied distribution/version; Maven dependencies still need to be available.
 
-Independent modules, minimal dependencies, no application source changes, no Agent/OAP core changes without explicit justification. Preserve trace semantics and protect application stability. This project is not an official Apache SkyWalking distribution.
+CI builds with JDK 8 and 17. The manual compatibility workflow accepts a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
 
-Intended license: Apache-2.0; add the license before implementation.
+## Spring Event Plugin
+
+Copy the matching JAR from `plugins/spring-event/target/` into the official Agent's `plugins/` directory, then restart the application. Remove the JAR and restart to disable. For async events also enable the official JDK threadpool plugin; no second context propagation implementation is included.
+
+Initial implementation targets Spring 5.3's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Other multicaster implementations, deferred transactional listeners and additional Spring versions require validation. No OAP changes are intended.
+
+## Compatibility targets
+
+Java 8+, Spring Boot 2, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with Elasticsearch or BanyanDB. These are targets, not verified compatibility claims.
+
+Independent modules, minimal dependencies, no application source changes, no Agent/OAP core changes without explicit justification. This project is not an official Apache SkyWalking distribution.
+
+Intended license: Apache-2.0.

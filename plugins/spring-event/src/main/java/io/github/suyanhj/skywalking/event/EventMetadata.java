@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.suyanhj.skywalking.event;
+
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+
+/** Resolve metadata only; never stringify or serialize event payloads. */
+final class EventMetadata {
+    private static final String PAYLOAD_EVENT = "org.springframework.context.PayloadApplicationEvent";
+    private static final String METHOD_ADAPTER = "org.springframework.context.event.ApplicationListenerMethodAdapter";
+
+    private EventMetadata() {
+    }
+
+    static String eventType(Object event) {
+        if (event == null) {
+            return "unknown";
+        }
+        Class<?> payloadEvent = findClass(event.getClass(), PAYLOAD_EVENT);
+        if (payloadEvent != null) {
+            try {
+                Object payload = payloadEvent.getMethod("getPayload").invoke(event);
+                if (payload != null) {
+                    return stableClassName(payload.getClass());
+                }
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // Fall back to the event class without affecting dispatch.
+            }
+        }
+        return stableClassName(event.getClass());
+    }
+
+    static String listener(Object listener) {
+        if (listener == null) {
+            return "unknown";
+        }
+        Class<?> type = listener.getClass();
+        Class<?> adapter = findClass(type, METHOD_ADAPTER);
+        if (adapter != null) {
+            try {
+                Method accessor = adapter.getDeclaredMethod("getTargetMethod");
+                accessor.setAccessible(true);
+                Method target = (Method) accessor.invoke(listener);
+                if (target != null) {
+                    return target.getDeclaringClass().getName() + "#" + target.getName();
+                }
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // Spring version or module accessibility may differ.
+            }
+        }
+        return stableClassName(type) + "#onApplicationEvent";
+    }
+
+    private static Class<?> findClass(Class<?> type, String name) {
+        for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+            if (current.getName().equals(name)) {
+                return current;
+            }
+        }
+        return null;
+    }
+
+    private static String stableClassName(Class<?> type) {
+        if (Proxy.isProxyClass(type)) {
+            for (Class<?> contract : type.getInterfaces()) {
+                if (!contract.getName().startsWith("org.springframework.aop.")) {
+                    return contract.getName();
+                }
+            }
+            return "java.lang.reflect.Proxy";
+        }
+        String name = type.getName();
+        int generated = name.indexOf("$$");
+        return generated >= 0 ? name.substring(0, generated) : name;
+    }
+}

@@ -1,0 +1,36 @@
+name: Agent plugin compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      agent_version:
+        description: "Official Java Agent version (empty uses pom.xml)"
+        required: false
+        type: string
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java: [8, 17]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Build against official Agent
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+        run: bash scripts/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spring-event-java${{ matrix.java }}
+          path: plugins/spring-event/target/spring-event-plugin-*.jar
+          if-no-files-found: error
