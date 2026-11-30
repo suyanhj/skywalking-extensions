@@ -35,6 +35,8 @@ jobs:
         run: bash scripts/smoke-test.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: spring-event-java${{ matrix.java }}
-          path: plugins/spring-event/target/spring-event-plugin-*.jar
+          name: extension-plugins-java${{ matrix.java }}
+          path: |
+            plugins/*/target/*-plugin-*.jar
+            demo/target/extension-demo.jar
           if-no-files-found: error

@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+metricPrefix: meter
+expSuffix: instance(['service'], ['instance'], Layer.GENERAL)
+metricsRules:
+  - name: extension_pool_state
+    exp: extension_pool_state.downsampling(LATEST)
+  - name: extension_pool_submitted
+    exp: extension_pool_submitted.downsampling(SUM)
+  - name: extension_pool_finished
+    exp: extension_pool_finished.downsampling(SUM)
+  - name: extension_pool_rejected
+    exp: extension_pool_rejected.downsampling(SUM)
+  - name: extension_pool_queue_percentile
+    exp: extension_pool_queue_ms.histogram_percentile([50,95,99])
+  - name: extension_pool_execute_percentile
+    exp: extension_pool_execute_ms.histogram_percentile([50,95,99])

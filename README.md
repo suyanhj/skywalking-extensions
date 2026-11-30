@@ -5,7 +5,7 @@ Independent extensions for Apache SkyWalking, focused on asynchronous business t
 | Module | Status |
 | --- | --- |
 | Spring Event Plugin | Initial implementation; runtime compatibility unverified |
-| ThreadPool Monitor Plugin | Planned |
+| ThreadPool Monitor Plugin | Initial Spring executor implementation; see [scope and configuration](docs/threadpool-monitor.md) |
 | Span Grouping | Planned |
 
 See [design and acceptance criteria](docs/design.md).

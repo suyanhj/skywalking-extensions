@@ -17,6 +17,7 @@ cp "$agent/bootstrap-plugins/"apm-jdk-threadpool-plugin-*.jar "$agent/plugins/"
 mvn -B -pl plugins/spring-event -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
     -Dmdep.includeScope=test -Dmdep.outputFile="$temp/classpath"
+cp "$PWD/plugins/threadpool-monitor/target/threadpool-monitor-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
 export SW_AGENT_SAMPLE=-1
 export SW_AGENT_KEEP_TRACING=true
 export SW_AGENT_NAME=extension-smoke
@@ -26,6 +27,18 @@ classpath="$(tr ':' '\n' < "$temp/classpath" | grep -v '/local/skywalking/agent-
 timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
     -cp "$agent/skywalking-agent.jar:$module/target/test-classes:$classpath" \
     io.github.suyanhj.skywalking.event.AgentSmoke || {
+    if [[ -d "$agent/logs" ]]; then tail -n 100 "$agent/logs/"*.log || true; fi
+    exit 1
+}
+
+module="$PWD/plugins/threadpool-monitor"
+mvn -B -pl plugins/threadpool-monitor -Dskywalking.version="$version" \
+    org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
+    -Dmdep.includeScope=test -Dmdep.outputFile="$temp/pool-classpath"
+classpath="$(tr ':' '\n' < "$temp/pool-classpath" | grep -v '/local/skywalking/agent-distribution/' | paste -sd: -)"
+timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
+    -cp "$agent/skywalking-agent.jar:$module/target/test-classes:$classpath" \
+    io.github.suyanhj.skywalking.threadpool.PoolSmoke || {
     if [[ -d "$agent/logs" ]]; then tail -n 100 "$agent/logs/"*.log || true; fi
     exit 1
 }
