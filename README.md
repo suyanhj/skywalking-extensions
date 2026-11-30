@@ -12,7 +12,7 @@ See [design and acceptance criteria](docs/design.md).
 
 ## Build
 
-Requirements: JDK 8+, Maven 3.9+, Bash, curl, tar and sha512sum.
+Requirements: JDK 8+, stable Maven 3.9.0 or newer, Bash, curl, tar and sha512sum. The build script checks Maven before any Agent or dependency download; install or upgrade Maven manually if the check fails.
 
 ```bash
 bash scripts/build.sh
