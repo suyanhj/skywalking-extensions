@@ -70,6 +70,7 @@ public class DemoEvents implements ApplicationListener<DemoEvents.Event> {
     @EventListener
     public void handleChild(Child event) {
         try {
+            event.observations.record(event.getClass().getName(), "DemoEvents#handleChild");
             work.repeated();
         } finally {
             event.done.countDown();
