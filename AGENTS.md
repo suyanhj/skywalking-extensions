@@ -1,8 +1,3 @@
-# Development rules
+# Repository instructions
 
-- Read [docs/design.md](docs/design.md) first. Only three modules are in scope; implement nothing until explicitly requested.
-- Keep modules independent, Java 8 compatible initially, and changes small. Prefer upstream APIs; avoid Agent/OAP core modifications and duplicate instrumentation.
-- Preserve trace IDs, references, sampling and span limits. UI grouping is lossless for recorded data, not a way to recover dropped spans.
-- Instrumentation must fail safely, avoid sensitive payloads and unbounded retention/cardinality, and never alter application behavior.
-- Add build files, CI and shared modules only as needed. Test real behavior and compatibility, not coverage for its own sake.
-- Keep documentation concise. Use synthetic examples, never private business data. Work on feature branches and review changes before merging.
+Read and follow [agent.md](agent.md) before making changes. It is the single source of truth for maintenance principles. Also read [docs/design.md](docs/design.md) for implementation details. Do not infer new scope from deferred prototypes.

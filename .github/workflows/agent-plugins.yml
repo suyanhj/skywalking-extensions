@@ -46,3 +46,32 @@ jobs:
             plugins/*/target/*-plugin-*.jar
             demo/target/extension-demo.jar
           if-no-files-found: error
+
+  framework-compatibility:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {java: 8, spring: '5.0.20.RELEASE'}
+          - {java: 8, spring: '5.1.20.RELEASE'}
+          - {java: 8, spring: '5.2.25.RELEASE'}
+          - {java: 17, spring: '5.3.39'}
+          - {java: 17, spring: '6.0.23'}
+          - {java: 17, spring: '6.1.21'}
+          - {java: 21, spring: '7.0.11'}
+          - {java: 21, spring: '7.1.0'}
+    env:
+      SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+      SPRING_VERSION: ${{ matrix.spring }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Build and test framework APIs
+        run: bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+      - name: Smoke test with actual Agent
+        run: bash scripts/smoke-test.sh

@@ -30,7 +30,7 @@ CI targets Boot 2.3/JDK 8, Boot 2.7/JDK 8 and 17, and Boot 3.5/JDK 21 and runs a
 
 Copy the matching JAR from `plugins/spring-event/target/` into the official Agent's `plugins/` directory, then restart the application. Remove the JAR and restart to disable. For async events also enable the official JDK threadpool plugin; no second context propagation implementation is included.
 
-Targets Spring 5.2–6.2's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Legacy (5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
+Targets Spring 5.x through the latest stable Spring Framework standard SimpleApplicationEventMulticaster; consult CI for verified versions. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Legacy (5.0–5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
 
 ### Event configuration
 
@@ -52,6 +52,17 @@ The package filter applies to the resolved event/payload class name; exclusions 
 See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then run `bash demo/run.sh` to exercise events, executor load and repeated spans in your own OAP. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
 
 ## Framework versions
+
+In addition to the Boot integration matrix, CI tests representative releases of each Spring Framework minor branch from 5.0 through 7.1 (including the existing Boot 3.5 / Spring 6.2 case). To test a new framework release without changing the Demo BOM:
+
+```bash
+export SPRING_VERSION=7.1.0
+bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+bash scripts/smoke-test.sh
+```
+
+Use a supported JDK. Framework-only cases test standard imperative events and read-only meters, not full Boot 4 or reactive transaction compatibility. New release branches should be added after checking upstream signatures. See [agent.md](agent.md) for maintenance policy.
+
 
 The root POM defines all supported Spring/Boot pairs. Default: Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE. Switch with `bash scripts/build.sh -Pboot-2.7` or `-Pboot-3.5`; use JDK 21 for the latter. The two plugins remain single Java 8-targeted JARs per Agent version, not per Boot version. The demo selects a profile with `bash demo/run.sh --boot=3.5`. See CI results before claiming compatibility.
 
