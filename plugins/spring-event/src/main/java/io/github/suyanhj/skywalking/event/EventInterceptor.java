@@ -2,6 +2,7 @@
 package io.github.suyanhj.skywalking.event;
 
 import java.lang.reflect.Method;
+import org.apache.skywalking.apm.network.trace.component.ComponentsDefine;
 import org.apache.skywalking.apm.agent.core.context.ContextManager;
 import org.apache.skywalking.apm.agent.core.context.trace.AbstractSpan;
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.EnhancedInstance;
@@ -26,6 +27,7 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
         String event = EventMetadata.eventType(args[dispatch || transactionCallback ? 0 : 1]);
         if (!EventPluginConfig.accepts(event)) return;
         String listener = listenerObject == null ? null : EventMetadata.listener(listenerObject);
+        if (listener != null && !EventPluginConfig.acceptsListener(listener)) return;
         String operation = dispatch ? "SpringEvent/publish/" + event
             : transactionCallback ? "SpringEvent/transactional/process/" + listener
             : transactional ? "SpringEvent/transactional/dispatch/" + listener
@@ -33,6 +35,7 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
         AbstractSpan span = ContextManager.createLocalSpan(operation);
         // Per-invocation state: nested and concurrent callbacks cannot overwrite each other.
         context.setContext(span);
+        span.setComponent(transactional ? ComponentsDefine.SPRING_TX : ComponentsDefine.SPRING_ANNOTATION);
         span.tag("event.type", event);
         if (listener != null) {
             span.tag("event.listener", listener);

@@ -46,6 +46,21 @@ final class EventMetadata {
                 // Spring version or module accessibility may differ.
             }
         }
+        // Modern programmatic transaction adapters wrap an actual application listener.
+        Class<?> programmatic = findClass(type,
+            "org.springframework.transaction.event.TransactionalApplicationListenerAdapter");
+        if (programmatic != null) {
+            try {
+                java.lang.reflect.Field field = programmatic.getDeclaredField("targetListener");
+                field.setAccessible(true);
+                Object target = field.get(listener);
+                if (target != null && target != listener) {
+                    return stableClassName(target.getClass()) + "#onApplicationEvent";
+                }
+            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                // Keep the adapter identity if metadata cannot be resolved.
+            }
+        }
         return stableClassName(type) + "#onApplicationEvent";
     }
 

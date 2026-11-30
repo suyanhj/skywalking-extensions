@@ -13,6 +13,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.skywalking.apm.agent.core.context.ContextManager;
+import org.apache.skywalking.apm.agent.core.context.trace.AbstractTracingSpan;
+import org.apache.skywalking.apm.network.language.agent.v3.SpanType;
+import org.apache.skywalking.apm.network.trace.component.ComponentsDefine;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.SimpleApplicationEventMulticaster;
@@ -42,6 +45,7 @@ public final class AgentSmoke {
             invoked = true;
             trace = ContextManager.getGlobalTraceId();
             operation = ContextManager.isActive() ? ContextManager.activeSpan().getOperationName() : "";
+            verifyComponent(ComponentsDefine.SPRING_ANNOTATION.getId());
         }
     }
 
@@ -134,6 +138,7 @@ public final class AgentSmoke {
             calls++;
             operation = ContextManager.activeSpan().getOperationName();
             trace = ContextManager.getGlobalTraceId();
+            verifyComponent(ComponentsDefine.SPRING_TX.getId());
         }
 
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
@@ -155,6 +160,7 @@ public final class AgentSmoke {
         }
 
         private void checkCallback(String method) {
+            verifyComponent(ComponentsDefine.SPRING_TX.getId());
             check(("SpringEvent/transactional/process/" + TransactionProbe.class.getName() + "#" + method)
                 .equals(ContextManager.activeSpan().getOperationName()), "callback span missing: " + method);
             checkedCallbacks++;
@@ -337,6 +343,13 @@ public final class AgentSmoke {
         check(trace.equals(listener.trace), "trace ID not propagated: " + listener.trace);
         check(("SpringEvent/listener/" + Probe.class.getName() + "#onApplicationEvent")
             .equals(listener.operation), "listener span missing: " + listener.operation);
+    }
+
+    private static void verifyComponent(int component) {
+        org.apache.skywalking.apm.network.language.agent.v3.SpanObject.Builder span =
+            ((AbstractTracingSpan) ContextManager.activeSpan()).transform();
+        check(span.getComponentId() == component && span.getSpanType() == SpanType.Local,
+            "wrong event component or span type");
     }
 
     private static void check(boolean condition, String message) {

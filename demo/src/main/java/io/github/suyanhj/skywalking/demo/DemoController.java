@@ -48,8 +48,32 @@ public class DemoController {
         return result;
     }
 
-    @PostMapping("/events/{mode}")
-    public Map<String, Object> event(@PathVariable("mode") String mode) throws InterruptedException {
+    @PostMapping("/events/sync")
+    public Map<String, Object> sync() throws InterruptedException {
+        return event("sync");
+    }
+
+    @PostMapping("/events/async")
+    public Map<String, Object> async() throws InterruptedException {
+        return event("async");
+    }
+
+    @PostMapping("/events/nested")
+    public Map<String, Object> nested() throws InterruptedException {
+        return event("nested");
+    }
+
+    @PostMapping("/events/error")
+    public Map<String, Object> error() throws InterruptedException {
+        return event("error");
+    }
+
+    @PostMapping("/events/empty")
+    public Map<String, Object> empty() throws InterruptedException {
+        return event("empty");
+    }
+
+    private Map<String, Object> event(String mode) throws InterruptedException {
         Map<String, Object> result = result();
         if ("empty".equals(mode)) {
             DemoEvents.Event empty = new DemoEvents.Event(this, mode);
@@ -57,9 +81,6 @@ public class DemoController {
             empty.observations.appendTo(result);
             result.put("completed", true);
             return result;
-        }
-        if (!"sync".equals(mode) && !"async".equals(mode) && !"nested".equals(mode) && !"error".equals(mode)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown event mode");
         }
         DemoEvents.Event event = new DemoEvents.Event(this, mode);
         if ("sync".equals(mode)) {

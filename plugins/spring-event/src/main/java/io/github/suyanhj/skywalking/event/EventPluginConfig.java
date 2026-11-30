@@ -15,6 +15,8 @@ public final class EventPluginConfig {
             public static boolean TRACE_TRANSACTIONAL = true;
             public static List<String> INCLUDE_PACKAGES = Collections.emptyList();
             public static List<String> EXCLUDE_PACKAGES = Collections.singletonList("org.springframework.");
+            public static List<String> LISTENER_INCLUDE_PACKAGES = Collections.emptyList();
+            public static List<String> LISTENER_EXCLUDE_PACKAGES = Collections.singletonList("org.springframework.");
         }
     }
 
@@ -22,12 +24,20 @@ public final class EventPluginConfig {
     }
 
     static boolean accepts(String eventType) {
-        for (String prefix : Filters.EXCLUDE) {
-            if (eventType.startsWith(prefix)) return false;
+        return accepts(eventType, Filters.INCLUDE, Filters.EXCLUDE);
+    }
+
+    static boolean acceptsListener(String listener) {
+        return accepts(listener, Filters.LISTENER_INCLUDE, Filters.LISTENER_EXCLUDE);
+    }
+
+    private static boolean accepts(String name, String[] include, String[] exclude) {
+        for (String prefix : exclude) {
+            if (name.startsWith(prefix)) return false;
         }
-        if (Filters.INCLUDE.length == 0) return true;
-        for (String prefix : Filters.INCLUDE) {
-            if (eventType.startsWith(prefix)) return true;
+        if (include.length == 0) return true;
+        for (String prefix : include) {
+            if (name.startsWith(prefix)) return true;
         }
         return false;
     }
@@ -35,6 +45,8 @@ public final class EventPluginConfig {
     private static class Filters {
         static final String[] INCLUDE = prefixes(Plugin.Springevent.INCLUDE_PACKAGES);
         static final String[] EXCLUDE = prefixes(Plugin.Springevent.EXCLUDE_PACKAGES);
+        static final String[] LISTENER_INCLUDE = prefixes(Plugin.Springevent.LISTENER_INCLUDE_PACKAGES);
+        static final String[] LISTENER_EXCLUDE = prefixes(Plugin.Springevent.LISTENER_EXCLUDE_PACKAGES);
     }
 
     private static String[] prefixes(List<String> value) {

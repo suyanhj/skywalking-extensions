@@ -30,7 +30,7 @@ Daily PR/main CI targets Boot 2.3/JDK 8 and Boot 3.5/JDK 21 with actual-Agent, D
 
 Copy the matching JAR from `plugins/spring-event/target/` into the official Agent's `plugins/` directory, then restart the application. Remove the JAR and restart to disable. For async events also enable the official JDK threadpool plugin; no second context propagation implementation is included.
 
-Targets Spring 5.x through the latest stable Spring Framework standard SimpleApplicationEventMulticaster; consult CI for verified versions. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Legacy (5.0–5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
+Targets Spring 5.x through the latest stable Spring Framework standard SimpleApplicationEventMulticaster; consult CI for verified versions. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Uses existing official spring-annotation (93) and spring-tx (78) component IDs for ordinary and transactional Local spans; the layer remains unspecified (not HTTP/RPC/MQ). Legacy (5.0–5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
 
 ## Configuration
 
@@ -50,12 +50,14 @@ The template contains only extension settings with official-style environment pl
 | SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | Transactional dispatch/process spans |
 | SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES | empty | Event type prefixes to include |
 | SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES | org.springframework. | Event type prefixes to exclude |
+| SW_PLUGIN_SPRINGEVENT_LISTENER_INCLUDE_PACKAGES | empty | Resolved listener class prefixes to include |
+| SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES | org.springframework. | Resolved listener class prefixes to exclude |
 | SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE | true | Read-only pool monitoring switch |
 | SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS | 32 | Lifetime name limit per plugin classloader, clamped to 0–128 |
 | SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES | empty | Original thread-name prefixes to include |
 | SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES | empty | Original thread-name prefixes to exclude |
 
-Prefix lists are comma-separated; exclusions win. Empty includes mean all; empty excludes mean none. Filters do not alter business execution. The global official Meter settings still apply; nine gauges per pool count toward the Agent's total meter limit. The template does not override sampling, OAP addresses or official Meter settings. JVM -Dskywalking.<config-key>=<value> works without appending the template; env aliases require the template. JVM properties override file values; Agent options take precedence.
+Prefix lists are comma-separated; exclusions win. Listener filters apply to the resolved listener identity, independently of event type filters, including transactional callbacks. They suppress only extension spans, not listener execution or official executor wrapper spans. Unresolved framework adapters may be excluded by default; clear the listener exclusion to inspect them. Empty includes mean all; empty excludes mean none. Filters do not alter business execution. The global official Meter settings still apply; nine gauges per pool count toward the Agent's total meter limit. The template does not override sampling, OAP addresses or official Meter settings. JVM -Dskywalking.<config-key>=<value> works without appending the template; env aliases require the template. JVM properties override file values; Agent options take precedence.
 
 The plugin does not implement separate async propagation or measure the actual @Async business-method execution time at the event span.
 

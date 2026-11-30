@@ -62,6 +62,9 @@ if [[ -z "${SPRING_VERSION:-}" ]]; then
             SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES='io.github.suyanhj.skywalking.event.EventConfigSmoke$AllowedEvent,org.springframework.' \
             SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES='' \
             timeout 60s java -Dskywalking.plugin.springevent.active=true "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" filters
+        SW_PLUGIN_SPRINGEVENT_LISTENER_INCLUDE_PACKAGES='io.github.suyanhj.skywalking.event.EventConfigSmoke$Selected' \
+            SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES='io.github.suyanhj.skywalking.event.EventConfigSmoke$SelectedExcluded' \
+            timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" listener-filters
         SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" publish
         SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" disabled
         SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS=1 SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES='Selected-' \
