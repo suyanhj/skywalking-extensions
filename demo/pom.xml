@@ -36,13 +36,6 @@
     </dependencies>
     <build>
         <finalName>extension-demo</finalName>
-        <resources>
-            <resource><directory>src/main/resources</directory></resource>
-            <resource>
-                <directory>../ui/span-grouping/public</directory>
-                <targetPath>static/trace-viewer</targetPath>
-            </resource>
-        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

@@ -23,13 +23,6 @@ class DemoControllerTest {
     }
 
     @Test
-    void viewerIsPackagedAndValidatesTraceId() throws Exception {
-        mvc.perform(get("/trace-viewer/index.html")).andExpect(status().isOk());
-        mvc.perform(get("/trace-viewer/grouping.mjs")).andExpect(status().isOk());
-        mvc.perform(get("/demo/traces/invalid!")).andExpect(status().isBadRequest());
-    }
-
-    @Test
     void repeatAndBounds() throws Exception {
         mvc.perform(post("/demo/spans/repeat").param("count", "600").param("error", "true"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.callsExecuted").value(600));

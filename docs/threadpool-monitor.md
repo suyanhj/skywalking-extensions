@@ -1,11 +1,15 @@
 # ThreadPool Monitor Plugin
 
-V1 targets Spring Framework 5 ThreadPoolTaskExecutor (including explicitly supplied CompletableFuture executors). It uses the existing Spring TaskDecorator hook and native Agent Meter API. It does not instrument JDK execute/submit alongside the official threadpool plugin, add spans or reimplement propagation.
+V1 is read-only and targets Spring ThreadPoolTaskExecutor, including manually initialized instances and Spring beans. It instruments only successful initializeExecutor calls, not JDK classes, execute, submit, rejection handlers or task decorators. It creates no spans or task wrappers and does not change MDC or context propagation.
 
-Stable pool label: thread name prefix. Maximum 128 distinct labels per plugin classloader; duplicate live prefixes are skipped. Use distinct names for business pools. Gauges hold weak executor references. Queue capacity -1 represents unbounded or unavailable. Submission counts are decorated attempts; finished counts include executions returning or throwing (including a cancelled FutureTask whose run returns). Rejections count exceptions propagated by Spring execute/submit; silent discard and CallerRunsPolicy are not counted as rejection. Queue time is measured from decoration to actual execution (includes submission overhead). Histograms use millisecond buckets. Existing TaskDecorator is chained; task identity can change as with normal Spring decoration, so custom queue/handler behavior needs validation. Plain JDK pools, exact silent rejection accounting, live span tags and multi-classloader label collisions remain follow-up work.
+The official Agent Meter report cycle reads the underlying executor using native getters. It registers the official thread_pool meter with pool_name=spring:<threadNamePrefix> and metric_type=active_size, core_pool_size, max_pool_size, pool_size, largest_pool_size, queue_size, task_count, completed_task_count, queue_capacity. Native getters are approximate and some take brief JDK locks. queue_capacity is -1 for unbounded queues; -1 also denotes an unavailable/collected pool. Task counts are native cumulative counts, not exact submission/rejection counts; CallerRuns is not included by the underlying pool.
 
-## OAP
+Repeated initialization of the same owner updates weak references without registering a second set of gauges. Distinct live pools with the same prefix are skipped with a warning; use distinct names. The spring: namespace reduces collisions with official Tomcat/Dubbo names. At most 32 labels per plugin classloader (288 gauges); official Agent meter limits still apply and dead labels remain bounded. Multiple application classloaders using the same names remain a limitation.
 
-Copy config/oap/meter-analyzer-config/extension-threadpool.yaml into OAP config/meter-analyzer-config and append extension-threadpool to the existing SW_METER_ANALYZER_ACTIVE_FILES list. Do not replace other entries. Restart OAP after checking configuration compatibility. Ensure Agent Meter reporting is enabled. The included MAL rules are a candidate configuration, not yet validated on a running OAP. Use Horizon custom metrics with pool_name and metric_type labels.
+No added code in the task execution hot path. Registration and periodic getter calls are not zero-cost; benchmark if necessary. The actual-Agent test checks gauges, repeat initialization, existing task decorator, CallerRunsPolicy and original trace propagation with the official JDK plugin enabled.
 
-The demo /demo/threadpool/load and /status exercise a two-worker pool with four queue slots. This module is independent from Spring Event.
+## OAP/UI
+
+The native OAP threadpool.yaml rule maps thread_pool to meter_thread_pool. If that rule is enabled and the existing dashboard queries all labels, no new MAL or UI modifications are needed. Verify in your OAP; this is not a claim of live UI validation. Enable the Agent's native Meter reporting. The demo's load/status endpoints can be used for manual verification.
+
+No generic JDK instrumentation, queue/execute latency histograms or rejection hooks in V1.

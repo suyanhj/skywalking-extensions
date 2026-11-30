@@ -26,8 +26,7 @@ public class PoolInstrumentation extends ClassInstanceMethodsEnhancePluginDefine
     @Override
     public InstanceMethodsInterceptV2Point[] getInstanceMethodsInterceptV2Points() {
         return new InstanceMethodsInterceptV2Point[] {
-            point(named("initializeExecutor").and(takesArguments(2))),
-            point(named("execute").or(named("submit")).or(named("submitListenable")))
+            point(named("initializeExecutor").and(takesArguments(2)))
         };
     }
 

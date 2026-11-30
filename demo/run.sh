@@ -13,7 +13,6 @@ scalar() {
     printf '%s' "$value"
 }
 export SW_AGENT_COLLECTOR_BACKEND_SERVICES="${SW_AGENT_COLLECTOR_BACKEND_SERVICES:-$(scalar oap)}"
-export DEMO_OAP_QUERY_URL="${DEMO_OAP_QUERY_URL:-$(scalar query-url)}"
 export SW_AGENT_NAME="${SW_AGENT_NAME:-$(scalar service)}"
 export SW_AGENT_SPAN_LIMIT="${SW_AGENT_SPAN_LIMIT:-$(scalar span-limit)}"
 export SW_AGENT_SAMPLE="${SW_AGENT_SAMPLE:-$(scalar sample)}"

@@ -4,70 +4,112 @@ package io.github.suyanhj.skywalking.threadpool;
 import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import org.apache.skywalking.apm.agent.core.boot.ServiceManager;
+import org.apache.skywalking.apm.agent.core.context.ContextManager;
 import org.apache.skywalking.apm.agent.core.meter.BaseMeter;
-import org.apache.skywalking.apm.agent.core.meter.Counter;
+import org.apache.skywalking.apm.agent.core.meter.Gauge;
 import org.apache.skywalking.apm.agent.core.meter.MeterService;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.core.task.TaskDecorator;
 
 public final class PoolSmoke {
+    private static final String NAME = "spring:SmokePool-";
     public static void main(String[] args) throws Exception {
         ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
         pool.setThreadNamePrefix("SmokePool-");
         pool.setCorePoolSize(1);
         pool.setMaxPoolSize(1);
         pool.setQueueCapacity(1);
-        AtomicInteger decorated = new AtomicInteger();
-        pool.setTaskDecorator(task -> () -> { decorated.incrementAndGet(); task.run(); });
         pool.initialize();
+        ThreadPoolExecutor first = pool.getThreadPoolExecutor();
+        check(gauge("core_pool_size") == 1, "initial core size");
+        pool.setMaxPoolSize(2);
+        pool.setCorePoolSize(2);
+        AtomicInteger decorated = new AtomicInteger();
+        TaskDecorator decorator = task -> () -> { decorated.incrementAndGet(); task.run(); };
+        ThreadPoolExecutor.CallerRunsPolicy policy = new ThreadPoolExecutor.CallerRunsPolicy();
+        pool.setTaskDecorator(decorator);
+        pool.setRejectedExecutionHandler(policy);
+        pool.initialize();
+        first.shutdownNow();
+        ThreadPoolExecutor second = pool.getThreadPoolExecutor();
+        check(second != first, "reinitialization did not create new pool");
+        check(second.getRejectedExecutionHandler() == policy, "rejection policy changed");
+        check(gauge("core_pool_size") == 2, "gauge not following reinitialized pool");
+        check(gauge("max_pool_size") == 2, "max size");
+        check(gauge("queue_capacity") == 1, "queue capacity");
+        check(meterCount() == 9, "duplicate registration");
         CountDownLatch release = new CountDownLatch(1);
-        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(2);
         CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<String> workerTrace = new AtomicReference<>();
         try {
-            pool.execute(() -> {
-                started.countDown();
-                try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-            });
-            check(started.await(5, TimeUnit.SECONDS), "worker failed to start");
-            pool.execute(done::countDown);
+            ContextManager.createLocalSpan("pool/parent");
             try {
-                pool.execute(() -> {});
-                throw new AssertionError("expected rejection");
-            } catch (RejectedExecutionException expected) {
-                // expected
+                String trace = ContextManager.getGlobalTraceId();
+                Runnable blocker = () -> {
+                    workerTrace.set(ContextManager.getGlobalTraceId());
+                    started.countDown();
+                    try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                };
+                pool.execute(blocker);
+                pool.execute(blocker);
+                check(started.await(5, TimeUnit.SECONDS), "workers failed to start");
+                check(trace.equals(workerTrace.get()), "official async context lost");
+                pool.execute(done::countDown);
+                check(gauge("active_size") == 2, "active count");
+                check(gauge("queue_size") == 1, "queue depth");
+                AtomicReference<Thread> caller = new AtomicReference<>();
+                pool.execute(() -> caller.set(Thread.currentThread()));
+                check(caller.get() == Thread.currentThread(), "CallerRuns behavior changed");
+                check(trace.equals(ContextManager.getGlobalTraceId()), "caller trace changed");
+            } finally {
+                ContextManager.stopSpan();
             }
             release.countDown();
             check(done.await(5, TimeUnit.SECONDS), "queued task missing");
-            pool.getThreadPoolExecutor().shutdown();
-            check(pool.getThreadPoolExecutor().awaitTermination(5, TimeUnit.SECONDS), "shutdown timed out");
-            check(decorated.get() == 2, "existing decorator lost or duplicated");
-            check(counter("extension_pool_submitted") == 3, "submitted count");
-            check(counter("extension_pool_finished") == 2, "finished count");
-            check(counter("extension_pool_rejected") == 1, "rejected count");
-            System.out.println("ThreadPool Monitor smoke test passed");
+            second.shutdown();
+            check(second.awaitTermination(5, TimeUnit.SECONDS), "shutdown timed out");
+            check(decorated.get() == 4, "business decorator lost or duplicated");
+            check(gauge("completed_task_count") == 3, "completed count");
+            check(gauge("task_count") == 3, "task count");
+            check(gauge("largest_pool_size") == 2, "largest pool");
+            check(!ContextManager.isActive(), "caller context leaked");
+            System.out.println("Read-only Spring pool smoke test passed");
         } finally {
             release.countDown();
             pool.shutdown();
         }
         System.exit(0);
     }
-
-    private static double counter(String name) throws Exception {
+    private static Map<?, ?> meters() throws Exception {
         MeterService service = ServiceManager.INSTANCE.findService(MeterService.class);
         Field field = MeterService.class.getDeclaredField("meterMap");
         field.setAccessible(true);
-        for (Object item : ((Map<?, ?>) field.get(service)).values()) {
-            if (item instanceof Counter && ((BaseMeter) item).getName().equals(name)) {
-                return ((Counter) item).get();
+        return (Map<?, ?>) field.get(service);
+    }
+    private static int meterCount() throws Exception {
+        int count = 0;
+        for (Object item : meters().values()) {
+            if (item instanceof BaseMeter && NAME.equals(((BaseMeter) item).getTag("pool_name"))) count++;
+        }
+        return count;
+    }
+    private static double gauge(String type) throws Exception {
+        for (Object item : meters().values()) {
+            if (item instanceof Gauge) {
+                Gauge gauge = (Gauge) item;
+                if ("thread_pool".equals(gauge.getName()) && NAME.equals(gauge.getTag("pool_name"))
+                        && type.equals(gauge.getTag("metric_type"))) return gauge.get();
             }
         }
-        throw new AssertionError("missing meter " + name);
+        throw new AssertionError("missing gauge " + type);
     }
-
     private static void check(boolean ok, String message) {
-        if (!ok) { throw new AssertionError(message); }
+        if (!ok) throw new AssertionError(message);
     }
 }

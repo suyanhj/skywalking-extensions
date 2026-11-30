@@ -17,21 +17,13 @@ Acceptance: a minimal Spring Boot 2 app demonstrates a published event, multiple
 
 ## 2. ThreadPool Monitor Plugin
 
-Goal: expose executor saturation and distinguish queue delay from execution latency.
+V1 is read-only Spring ThreadPoolTaskExecutor monitoring. Instrument only successful initializeExecutor; use native thread_pool gauges with pool_name and metric_type. No JDK instrumentation, task wrapping, TaskDecorator changes, extra spans, rejection interception or custom MAL. Handle repeated initialization and use weak references and bounded labels. Preserve existing official propagation plugin and business MDC/rejection behavior. See [threadpool-monitor.md](threadpool-monitor.md).
 
-- Support standard ThreadPoolExecutor, Spring ThreadPoolTaskExecutor and compatible wrappers/subclasses; validate explicit-executor CompletableFuture tasks.
-- Discover and name pools using stable bean name or thread name prefix, not per-thread names or object IDs as unbounded metric labels.
-- Collect core/max/current/active threads, queue depth/capacity where meaningful, submitted/completed/rejected tasks, queue delay and execution time. Use monotonic elapsed time and bounded histograms for percentiles.
-- Use SkyWalking Meter API; provide MAL and dashboard examples only where required. Do not invent metric names already supplied by upstream; review existing meters first.
-- Reuse existing task spans where feasible for queue/execution tags; avoid creating extra spans per task.
-- Handle rejection policies, caller-runs, cancellation, unbounded queues, shutdown, pool recreation and task reuse without changing business behavior. Do not retain task or executor references indefinitely.
-- Distinguish aggregate metrics (not dependent on a recorded trace) from sampled trace detail.
-
-Acceptance: a small executor workload exercises queueing, saturation, completion, rejection and shutdown; metrics match observed behavior and existing trace propagation remains intact.
+Acceptance: actual-Agent tests verify native gauges, repeat initialization, saturation and unchanged task decorator, CallerRunsPolicy and trace propagation.
 
 ## 3. Span Grouping
 
-Goal: ARMS-style expandable groups of repeated sibling spans in large traces. V1 is a presentation/analysis feature, not an Agent plugin.
+Deferred from V1; retain the prototype for possible future work. Do not ship a separate viewer or modify Horizon. Goal: ARMS-style expandable groups of repeated sibling spans in large traces. V1 is a presentation/analysis feature, not an Agent plugin.
 
 - Group only spans under the same resolved logical parent, using service, instance, component, operation name, span type and peer. Keep ambiguous or missing-parent spans separate.
 - Initially group consecutive matching siblings in original display order; never group across a different parent. Preserve cross-segment references, original IDs, children and timestamps.
@@ -52,7 +44,7 @@ Acceptance: compare grouped and ungrouped views using the same trace fixture; ev
 
 1. Spring Event Plugin.
 2. ThreadPool Monitor Plugin.
-3. Span Grouping.
+3. Span Grouping deferred.
 
 Compatibility targets: Java 8 / Spring Boot 2 initially; Agent 9.6.0; OAP 10.4.0 and 11.1.0; ES and BanyanDB. Validate rather than assume compatibility. Upgrade support, HTTP payload capture, business status codes, dynamic instrumentation and agent-side span compression are out of scope.
 
