@@ -20,7 +20,7 @@ bash scripts/build.sh
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 ```
 
-The default Java Agent version lives in the root `pom.xml`. The script downloads the corresponding official binary distribution, checks its SHA-512, and installs the exact Agent JAR under a local Maven coordinate with provided scope. This avoids relying on upstream publishing Agent Core to Maven Central. The plugin compiles against the Agent's already-relocated Byte Buddy API; it does not bundle the Agent.
+The default Java Agent version lives in the root `pom.xml`. The first build downloads the corresponding official binary distribution, checks Apache's archive SHA-512, records the extracted JAR's SHA-512 and installs the exact Agent JAR under a local Maven coordinate with provided scope. Later builds reuse `.agent/<version>/skywalking-agent` after a local checksum check, without contacting Apache. A missing or damaged cache is downloaded again; caches created before the JAR checksum was introduced are refreshed once. Maven dependencies may still require network access. `mvn clean` does not delete the Agent cache. For quicker local packaging, use `bash scripts/build.sh -DskipTests` (not a substitute for CI). This avoids relying on upstream publishing Agent Core to Maven Central. The plugin compiles against the Agent's already-relocated Byte Buddy API; it does not bundle the Agent.
 
 For offline Agent preparation, set `SW_AGENT_HOME` to an extracted distribution and `SW_AGENT_VERSION` to its actual version. The caller must verify that supplied distribution/version; Maven dependencies still need to be available.
 

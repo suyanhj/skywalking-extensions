@@ -41,7 +41,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .agent/${{ steps.agent.outputs.version }}
-          key: skywalking-agent-v1-${{ runner.os }}-${{ steps.agent.outputs.version }}
+          key: skywalking-agent-v2-${{ runner.os }}-${{ steps.agent.outputs.version }}
       - name: Build against official Agent
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
@@ -104,7 +104,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .agent/${{ steps.agent.outputs.version }}
-          key: skywalking-agent-v1-${{ runner.os }}-${{ steps.agent.outputs.version }}
+          key: skywalking-agent-v2-${{ runner.os }}-${{ steps.agent.outputs.version }}
       - name: Build and test framework APIs
         run: bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
       - name: Smoke test with actual Agent

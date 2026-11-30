@@ -6,11 +6,23 @@ version="${SW_AGENT_VERSION:-$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalki
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid agent version: $version" >&2; exit 1; }
 if [[ -n "${SW_AGENT_HOME:-}" ]]; then
     agent_jar="$(cd "$SW_AGENT_HOME" && pwd)/skywalking-agent.jar"
+    echo "Using explicitly supplied Agent: $agent_jar (caller-verified)"
 else
     cache="$PWD/.agent/$version"
     mkdir -p "$cache"
     archive="apache-skywalking-java-agent-$version.tgz"
-    if [[ ! -f "$cache/.verified" || ! -f "$cache/skywalking-agent/skywalking-agent.jar" ]]; then
+    # The archive is verified against Apache's SHA512 on download. Store the
+    # extracted JAR's digest separately so repeat builds need no network.
+    if [[ -f "$cache/.verified" && -f "$cache/.jar.sha512" &&
+          -f "$cache/skywalking-agent/skywalking-agent.jar" &&
+          -f "$cache/skywalking-agent/config/agent.config" &&
+          -d "$cache/skywalking-agent/plugins" &&
+          -d "$cache/skywalking-agent/bootstrap-plugins" ]] &&
+       (cd "$cache" && sha512sum --status -c .jar.sha512); then
+        echo "Using verified local Agent $version: $cache/skywalking-agent"
+    else
+        echo "Agent $version cache missing or checksum invalid; downloading official distribution."
+        rm -f "$cache/.verified" "$cache/.jar.sha512"
         temp="$(mktemp -d)"
         trap 'rm -rf "$temp"' EXIT
         downloaded=false
@@ -29,6 +41,7 @@ else
         test -f "$temp/skywalking-agent/skywalking-agent.jar"
         rm -rf "$cache/skywalking-agent"
         mv "$temp/skywalking-agent" "$cache/"
+        (cd "$cache" && sha512sum skywalking-agent/skywalking-agent.jar > .jar.sha512)
         touch "$cache/.verified"
     fi
     agent_jar="$cache/skywalking-agent/skywalking-agent.jar"
