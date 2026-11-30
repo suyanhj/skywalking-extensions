@@ -32,6 +32,7 @@ source_agent="${SW_AGENT_HOME:-$PWD/.agent/$version/skywalking-agent}"
 agent="$PWD/demo/target/agent"
 mkdir -p "$agent"
 cp -a "$source_agent/." "$agent/"
+cat config/agent.config >> "$agent/config/agent.config"
 cp "$agent/bootstrap-plugins/"apm-jdk-threadpool-plugin-*.jar "$agent/plugins/"
 for module in spring-event threadpool-monitor; do
     if [[ -d "plugins/$module/target" ]]; then

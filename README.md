@@ -32,20 +32,32 @@ Copy the matching JAR from `plugins/spring-event/target/` into the official Agen
 
 Targets Spring 5.x through the latest stable Spring Framework standard SimpleApplicationEventMulticaster; consult CI for verified versions. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Legacy (5.0–5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
 
-### Event configuration
+## Configuration
 
-Optional settings in the Agent's agent.config (or -Dskywalking.<key>=<value>):
+Append [config/agent.config](config/agent.config) once to the official Agent's configuration when building an image:
 
-```properties
-plugin.springevent.active=true
-plugin.springevent.trace_publish=true
-plugin.springevent.trace_listener=true
-plugin.springevent.trace_transactional=true
-plugin.springevent.include_packages=
-plugin.springevent.exclude_packages=org.springframework.
+```bash
+cat config/agent.config >> /opt/skywalking-agent/config/agent.config
 ```
 
-The package filter applies to the resolved event/payload class name; exclusions win. Framework lifecycle events are excluded by default. Empty exclude value removes that default. Restart to apply. To use environment variables, add e.g. `plugin.springevent.include_packages=${SW_EXTENSION_EVENT_INCLUDE:}` to agent.config. The plugin does not add separate async propagation or promise the actual business-method execution time for @Async; the official plugins handle async context.
+The template contains only extension settings with official-style environment placeholders. Install the matching plugin JARs in plugins/ and enable the official async propagation plugin as needed. Both extensions are on by default; no application config is needed. Restart to apply.
+
+| Environment variable | Default | Purpose |
+| --- | --- | --- |
+| SW_PLUGIN_SPRINGEVENT_ACTIVE | true | Event plugin switch |
+| SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH | true | Publish spans |
+| SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER | true | Ordinary listener spans |
+| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | Transactional dispatch/process spans |
+| SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES | empty | Event type prefixes to include |
+| SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES | org.springframework. | Event type prefixes to exclude |
+| SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE | true | Read-only pool monitoring switch |
+| SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS | 32 | Lifetime name limit per plugin classloader, clamped to 0–128 |
+| SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES | empty | Original thread-name prefixes to include |
+| SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES | empty | Original thread-name prefixes to exclude |
+
+Prefix lists are comma-separated; exclusions win. Empty includes mean all; empty excludes mean none. Filters do not alter business execution. The global official Meter settings still apply; nine gauges per pool count toward the Agent's total meter limit. The template does not override sampling, OAP addresses or official Meter settings. JVM -Dskywalking.<config-key>=<value> works without appending the template; env aliases require the template. JVM properties override file values; Agent options take precedence.
+
+The plugin does not implement separate async propagation or measure the actual @Async business-method execution time at the event span.
 
 ## Manual test demo
 

@@ -13,21 +13,20 @@ import org.apache.skywalking.apm.agent.core.logging.api.LogManager;
 /** Only reads native pool state when the Agent reports meters. */
 final class PoolMetrics {
     private static final ILog LOG = LogManager.getLogger(PoolMetrics.class);
-    private static final int MAX_POOLS = 32; // 9 gauges/pool; leave room for official meters.
     private static final Map<String, PoolMetrics> POOLS = new LinkedHashMap<>();
     private static boolean limitWarned;
     private volatile WeakReference<ThreadPoolExecutor> executor = new WeakReference<>(null);
     private WeakReference<Object> owner = new WeakReference<>(null);
 
     static synchronized void observe(String prefix, Object pool, ThreadPoolExecutor actual) {
-        if (prefix == null || prefix.trim().isEmpty() || prefix.length() > 120) {
+        if (prefix == null || prefix.trim().isEmpty() || prefix.length() > 120 || !PoolPluginConfig.accepts(prefix)) {
             return;
         }
         // Avoid collisions with Tomcat/Dubbo and other upstream pool names.
         String name = "spring:" + prefix;
         PoolMetrics metrics = POOLS.get(name);
         if (metrics == null) {
-            if (POOLS.size() >= MAX_POOLS) {
+            if (POOLS.size() >= PoolPluginConfig.limit()) {
                 if (!limitWarned) {
                     LOG.warn("Spring pool meter label limit reached; further pools are not registered.");
                     limitWarned = true;

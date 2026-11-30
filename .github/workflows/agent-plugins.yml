@@ -45,6 +45,7 @@ jobs:
           path: |
             plugins/*/target/*-plugin-*.jar
             demo/target/extension-demo.jar
+            config/agent.config
           if-no-files-found: error
 
   framework-compatibility:

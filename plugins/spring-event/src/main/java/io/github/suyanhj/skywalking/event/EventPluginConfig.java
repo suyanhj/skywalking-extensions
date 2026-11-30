@@ -2,6 +2,8 @@
 package io.github.suyanhj.skywalking.event;
 
 import org.apache.skywalking.apm.agent.core.boot.PluginConfig;
+import java.util.Collections;
+import java.util.List;
 
 public final class EventPluginConfig {
     public static class Plugin {
@@ -11,8 +13,8 @@ public final class EventPluginConfig {
             public static boolean TRACE_PUBLISH = true;
             public static boolean TRACE_LISTENER = true;
             public static boolean TRACE_TRANSACTIONAL = true;
-            public static String INCLUDE_PACKAGES = "";
-            public static String EXCLUDE_PACKAGES = "org.springframework.";
+            public static List<String> INCLUDE_PACKAGES = Collections.emptyList();
+            public static List<String> EXCLUDE_PACKAGES = Collections.singletonList("org.springframework.");
         }
     }
 
@@ -35,8 +37,8 @@ public final class EventPluginConfig {
         static final String[] EXCLUDE = prefixes(Plugin.Springevent.EXCLUDE_PACKAGES);
     }
 
-    private static String[] prefixes(String value) {
-        return java.util.Arrays.stream(value.split(","))
+    private static String[] prefixes(List<String> value) {
+        return value.stream()
             .map(String::trim).filter(s -> !s.isEmpty()).toArray(String[]::new);
     }
 }
