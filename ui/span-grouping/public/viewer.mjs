@@ -12,6 +12,15 @@ function matches(s, query) {
     return !query || [s.endpointName, s.component, s.segmentId, s.spanId, s.serviceCode]
         .some(value => String(value ?? "").toLowerCase().includes(query));
 }
+function subtreeMatches(node, query) {
+    const pending = [node];
+    while (pending.length) {
+        const current = pending.pop();
+        if (matches(current.span, query)) return true;
+        for (const child of current.children) pending.push(child);
+    }
+    return false;
+}
 function spanNode(node, query) {
     const s = node.span;
     const div = el("div", "", "node");
@@ -37,7 +46,7 @@ function renderChildren(container, nodes, query) {
             const summary = el("summary", s.endpointName || "(unnamed)");
             summary.append(el("span", "× " + data.count, "badge"),
                 el("span", " " + data.total + " ms 累计 · " + data.min + "–" + data.max + " ms", "meta"));
-            if (query && group.members.some(n => matches(n.span, query))) {
+            if (query && group.members.some(n => subtreeMatches(n, query))) {
                 detail.open = true;
                 summary.classList.add("matched");
             }

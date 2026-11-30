@@ -24,7 +24,7 @@ curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=600'
 | sync / async | dispatch and listener spans; async has original executor wrapper and propagated trace ID |
 | nested | parent event publishes child event; inspect their relationship |
 | error / empty | listener error span / dispatch without listener; no context leaks |
-| load | 2 workers + 4 queue slots; excess submissions can reject; inspect queue and completion |
+| load | 2 workers + 4 queue slots; excess submissions can reject; inspect queue and completion. Event delivery uses a separate DemoEvent- pool to avoid affecting lifecycle events |
 | repeat 100 | many consecutive Demo/repeated spans, one optional Demo/failure error; future grouping can collapse them |
 | repeat 600 | with span limit 500, some spans are not recorded; callsExecuted is ground truth, not the number stored |
 

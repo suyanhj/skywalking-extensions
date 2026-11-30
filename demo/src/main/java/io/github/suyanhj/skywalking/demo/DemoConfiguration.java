@@ -24,9 +24,23 @@ public class DemoConfiguration {
         return pool;
     }
 
+    @Bean("demoEventExecutor")
+    public ThreadPoolTaskExecutor demoEventExecutor() {
+        ThreadPoolTaskExecutor pool = new ThreadPoolTaskExecutor();
+        pool.setCorePoolSize(4);
+        pool.setMaxPoolSize(4);
+        pool.setQueueCapacity(256);
+        pool.setThreadNamePrefix("DemoEvent-");
+        // Keep framework lifecycle events deliverable even if the event pool is busy.
+        pool.setRejectedExecutionHandler(new ThreadPoolExecutor.CallerRunsPolicy());
+        pool.setWaitForTasksToCompleteOnShutdown(true);
+        pool.setAwaitTerminationSeconds(5);
+        return pool;
+    }
+
     @Bean("applicationEventMulticaster")
     public SimpleApplicationEventMulticaster applicationEventMulticaster(
-            @Qualifier("demoExecutor") ThreadPoolTaskExecutor pool) {
+            @Qualifier("demoEventExecutor") ThreadPoolTaskExecutor pool) {
         SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
         bus.setTaskExecutor(pool);
         bus.setErrorHandler(error -> LoggerFactory.getLogger(DemoConfiguration.class)
