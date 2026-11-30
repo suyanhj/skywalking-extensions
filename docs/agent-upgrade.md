@@ -7,6 +7,6 @@
 
 CI covers build, focused unit tests and an in-process real-Agent smoke test, not an OAP-backed compatibility guarantee. A new Agent may change its internal plugin API; compilation alone is not sufficient. Never silently reuse an older build against a new Agent.
 
-Spring compatibility is a separate axis: use root Maven profiles boot-2.3, boot-2.7, boot-3.5 and run the corresponding JDK matrix. The manual CI agent_version input builds against the candidate Agent across the same matrix. Change the default Agent version only after all applicable tests pass.
+Spring compatibility is a separate axis: use root Maven profiles boot-2.3, boot-2.7, boot-3.5 and run the corresponding JDK matrix. The manual CI agent_version input builds against the candidate Agent across the same nine-job matrix. Cache entries and canonical artifacts are isolated by Agent version. The Boot 2.3/JDK 8 job supplies the canonical plugin/config artifact, while other jobs validate their own builds; this is not a cross-deployment test of identical JAR bytes. Change the default Agent version only after all applicable tests pass.
 
 For new Spring minor branches, add a representative stable patch to the framework-compatibility CI matrix. SPRING_VERSION selects the exact test dependency for build/smoke commands (pass -Dspring.version to build). Keep Boot integration profiles for real production environments; do not duplicate Demo modules or plugin JARs for each Spring minor. See AGENTS.md.

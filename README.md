@@ -24,7 +24,7 @@ The default Java Agent version lives in the root `pom.xml`. The script downloads
 
 For offline Agent preparation, set `SW_AGENT_HOME` to an extracted distribution and `SW_AGENT_VERSION` to its actual version. The caller must verify that supplied distribution/version; Maven dependencies still need to be available.
 
-CI targets Boot 2.3/JDK 8, Boot 2.7/JDK 8 and 17, and Boot 3.5/JDK 21 and runs a separate JVM smoke test with the actual Agent, checking synchronous/asynchronous trace context and listener exception behavior (no OAP required). The manual compatibility workflow accepts a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
+CI targets Boot 2.3/JDK 8, Boot 2.7/JDK 8, and Boot 3.5/JDK 21 and runs a separate JVM smoke test with the actual Agent, checking synchronous/asynchronous trace context and listener exception behavior (no OAP required). The manual compatibility workflow accepts a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
 
 ## Spring Event Plugin
 
@@ -65,7 +65,7 @@ See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.ym
 
 ## Framework versions
 
-In addition to the Boot integration matrix, CI tests representative releases of each Spring Framework minor branch from 5.0 through 7.1 (including the existing Boot 3.5 / Spring 6.2 case). To test a new framework release without changing the Demo BOM:
+The nine CI jobs cover each Spring Framework minor branch from 5.0 through 7.1. Boot integration covers 5.2, 5.3 and 6.2; six framework-only jobs cover the remaining branches. The verified official Agent distribution is cached by version. All jobs run actual-Agent checks, all Boot jobs exercise the Demo HTTP endpoints, and both production targets run config override regressions. Only the Boot 2.3/JDK 8 job uploads the canonical plugin JARs and config; each Boot job uploads its own Demo. To verify another patch/JDK combination, use the existing local build and smoke commands. To test a new framework release without changing the Demo BOM:
 
 ```bash
 export SPRING_VERSION=7.1.0
