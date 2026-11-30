@@ -1,19 +1,19 @@
 # V1 design agreement
 
-Status: Spring Event initial implementation is under review; the other modules remain planned.
+Status: Spring Event and read-only Spring ThreadPool Monitor are implemented and under review. Span Grouping is deferred. Follow [agent.md](../agent.md) for maintenance policy.
 
 ## 1. Spring Event Plugin
 
 Goal: show meaningful event and listener spans rather than only generic executor wrapper spans.
 
-- Support Spring Framework 5 application events, payload events, ApplicationListener and @EventListener; validate synchronous, asynchronous and nested dispatch.
+- Support Spring Framework 5.x through the latest stable branch for imperative application events, payload events, ApplicationListener and @EventListener; validate synchronous, asynchronous and nested dispatch.
 - Evaluate AbstractApplicationContext.publishEvent, SimpleApplicationEventMulticaster.multicastEvent/invokeListener and ApplicationListenerMethodAdapter.doInvoke. Choose the smallest non-duplicating interception set after reviewing source.
-- Capture stable event type, listener class/method, execution duration and exceptions; do not capture event payloads by default. Distinguish Spring 5.3 transactional listener dispatch from the later processEvent callback; never change transaction state or force an event to execute. Conditions may skip the method during processing. A global asynchronous multicaster can lose thread-bound transaction state in Spring 5; application configuration must handle that separately.
+- Capture stable event type, listener class/method, execution duration and exceptions; do not capture event payloads by default. Distinguish legacy and modern transactional listener dispatch from the later processEvent callback; never change transaction state or force an event to execute. Conditions may skip the method during processing. A global asynchronous multicaster can lose thread-bound transaction state in Spring 5; application configuration must handle that separately.
 - Reuse upstream threadpool context propagation; do not add a second wrapper or replace application executors.
 - Respect existing sampling, span limits and lifecycle. No context leaks, duplicate listener spans or changed exception behavior.
 - Events without an active parent may be independent traces; do not fabricate a parent. An asynchronous listener need not be a child of a completed publish span if the existing references cannot support that safely.
 
-Acceptance: a minimal Spring Boot 2 app demonstrates a published event, multiple listeners, nested events and Redis/JDBC calls under the appropriate listener context. Verify exception and no-listener scenarios and compatibility with the upstream threadpool plugin.
+Acceptance: the shared Boot Demo and actual-Agent smoke tests exercise publishing, multiple listeners, nested events, exceptions, all four imperative transaction phases, filters and official threadpool/async propagation. Official JDBC/Redis/HTTP instrumentation remains independent. Method identity is not arbitrary Java call tracing; a condition may skip a listener and @Async may only measure submission at the event span. Full OAP acceptance remains manual.
 
 ## 2. ThreadPool Monitor Plugin
 
@@ -46,6 +46,6 @@ Acceptance: compare grouped and ungrouped views using the same trace fixture; ev
 2. ThreadPool Monitor Plugin.
 3. Span Grouping deferred.
 
-Compatibility targets: Java 8 / Spring Boot 2 initially; Agent 9.6.0; OAP 10.4.0 and 11.1.0; ES and BanyanDB. Validate rather than assume compatibility. Upgrade support, HTTP payload capture, business status codes, dynamic instrumentation and agent-side span compression are out of scope.
+Compatibility targets: Java 8-compatible plugins, Boot 2.3/JDK 8 and Boot 3.5/JDK 21, Spring 5.x through latest stable representative versions, Agent 9.6.0 initially, and OAP 10.4.0/11.1.0. Validate rather than assume compatibility. Agent upgrade testing is in scope; HTTP payload capture, business status codes, arbitrary dynamic instrumentation and agent-side span compression are out of scope.
 
-Implementation has started for Spring Event only; add build infrastructure and tests as needed. Use synthetic examples; do not commit private business code, data, credentials or production identifiers.
+Add build infrastructure and tests only as needed. Use synthetic examples; do not commit private business code, data, credentials or production identifiers.

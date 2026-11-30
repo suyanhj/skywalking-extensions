@@ -4,7 +4,7 @@ Independent extensions for Apache SkyWalking, focused on asynchronous business t
 
 | Module | Status |
 | --- | --- |
-| Spring Event Plugin | Initial implementation; runtime compatibility unverified |
+| Spring Event Plugin | Standard imperative events; see actual-Agent CI for verified versions |
 | ThreadPool Monitor Plugin | Read-only Spring executor gauges using native thread_pool |
 | Span Grouping | Deferred; prototype retained, not shipped in the demo |
 
@@ -63,12 +63,11 @@ bash scripts/smoke-test.sh
 
 Use a supported JDK. Framework-only cases test standard imperative events and read-only meters, not full Boot 4 or reactive transaction compatibility. New release branches should be added after checking upstream signatures. See [agent.md](agent.md) for maintenance policy.
 
-
 The root POM defines all supported Spring/Boot pairs. Default: Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE. Switch with `bash scripts/build.sh -Pboot-2.7` or `-Pboot-3.5`; use JDK 21 for the latter. The two plugins remain single Java 8-targeted JARs per Agent version, not per Boot version. The demo selects a profile with `bash demo/run.sh --boot=3.5`. See CI results before claiming compatibility.
 
 ## Compatibility targets
 
-Java 8+, Spring Boot 2, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with Elasticsearch or BanyanDB. These are targets, not verified compatibility claims.
+Java 8-compatible plugins, Boot 2.3/2.7/3.5 and representative Spring 5.x–7.1, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with Elasticsearch or BanyanDB. These are targets, not verified compatibility claims.
 
 Independent modules, minimal dependencies, no application source changes, no Agent/OAP core changes without explicit justification. This project is not an official Apache SkyWalking distribution.
 

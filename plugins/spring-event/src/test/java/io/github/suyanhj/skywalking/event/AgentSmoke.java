@@ -50,6 +50,7 @@ public final class AgentSmoke {
         async();
         failure();
         transactional();
+        annotatedNested();
         annotatedAsync();
         filterFrameworkEvents();
         System.out.println("Spring Event Agent smoke test passed");
@@ -210,6 +211,59 @@ public final class AgentSmoke {
                 ContextManager.stopSpan();
             }
             check(!ContextManager.isActive(), "transaction callback context leaked");
+        }
+    }
+
+    public static class NestedProbe {
+        static class ChildEvent extends ApplicationEvent {
+            ChildEvent(Object source) { super(source); }
+        }
+
+        @org.springframework.beans.factory.annotation.Autowired
+        private org.springframework.context.ApplicationEventPublisher publisher;
+
+        int parentCalls;
+        int childCalls;
+        String parentTrace;
+        String childTrace;
+
+        @EventListener
+        public void parent(TestEvent event) {
+            parentCalls++;
+            parentTrace = ContextManager.getGlobalTraceId();
+            check(("SpringEvent/listener/" + NestedProbe.class.getName() + "#parent")
+                .equals(ContextManager.activeSpan().getOperationName()), "business parent listener name missing");
+            publisher.publishEvent(new ChildEvent(this));
+            check(("SpringEvent/listener/" + NestedProbe.class.getName() + "#parent")
+                .equals(ContextManager.activeSpan().getOperationName()), "nested listener leaked context");
+        }
+
+        @EventListener
+        public void child(ChildEvent event) {
+            childCalls++;
+            childTrace = ContextManager.getGlobalTraceId();
+            check(("SpringEvent/listener/" + NestedProbe.class.getName() + "#child")
+                .equals(ContextManager.activeSpan().getOperationName()), "business child listener name missing");
+        }
+    }
+
+    private static void annotatedNested() {
+        try (AnnotationConfigApplicationContext app = new AnnotationConfigApplicationContext()) {
+            app.registerBean(NestedProbe.class);
+            app.refresh();
+            NestedProbe probe = app.getBean(NestedProbe.class);
+            ContextManager.createLocalSpan("smoke/nested");
+            try {
+                String trace = ContextManager.getGlobalTraceId();
+                app.publishEvent(new TestEvent());
+                check(probe.parentCalls == 1 && probe.childCalls == 1, "nested event call counts");
+                check(trace.equals(probe.parentTrace) && trace.equals(probe.childTrace),
+                    "nested event trace propagation");
+                check("smoke/nested".equals(ContextManager.activeSpan().getOperationName()), "nested parent lost");
+            } finally {
+                ContextManager.stopSpan();
+            }
+            check(!ContextManager.isActive(), "nested context leaked");
         }
     }
 
