@@ -74,7 +74,7 @@ bash scripts/build.sh -DskipTests
 bash scripts/start.sh
 ```
 
-`start.sh` reuses the built Demo, matching plugin JARs and Agent distribution without running Maven. Export the same `SW_AGENT_VERSION` and `SW_AGENT_HOME` for both commands when overriding the defaults. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
+`start.sh` reuses the built Demo, matching plugin JARs and Agent distribution without running Maven. Export the same `SW_AGENT_VERSION` and `SW_AGENT_HOME` for both commands when overriding the defaults. The Demo reports application logs to OAP by default using the official Logback toolkit; set `log-report: false` in `demo/agent.yml` to keep console-only logging. CI exercises Demo endpoints and appender startup without OAP. No extra UI or Node runtime is needed.
 
 ## Framework versions
 

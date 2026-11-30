@@ -14,6 +14,8 @@ export SW_AGENT_KEEP_TRACING=true
 export SW_AGENT_SAMPLE=-1
 export SW_AGENT_COLLECTOR_BACKEND_SERVICES=127.0.0.1:1
 export SW_AGENT_NAME=extension-demo-smoke
+# Exercise official gRPC appender initialization on each Boot/JDK target, without OAP.
+export LOGGING_CONFIG=classpath:logback-oap.xml
 java "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
 pid=$!
 if ! python3 - <<'PY'
@@ -60,3 +62,6 @@ then
     tail -n 100 "$temp/demo.log"
     exit 1
 fi
+
+# The same event message must still reach the local console with reporting enabled.
+grep -q "Synthetic event listener: async" "$temp/demo.log"

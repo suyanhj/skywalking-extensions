@@ -2,6 +2,8 @@
 package io.github.suyanhj.skywalking.demo;
 
 import java.util.concurrent.CountDownLatch;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.ApplicationListener;
@@ -10,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 @Component
 public class DemoEvents implements ApplicationListener<DemoEvents.Event> {
+    private static final Logger LOG = LoggerFactory.getLogger(DemoEvents.class);
     private final DemoWork work;
     private final ApplicationEventPublisher publisher;
 
@@ -55,6 +58,7 @@ public class DemoEvents implements ApplicationListener<DemoEvents.Event> {
     public void handle(Event event) {
         try {
             event.observations.record(event.getClass().getName(), "DemoEvents#handle");
+            LOG.info("Synthetic event listener: {}", event.mode);
             work.task(10);
             if ("nested".equals(event.mode)) {
                 publisher.publishEvent(new Child(this, event.done, event.observations));
