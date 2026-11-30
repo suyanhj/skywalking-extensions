@@ -3,8 +3,8 @@
 This is a local-only Spring Boot 2.3 / Java 8+ (default) service. No Redis, MySQL or additional service is needed. It is not a production application.
 
 1. Edit `demo/agent.yml`: set `oap` to the OAP gRPC address (host:11800, not GraphQL port 12800).
-2. Run from the repository root: `bash demo/run.sh` (Boot 2.3). For Boot 2.7 use `bash demo/run.sh --boot=2.7`; for Boot 3.5 use JDK 21 and `bash demo/run.sh --boot=3.5`. The script builds the project, copies the matching official Agent into demo/target, and loads the built extension(s) and official threadpool plugin. It reads the flat YAML scalars before the JVM starts; do not add nested keys, inline comments or multiline values to this file.
-3. Open http://127.0.0.1:18080/demo for the endpoint list. The service binds to localhost by default. Spring Boot options may be passed to run.sh, e.g. --server.port=18081.
+2. Run from the repository root: `bash scripts/build.sh -DskipTests` (Boot 2.3), then `bash scripts/start.sh`. If already built, only run `start.sh`; it never invokes Maven. Build with `-Pboot-2.7` or `-Pboot-3.5` for a different Boot version (JDK 21 for 3.5). The launcher uses the last built Demo JAR, refreshes the disposable Agent under demo/target, and requires both matching extension JARs and the official threadpool plugin. It reads the flat YAML scalars before the JVM starts; do not add nested keys, inline comments or multiline values to this file. Alternatively `bash demo/run.sh --boot=2.3` (or 2.7/3.5) builds and starts in one command.
+3. Open http://127.0.0.1:18080/demo for the endpoint list. The service binds to localhost by default. Spring Boot options may be passed to start.sh or run.sh, e.g. --server.port=18081.
 4. Trigger a case and use the returned traceId or service skywalking-extension-demo in your own OAP/Horizon. Allow time for Agent registration and segment ingestion. OAP sampling can discard the traces; set 100% sampling for this test service if necessary.
 
 ```bash
@@ -37,7 +37,7 @@ curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=600'
 
 The demo loads the read-only ThreadPool Monitor plugin. Inspect native meter_thread_pool in OAP/Horizon; no additional MAL rule is required if the official threadpool rule is enabled. Span Grouping is deferred; repeat endpoints remain useful for inspecting the raw trace and span limit. CI exercises demo endpoints without an Agent, actual Agent plugin behavior, and the same HTTP callbacks in a real-Agent Demo process without OAP. Manual OAP validation is separate.
 
-To compare with/without extensions, use a matching Agent directly with the built demo jar and equivalent Agent environment variables. For an Agent upgrade, set SW_AGENT_VERSION before run.sh; SW_AGENT_HOME can select an existing matching distribution. Environment variables override the corresponding demo YAML values.
+To compare with/without extensions, use a matching Agent directly with the built demo jar and equivalent Agent environment variables. For an Agent upgrade, export SW_AGENT_VERSION before building and starting; SW_AGENT_HOME can select an existing matching distribution. Use the same Agent settings for both commands. Environment variables override the corresponding demo YAML values.
 
 ## Compare actual trace IDs
 

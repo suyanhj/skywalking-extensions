@@ -63,7 +63,14 @@ The plugin does not implement separate async propagation or measure the actual @
 
 ## Manual test demo
 
-See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then run `bash demo/run.sh` to exercise events, executor load and repeated spans in your own OAP. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
+See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then build and start separately:
+
+```bash
+bash scripts/build.sh -DskipTests
+bash scripts/start.sh
+```
+
+`start.sh` reuses the built Demo, matching plugin JARs and Agent distribution without running Maven. Use `bash demo/run.sh` for build + start in one command. Export the same `SW_AGENT_VERSION` and `SW_AGENT_HOME` for both commands when overriding the defaults. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
 
 ## Framework versions
 
