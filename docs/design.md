@@ -1,6 +1,6 @@
 # V1 design agreement
 
-Status: Spring Event and read-only Spring ThreadPool Monitor are implemented and under review. Span Grouping is deferred. Follow [agent.md](../agent.md) for maintenance policy.
+Status: Spring Event and read-only Spring ThreadPool Monitor are implemented and under review. Span Grouping is deferred. Follow [AGENTS.md](../AGENTS.md) for maintenance policy.
 
 ## 1. Spring Event Plugin
 

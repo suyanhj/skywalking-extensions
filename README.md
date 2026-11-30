@@ -61,7 +61,7 @@ bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspri
 bash scripts/smoke-test.sh
 ```
 
-Use a supported JDK. Framework-only cases test standard imperative events and read-only meters, not full Boot 4 or reactive transaction compatibility. New release branches should be added after checking upstream signatures. See [agent.md](agent.md) for maintenance policy.
+Use a supported JDK. Framework-only cases test standard imperative events and read-only meters, not full Boot 4 or reactive transaction compatibility. New release branches should be added after checking upstream signatures. See [AGENTS.md](AGENTS.md) for maintenance policy.
 
 The root POM defines all supported Spring/Boot pairs. Default: Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE. Switch with `bash scripts/build.sh -Pboot-2.7` or `-Pboot-3.5`; use JDK 21 for the latter. The two plugins remain single Java 8-targeted JARs per Agent version, not per Boot version. The demo selects a profile with `bash demo/run.sh --boot=3.5`. See CI results before claiming compatibility.
 

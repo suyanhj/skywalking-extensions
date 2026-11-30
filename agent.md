@@ -1,9 +1,0 @@
-# Maintenance principles
-
-- Active scope: Spring Event and read-only Spring ThreadPoolTaskExecutor metrics. Span Grouping is deferred; no middleware listener work.
-- Reuse official Agent APIs and plugins. No Agent fork, OAP/UI source changes, business changes, JDK instrumentation, task wrapping or duplicate context propagation.
-- Keep one Java 8-compatible JAR per plugin per Agent version. Split only for incompatible enhancement semantics; match classes/methods and use witnesses when needed.
-- Centralize versions. Verify the current production Boot 2.3/JDK 8, upgrade Boot 3.5/JDK 21, and representative Spring 5.x through latest stable branches. New Agent versions require actual-Agent CI, not only compilation.
-- Preserve business behavior, MDC, exceptions, sampling, span limits and trace references. Bound metrics; no sensitive payload collection. Do not claim unsupported coverage or zero overhead.
-- Maintain the shared Demo for manual OAP acceptance and automated regression tests. Keep tests meaningful, docs concise, examples synthetic. Review PRs before merging.
-- Read [design](docs/design.md) and [upgrade guide](docs/agent-upgrade.md). Update these rules when scope or compatibility policy changes.

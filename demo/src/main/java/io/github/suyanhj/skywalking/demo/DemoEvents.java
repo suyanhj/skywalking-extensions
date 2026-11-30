@@ -20,6 +20,7 @@ public class DemoEvents implements ApplicationListener<DemoEvents.Event> {
 
     public static class Event extends ApplicationEvent {
         final String mode;
+        final TraceObservations observations = new TraceObservations();
         final CountDownLatch done;
 
         Event(Object source, String mode) {
@@ -31,16 +32,19 @@ public class DemoEvents implements ApplicationListener<DemoEvents.Event> {
 
     public static class Child extends ApplicationEvent {
         final CountDownLatch done;
+        final TraceObservations observations;
 
-        Child(Object source, CountDownLatch done) {
+        Child(Object source, CountDownLatch done, TraceObservations observations) {
             super(source);
             this.done = done;
+            this.observations = observations;
         }
     }
 
     @Override
     public void onApplicationEvent(Event event) {
         try {
+            event.observations.record(event.getClass().getName(), "DemoEvents#onApplicationEvent");
             work.repeated();
         } finally {
             event.done.countDown();
@@ -50,9 +54,10 @@ public class DemoEvents implements ApplicationListener<DemoEvents.Event> {
     @EventListener
     public void handle(Event event) {
         try {
+            event.observations.record(event.getClass().getName(), "DemoEvents#handle");
             work.task(10);
             if ("nested".equals(event.mode)) {
-                publisher.publishEvent(new Child(this, event.done));
+                publisher.publishEvent(new Child(this, event.done, event.observations));
             }
             if ("error".equals(event.mode)) {
                 work.failure();

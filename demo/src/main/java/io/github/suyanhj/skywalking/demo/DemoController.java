@@ -40,6 +40,8 @@ public class DemoController {
             "POST /demo/events/sync", "POST /demo/events/async", "POST /demo/events/nested",
             "POST /demo/events/error", "POST /demo/events/empty",
             "POST /demo/events/transactional?commit=true",
+            "POST /demo/events/payload?async=false&condition=true",
+            "POST /demo/events/payload?async=true&condition=true",
             "POST /demo/threadpool/load?tasks=10&millis=500", "GET /demo/threadpool/status",
             "POST /demo/spans/repeat?count=100&error=false"
         });
@@ -50,7 +52,9 @@ public class DemoController {
     public Map<String, Object> event(@PathVariable("mode") String mode) throws InterruptedException {
         Map<String, Object> result = result();
         if ("empty".equals(mode)) {
-            new SimpleApplicationEventMulticaster().multicastEvent(new DemoEvents.Event(this, mode));
+            DemoEvents.Event empty = new DemoEvents.Event(this, mode);
+            new SimpleApplicationEventMulticaster().multicastEvent(empty);
+            empty.observations.appendTo(result);
             result.put("completed", true);
             return result;
         }
@@ -68,6 +72,7 @@ public class DemoController {
         }
         result.put("completed", event.done.await(5, TimeUnit.SECONDS));
         result.put("mode", mode);
+        event.observations.appendTo(result);
         return result;
     }
 
@@ -96,6 +101,16 @@ public class DemoController {
     @GetMapping("/threadpool/status")
     public Map<String, Object> status() {
         Map<String, Object> result = result();
+        result.put("poolName", "spring:" + pool.getThreadNamePrefix());
+        result.put("core_pool_size", pool.getCorePoolSize());
+        result.put("max_pool_size", pool.getMaxPoolSize());
+        result.put("largest_pool_size", pool.getThreadPoolExecutor().getLargestPoolSize());
+        result.put("task_count", pool.getThreadPoolExecutor().getTaskCount());
+        result.put("queue_capacity", pool.getThreadPoolExecutor().getQueue().size() + pool.getThreadPoolExecutor().getQueue().remainingCapacity());
+        result.put("active_size", pool.getActiveCount());
+        result.put("pool_size", pool.getPoolSize());
+        result.put("queue_size", pool.getThreadPoolExecutor().getQueue().size());
+        result.put("completed_task_count", pool.getThreadPoolExecutor().getCompletedTaskCount());
         result.put("active", pool.getActiveCount());
         result.put("size", pool.getPoolSize());
         result.put("queue", pool.getThreadPoolExecutor().getQueue().size());

@@ -15,6 +15,9 @@ curl -X POST http://127.0.0.1:18080/demo/events/error
 curl -X POST http://127.0.0.1:18080/demo/events/empty
 curl -X POST 'http://127.0.0.1:18080/demo/events/transactional?commit=true'
 curl -X POST 'http://127.0.0.1:18080/demo/events/transactional?commit=false'
+curl -X POST 'http://127.0.0.1:18080/demo/events/payload?async=false&condition=true'
+curl -X POST 'http://127.0.0.1:18080/demo/events/payload?async=true&condition=true'
+curl -X POST 'http://127.0.0.1:18080/demo/events/payload?async=true&condition=false'
 curl -X POST 'http://127.0.0.1:18080/demo/threadpool/load?tasks=10&millis=2000'
 curl http://127.0.0.1:18080/demo/threadpool/status
 curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=100&error=true'
@@ -26,7 +29,8 @@ curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=600'
 | sync / async | dispatch and listener spans; async has original executor wrapper and propagated trace ID |
 | nested | parent event publishes child event; inspect their relationship |
 | error / empty | listener error span / dispatch without listener; no context leaks |
-| transactional | isolated synchronous context; synthetic Spring synchronization, no database; AFTER_COMMIT callback executes only when committed, dispatch and process spans differ |
+| transactional | isolated synchronous context; synthetic Spring synchronization, no database; commit: BEFORE_COMMIT, AFTER_COMMIT, AFTER_COMPLETION; rollback: AFTER_ROLLBACK, AFTER_COMPLETION; dispatch and process spans differ |
+| payload | actual payload class, annotated sync/async method; false condition skips business method (dispatch span may remain) |
 | load | 2 workers + 4 queue slots; excess submissions can reject; inspect queue and completion. Event delivery uses a separate DemoEvent- pool to avoid affecting lifecycle events |
 | repeat 100 | many consecutive Demo/repeated spans, one optional Demo/failure error; future grouping can collapse them |
 | repeat 600 | with span limit 500, some spans are not recorded; callsExecuted is ground truth, not the number stored |
@@ -34,3 +38,9 @@ curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=600'
 The demo loads the read-only ThreadPool Monitor plugin. Inspect native meter_thread_pool in OAP/Horizon; no additional MAL rule is required if the official threadpool rule is enabled. Span Grouping is deferred; repeat endpoints remain useful for inspecting the raw trace and span limit. CI exercises demo endpoints and actual Agent plugin behavior. Manual OAP validation is separate.
 
 To compare with/without extensions, use a matching Agent directly with the built demo jar and equivalent Agent environment variables. For an Agent upgrade, set SW_AGENT_VERSION before run.sh; SW_AGENT_HOME can select an existing matching distribution. Environment variables override the corresponding demo YAML values.
+
+## Compare actual trace IDs
+
+Event endpoints return the request traceId, callbacks (eventType, listener, thread and traceId), and traceMatched. true means all observed callbacks had the same nonempty real ID; false means a mismatch; null means no callback or unavailable tracing (including running without Agent). Check completed and callback counts separately. Query the trace in Horizon to verify span names, errors and cross-segment references; equal IDs alone do not prove all spans were stored. The sync case uses a method reference for its second listener, so its span name may be a synthetic class; the payload endpoint exercises a real annotated method.
+
+Threadpool status returns the nine native metric names for comparison to meter_thread_pool. Keep the load active across at least one Agent/OAP reporting interval when testing gauges. Internal lifecycle checks (duplicate registration, exact decorator preservation, caller-runs behavior and context cleanup) remain in real-Agent CI; they are not all HTTP endpoints. To check event filters, set JVM properties via JAVA_TOOL_OPTIONS, restart, and compare callbacks to spans. For example -Dskywalking.plugin.springevent.trace_listener=false should suppress listener spans without changing execution. No UI changes.
