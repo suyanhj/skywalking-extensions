@@ -24,17 +24,21 @@ The default Java Agent version lives in the root `pom.xml`. The script downloads
 
 For offline Agent preparation, set `SW_AGENT_HOME` to an extracted distribution and `SW_AGENT_VERSION` to its actual version. The caller must verify that supplied distribution/version; Maven dependencies still need to be available.
 
-CI builds with JDK 8 and 17 and runs a separate JVM smoke test with the actual Agent, checking synchronous/asynchronous trace context and listener exception behavior (no OAP required). The manual compatibility workflow accepts a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
+CI targets Boot 2.3/JDK 8, Boot 2.7/JDK 8 and 17, and Boot 3.5/JDK 21 and runs a separate JVM smoke test with the actual Agent, checking synchronous/asynchronous trace context and listener exception behavior (no OAP required). The manual compatibility workflow accepts a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
 
 ## Spring Event Plugin
 
 Copy the matching JAR from `plugins/spring-event/target/` into the official Agent's `plugins/` directory, then restart the application. Remove the JAR and restart to disable. For async events also enable the official JDK threadpool plugin; no second context propagation implementation is included.
 
-Initial implementation targets Spring 5.3's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Spring 5.3 transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
+Targets Spring 5.2–6.2's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Legacy (5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
 
 ## Manual test demo
 
 See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then run `bash demo/run.sh` to exercise events, executor load and repeated spans in your own OAP. CI tests demo endpoints without OAP. No extra UI or Node runtime is needed.
+
+## Framework versions
+
+The root POM defines all supported Spring/Boot pairs. Default: Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE. Switch with `bash scripts/build.sh -Pboot-2.7` or `-Pboot-3.5`; use JDK 21 for the latter. The two plugins remain single Java 8-targeted JARs per Agent version, not per Boot version. The demo selects a profile with `bash demo/run.sh --boot=3.5`. See CI results before claiming compatibility.
 
 ## Compatibility targets
 

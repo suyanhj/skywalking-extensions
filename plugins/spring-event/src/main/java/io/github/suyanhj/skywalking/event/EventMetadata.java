@@ -38,9 +38,7 @@ final class EventMetadata {
         Class<?> adapter = findClass(type, METHOD_ADAPTER);
         if (adapter != null) {
             try {
-                Method accessor = adapter.getDeclaredMethod("getTargetMethod");
-                accessor.setAccessible(true);
-                Method target = (Method) accessor.invoke(listener);
+                Method target = targetMethod(adapter, listener);
                 if (target != null) {
                     return target.getDeclaringClass().getName() + "#" + target.getName();
                 }
@@ -51,11 +49,25 @@ final class EventMetadata {
         return stableClassName(type) + "#onApplicationEvent";
     }
 
+    private static Method targetMethod(Class<?> adapter, Object listener) throws ReflectiveOperationException {
+        try {
+            Method accessor = adapter.getDeclaredMethod("getTargetMethod");
+            accessor.setAccessible(true);
+            return (Method) accessor.invoke(listener);
+        } catch (NoSuchMethodException legacy) {
+            // Spring <= 5.2 exposes only the field.
+            java.lang.reflect.Field field = adapter.getDeclaredField("targetMethod");
+            field.setAccessible(true);
+            return (Method) field.get(listener);
+        }
+    }
+
     static boolean transactional(Object listener) {
         if (listener == null) return false;
         for (Class<?> type = listener.getClass(); type != null; type = type.getSuperclass()) {
             String name = type.getName();
             if ("org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter".equals(name)
+                    || "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter".equals(name)
                     || "org.springframework.transaction.event.TransactionalApplicationListenerAdapter".equals(name)) {
                 return true;
             }
@@ -65,7 +77,18 @@ final class EventMetadata {
 
     static String transactionPhase(Object listener) {
         try {
-            Object phase = listener.getClass().getMethod("getTransactionPhase").invoke(listener);
+            Object phase;
+            try {
+                phase = listener.getClass().getMethod("getTransactionPhase").invoke(listener);
+            } catch (NoSuchMethodException legacy) {
+                Class<?> type = findClass(listener.getClass(),
+                    "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter");
+                if (type == null) return "unknown";
+                java.lang.reflect.Field field = type.getDeclaredField("annotation");
+                field.setAccessible(true);
+                java.lang.annotation.Annotation annotation = (java.lang.annotation.Annotation) field.get(listener);
+                phase = annotation.annotationType().getMethod("phase").invoke(annotation);
+            }
             return phase instanceof Enum ? ((Enum<?>) phase).name() : "unknown";
         } catch (ReflectiveOperationException | RuntimeException ignored) {
             return "unknown";

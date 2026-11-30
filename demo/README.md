@@ -1,9 +1,9 @@
 # Manual plugin demo
 
-This is a local-only Spring Boot 2.7 / Java 8+ service. No Redis, MySQL or additional service is needed. It is not a production application.
+This is a local-only Spring Boot 2.3 / Java 8+ (default) service. No Redis, MySQL or additional service is needed. It is not a production application.
 
 1. Edit `demo/agent.yml`: set `oap` to the OAP gRPC address (host:11800, not GraphQL port 12800).
-2. Run from the repository root: `bash demo/run.sh`. The script builds the project, copies the matching official Agent into demo/target, and loads the built extension(s) and official threadpool plugin. It reads the flat YAML scalars before the JVM starts; do not add nested keys, inline comments or multiline values to this file.
+2. Run from the repository root: `bash demo/run.sh` (Boot 2.3). For Boot 2.7 use `bash demo/run.sh --boot=2.7`; for Boot 3.5 use JDK 21 and `bash demo/run.sh --boot=3.5`. The script builds the project, copies the matching official Agent into demo/target, and loads the built extension(s) and official threadpool plugin. It reads the flat YAML scalars before the JVM starts; do not add nested keys, inline comments or multiline values to this file.
 3. Open http://127.0.0.1:18080/demo for the endpoint list. The service binds to localhost by default. Spring Boot options may be passed to run.sh, e.g. --server.port=18081.
 4. Trigger a case and use the returned traceId or service skywalking-extension-demo in your own OAP/Horizon. Allow time for Agent registration and segment ingestion. OAP sampling can discard the traces; set 100% sampling for this test service if necessary.
 

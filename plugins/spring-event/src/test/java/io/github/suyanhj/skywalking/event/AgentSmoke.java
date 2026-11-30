@@ -11,6 +11,7 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.SimpleApplicationEventMulticaster;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListenerFactory;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -111,6 +112,9 @@ public final class AgentSmoke {
 
     public static class TransactionProbe {
         int calls;
+        int before;
+        int rollback;
+        int completion;
         String operation;
         String trace;
 
@@ -119,6 +123,29 @@ public final class AgentSmoke {
             calls++;
             operation = ContextManager.activeSpan().getOperationName();
             trace = ContextManager.getGlobalTraceId();
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
+        public void beforeCommit(TestEvent event) {
+            before++;
+            checkCallback("beforeCommit");
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_ROLLBACK)
+        public void afterRollback(TestEvent event) {
+            rollback++;
+            checkCallback("afterRollback");
+        }
+
+        @TransactionalEventListener(phase = TransactionPhase.AFTER_COMPLETION)
+        public void afterCompletion(TestEvent event) {
+            completion++;
+            checkCallback("afterCompletion");
+        }
+
+        private void checkCallback(String method) {
+            check(("SpringEvent/transactional/process/" + TransactionProbe.class.getName() + "#" + method)
+                .equals(ContextManager.activeSpan().getOperationName()), "callback span missing: " + method);
         }
     }
 
@@ -139,14 +166,30 @@ public final class AgentSmoke {
                 try {
                     app.publishEvent(new TestEvent());
                     check(probe.calls == 0, "after-commit listener executed too early");
+                    for (TransactionSynchronization synchronization : TransactionSynchronizationManager.getSynchronizations()) {
+                        synchronization.beforeCommit(false);
+                    }
+                    check(probe.before == 1, "before-commit missing");
                     TransactionSynchronizationUtils.invokeAfterCompletion(
                         TransactionSynchronizationManager.getSynchronizations(), TransactionSynchronization.STATUS_COMMITTED);
-                    check(probe.calls == 1, "after-commit listener missing");
+                    check(probe.calls == 1 && probe.rollback == 0 && probe.completion == 1, "commit callbacks");
                     check(("SpringEvent/transactional/process/" + TransactionProbe.class.getName() + "#afterCommit")
                         .equals(probe.operation), "actual transactional callback span missing: " + probe.operation);
                     check(trace.equals(probe.trace), "transaction callback trace changed");
                     check("smoke/transaction".equals(ContextManager.activeSpan().getOperationName()),
                         "transaction parent lost");
+                } finally {
+                    TransactionSynchronizationManager.clearSynchronization();
+                    TransactionSynchronizationManager.setActualTransactionActive(false);
+                }
+                TransactionSynchronizationManager.setActualTransactionActive(true);
+                TransactionSynchronizationManager.initSynchronization();
+                try {
+                    app.publishEvent(new TestEvent());
+                    TransactionSynchronizationUtils.invokeAfterCompletion(
+                        TransactionSynchronizationManager.getSynchronizations(), TransactionSynchronization.STATUS_ROLLED_BACK);
+                    check(probe.calls == 1 && probe.before == 1 && probe.rollback == 1 && probe.completion == 2,
+                        "rollback callbacks");
                 } finally {
                     TransactionSynchronizationManager.clearSynchronization();
                     TransactionSynchronizationManager.setActualTransactionActive(false);

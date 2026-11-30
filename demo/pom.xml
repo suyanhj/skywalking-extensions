@@ -8,7 +8,6 @@
         <relativePath>../pom.xml</relativePath>
     </parent>
     <artifactId>extension-demo</artifactId>
-    <properties><spring-boot.version>2.7.18</spring-boot.version></properties>
     <dependencyManagement><dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>

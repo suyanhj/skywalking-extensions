@@ -12,10 +12,36 @@
     </modules>
     <properties>
         <skywalking.version>9.6.0</skywalking.version>
-        <spring.version>5.3.39</spring.version>
+        <spring.version>5.2.15.RELEASE</spring.version>
+        <spring-boot.version>2.3.12.RELEASE</spring-boot.version>
+        <maven.compiler.parameters>true</maven.compiler.parameters>
         <maven.compiler.release>8</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
+    <!-- One profile controls both the test library and the demo BOM. -->
+    <profiles>
+        <profile>
+            <id>boot-2.3</id>
+            <properties>
+                <spring.version>5.2.15.RELEASE</spring.version>
+                <spring-boot.version>2.3.12.RELEASE</spring-boot.version>
+            </properties>
+        </profile>
+        <profile>
+            <id>boot-2.7</id>
+            <properties>
+                <spring.version>5.3.31</spring.version>
+                <spring-boot.version>2.7.18</spring-boot.version>
+            </properties>
+        </profile>
+        <profile>
+            <id>boot-3.5</id>
+            <properties>
+                <spring.version>6.2.19</spring.version>
+                <spring-boot.version>3.5.16</spring-boot.version>
+            </properties>
+        </profile>
+    </profiles>
     <dependencyManagement>
         <dependencies>
             <!-- Locally installed, exact official distribution JAR; never packaged into plugins. -->

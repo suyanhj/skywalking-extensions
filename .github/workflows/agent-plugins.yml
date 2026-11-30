@@ -17,7 +17,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        java: [8, 17]
+        include:
+          - {java: 8, boot: '2.3'}
+          - {java: 8, boot: '2.7'}
+          - {java: 17, boot: '2.7'}
+          - {java: 21, boot: '3.5'}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -28,14 +32,16 @@ jobs:
       - name: Build against official Agent
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
-        run: bash scripts/build.sh
+          DEMO_BOOT: ${{ matrix.boot }}
+        run: bash scripts/build.sh -Pboot-$DEMO_BOOT
       - name: Smoke test with actual Agent
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+          DEMO_BOOT: ${{ matrix.boot }}
         run: bash scripts/smoke-test.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: extension-plugins-java${{ matrix.java }}
+          name: extensions-boot${{ matrix.boot }}-java${{ matrix.java }}
           path: |
             plugins/*/target/*-plugin-*.jar
             demo/target/extension-demo.jar

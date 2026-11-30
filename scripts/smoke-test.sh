@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 version="${SW_AGENT_VERSION:-$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)}"
+profile="boot-${DEMO_BOOT:-2.3}"
 module="$PWD/plugins/spring-event"
 source_agent="${SW_AGENT_HOME:-$PWD/.agent/$version/skywalking-agent}"
 test -f "$source_agent/skywalking-agent.jar"
@@ -14,7 +15,7 @@ agent="$temp/agent"
 rm -f "$agent/plugins/"spring-event-plugin-*.jar
 cp "$module/target/spring-event-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
 cp "$agent/bootstrap-plugins/"apm-jdk-threadpool-plugin-*.jar "$agent/plugins/"
-mvn -B -pl plugins/spring-event -Dskywalking.version="$version" \
+mvn -B -P"$profile" -pl plugins/spring-event -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
     -Dmdep.includeScope=test -Dmdep.outputFile="$temp/classpath"
 cp "$PWD/plugins/threadpool-monitor/target/threadpool-monitor-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
@@ -32,7 +33,7 @@ timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
 }
 
 module="$PWD/plugins/threadpool-monitor"
-mvn -B -pl plugins/threadpool-monitor -Dskywalking.version="$version" \
+mvn -B -P"$profile" -pl plugins/threadpool-monitor -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
     -Dmdep.includeScope=test -Dmdep.outputFile="$temp/pool-classpath"
 classpath="$(tr ':' '\n' < "$temp/pool-classpath" | grep -v '/local/skywalking/agent-distribution/' | paste -sd: -)"
