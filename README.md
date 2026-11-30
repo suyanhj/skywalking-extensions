@@ -24,7 +24,7 @@ The default Java Agent version lives in the root `pom.xml`. The script downloads
 
 For offline Agent preparation, set `SW_AGENT_HOME` to an extracted distribution and `SW_AGENT_VERSION` to its actual version. The caller must verify that supplied distribution/version; Maven dependencies still need to be available.
 
-CI builds with JDK 8 and 17. The manual compatibility workflow accepts a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
+CI builds with JDK 8 and 17 and runs a separate JVM smoke test with the actual Agent, checking synchronous/asynchronous trace context and listener exception behavior (no OAP required). The manual compatibility workflow accepts a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
 
 ## Spring Event Plugin
 

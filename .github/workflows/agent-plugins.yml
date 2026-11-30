@@ -29,6 +29,10 @@ jobs:
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
         run: bash scripts/build.sh
+      - name: Smoke test with actual Agent
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+        run: bash scripts/smoke-test.sh
       - uses: actions/upload-artifact@v4
         with:
           name: spring-event-java${{ matrix.java }}
