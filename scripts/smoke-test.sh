@@ -45,3 +45,9 @@ timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
     if [[ -d "$agent/logs" ]]; then tail -n 100 "$agent/logs/"*.log || true; fi
     exit 1
 }
+
+# Boot matrix only: exercise the exact HTTP endpoints used for manual OAP acceptance.
+# Framework-only jobs intentionally do not build the demo.
+if [[ -z "${SPRING_VERSION:-}" ]]; then
+    bash scripts/demo-smoke.sh "$agent"
+fi

@@ -30,7 +30,7 @@ final class TraceObservations {
         boolean same = available;
         for (Map<String, Object> item : snapshot) {
             String id = (String) item.get("traceId");
-            same &= valid(id) && requestTrace.equals(id);
+            same = same && valid(id) && requestTrace.equals(id);
         }
         result.put("traceMatched", available ? same : null);
     }

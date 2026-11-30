@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+set -euo pipefail
+cd "$(dirname "$0")/.."
+agent="$(cd "$1" && pwd)"
+temp="$(mktemp -d)"
+pid=""
+cleanup() {
+    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi
+    rm -rf "$temp"
+}
+trap cleanup EXIT
+export SW_AGENT_KEEP_TRACING=true
+export SW_AGENT_SAMPLE=-1
+export SW_AGENT_COLLECTOR_BACKEND_SERVICES=127.0.0.1:1
+export SW_AGENT_NAME=extension-demo-smoke
+java "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
+pid=$!
+if ! python3 - <<'PY'
+import json
+import time
+import urllib.request
+base = "http://127.0.0.1:18081"
+def get(path, post=False):
+    req = urllib.request.Request(base + path, data=b"" if post else None,
+                                 method="POST" if post else "GET")
+    with urllib.request.urlopen(req, timeout=15) as response:
+        return json.load(response)
+for _ in range(60):
+    try:
+        get("/demo")
+        break
+    except (OSError, ValueError):
+        time.sleep(1)
+else:
+    raise AssertionError("Demo failed to start")
+def callbacks(path, count):
+    result = get(path, True)
+    assert len(result["callbacks"]) == count, (path, result)
+    assert result.get("completed", True), (path, result)
+    assert result["traceId"] not in (None, "", "N/A", "Ignored_Trace"), (path, result)
+    assert result["traceMatched"] is (True if count else None), (path, result)
+    for callback in result["callbacks"]:
+        assert callback["eventType"] and callback["listener"] and callback["thread"], callback
+    print(path, "passed")
+    return result
+for mode, count in (("sync",2),("async",2),("nested",3),("error",2),("empty",0)):
+    callbacks("/demo/events/" + mode, count)
+for commit, count in (("true",3),("false",2)):
+    callbacks("/demo/events/transactional?commit=" + commit, count)
+for async_mode in ("true","false"):
+    callbacks("/demo/events/payload?async=" + async_mode + "&condition=true", 1)
+    callbacks("/demo/events/payload?async=" + async_mode + "&condition=false", 0)
+pool = get("/demo/threadpool/status")
+assert pool["poolName"] == "spring:DemoWorker-", pool
+assert pool["core_pool_size"] == pool["max_pool_size"] == 2 and pool["queue_capacity"] == 4, pool
+print("Demo HTTP smoke test passed")
+PY
+then
+    tail -n 100 "$temp/demo.log"
+    exit 1
+fi
