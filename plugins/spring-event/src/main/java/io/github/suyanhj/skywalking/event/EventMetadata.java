@@ -51,6 +51,27 @@ final class EventMetadata {
         return stableClassName(type) + "#onApplicationEvent";
     }
 
+    static boolean transactional(Object listener) {
+        if (listener == null) return false;
+        for (Class<?> type = listener.getClass(); type != null; type = type.getSuperclass()) {
+            String name = type.getName();
+            if ("org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter".equals(name)
+                    || "org.springframework.transaction.event.TransactionalApplicationListenerAdapter".equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static String transactionPhase(Object listener) {
+        try {
+            Object phase = listener.getClass().getMethod("getTransactionPhase").invoke(listener);
+            return phase instanceof Enum ? ((Enum<?>) phase).name() : "unknown";
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return "unknown";
+        }
+    }
+
     private static Class<?> findClass(Class<?> type, String name) {
         for (Class<?> current = type; current != null; current = current.getSuperclass()) {
             if (current.getName().equals(name)) {

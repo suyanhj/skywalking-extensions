@@ -13,15 +13,27 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
     public void beforeMethod(EnhancedInstance instance, Method method, Object[] args,
                              Class<?>[] types, MethodInvocationContext context) {
         boolean dispatch = "multicastEvent".equals(method.getName());
-        String event = EventMetadata.eventType(args[dispatch ? 0 : 1]);
-        String listener = dispatch ? null : EventMetadata.listener(args[0]);
-        String operation = dispatch ? "SpringEvent/publish/" + event : "SpringEvent/listener/" + listener;
+        boolean transactionCallback = "processEvent".equals(method.getName());
+        if (transactionCallback && !EventMetadata.transactional(instance)) {
+            return; // Ordinary @EventListener already has a multicaster listener span.
+        }
+        Object listenerObject = transactionCallback ? instance : dispatch ? null : args[0];
+        boolean transactional = EventMetadata.transactional(listenerObject);
+        String event = EventMetadata.eventType(args[dispatch || transactionCallback ? 0 : 1]);
+        String listener = listenerObject == null ? null : EventMetadata.listener(listenerObject);
+        String operation = dispatch ? "SpringEvent/publish/" + event
+            : transactionCallback ? "SpringEvent/transactional/process/" + listener
+            : transactional ? "SpringEvent/transactional/dispatch/" + listener
+            : "SpringEvent/listener/" + listener;
         AbstractSpan span = ContextManager.createLocalSpan(operation);
         // Per-invocation state: nested and concurrent callbacks cannot overwrite each other.
         context.setContext(span);
         span.tag("event.type", event);
         if (listener != null) {
             span.tag("event.listener", listener);
+        }
+        if (transactional) {
+            span.tag("event.transaction_phase", EventMetadata.transactionPhase(listenerObject));
         }
     }
 

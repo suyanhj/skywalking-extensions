@@ -8,7 +8,7 @@ Goal: show meaningful event and listener spans rather than only generic executor
 
 - Support Spring Framework 5 application events, payload events, ApplicationListener and @EventListener; validate synchronous, asynchronous and nested dispatch.
 - Evaluate AbstractApplicationContext.publishEvent, SimpleApplicationEventMulticaster.multicastEvent/invokeListener and ApplicationListenerMethodAdapter.doInvoke. Choose the smallest non-duplicating interception set after reviewing source.
-- Capture stable event type, listener class/method, execution duration and exceptions; do not capture event payloads by default.
+- Capture stable event type, listener class/method, execution duration and exceptions; do not capture event payloads by default. Distinguish Spring 5.3 transactional listener dispatch from the later processEvent callback; never change transaction state or force an event to execute. Conditions may skip the method during processing. A global asynchronous multicaster can lose thread-bound transaction state in Spring 5; application configuration must handle that separately.
 - Reuse upstream threadpool context propagation; do not add a second wrapper or replace application executors.
 - Respect existing sampling, span limits and lifecycle. No context leaks, duplicate listener spans or changed exception behavior.
 - Events without an active parent may be independent traces; do not fabricate a parent. An asynchronous listener need not be a child of a completed publish span if the existing references cannot support that safely.

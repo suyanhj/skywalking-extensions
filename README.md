@@ -30,7 +30,7 @@ CI builds with JDK 8 and 17 and runs a separate JVM smoke test with the actual A
 
 Copy the matching JAR from `plugins/spring-event/target/` into the official Agent's `plugins/` directory, then restart the application. Remove the JAR and restart to disable. For async events also enable the official JDK threadpool plugin; no second context propagation implementation is included.
 
-Initial implementation targets Spring 5.3's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Other multicaster implementations, deferred transactional listeners and additional Spring versions require validation. No OAP changes are intended.
+Initial implementation targets Spring 5.3's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Spring 5.3 transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
 
 ## Manual test demo
 
