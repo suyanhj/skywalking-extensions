@@ -6,7 +6,7 @@ Independent extensions for Apache SkyWalking, focused on asynchronous business t
 | --- | --- |
 | Spring Event Plugin | Initial implementation; runtime compatibility unverified |
 | ThreadPool Monitor Plugin | Initial Spring executor implementation; see [scope and configuration](docs/threadpool-monitor.md) |
-| Span Grouping | Planned |
+| Span Grouping | Initial read-only trace viewer; see [usage](ui/span-grouping/README.md) |
 
 See [design and acceptance criteria](docs/design.md).
 
@@ -34,7 +34,7 @@ Initial implementation targets Spring 5.3's SimpleApplicationEventMulticaster. I
 
 ## Manual test demo
 
-See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then run `bash demo/run.sh` to exercise events, executor load and repeated spans in your own OAP. CI tests demo endpoints without OAP.
+See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then run `bash demo/run.sh` to exercise events, executor load and repeated spans in your own OAP. CI tests demo endpoints without OAP. Set query-url to the OAP HTTP GraphQL URL for the independent viewer at /trace-viewer/index.html. Node.js is only needed to run UI unit tests, not to build or run the demo.
 
 ## Compatibility targets
 
