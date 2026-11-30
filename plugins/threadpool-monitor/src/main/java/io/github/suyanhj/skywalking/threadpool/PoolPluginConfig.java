@@ -21,12 +21,13 @@ public final class PoolPluginConfig {
 
     static boolean accepts(String name) {
         if (!Plugin.Springthreadpool.ACTIVE || matches(name, Plugin.Springthreadpool.EXCLUDE_NAMES)) return false;
-        return Plugin.Springthreadpool.INCLUDE_NAMES.stream().allMatch(s -> s.trim().isEmpty())
+        return Plugin.Springthreadpool.INCLUDE_NAMES.stream().allMatch(s -> s == null || s.trim().isEmpty())
             || matches(name, Plugin.Springthreadpool.INCLUDE_NAMES);
     }
 
     private static boolean matches(String name, List<String> prefixes) {
         for (String value : prefixes) {
+            if (value == null) continue;
             String prefix = value.trim();
             if (!prefix.isEmpty() && name.startsWith(prefix)) return true;
         }

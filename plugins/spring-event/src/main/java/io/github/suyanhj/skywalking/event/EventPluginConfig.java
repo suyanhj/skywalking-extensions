@@ -38,7 +38,7 @@ public final class EventPluginConfig {
     }
 
     private static String[] prefixes(List<String> value) {
-        return value.stream()
+        return value.stream().filter(java.util.Objects::nonNull)
             .map(String::trim).filter(s -> !s.isEmpty()).toArray(String[]::new);
     }
 }

@@ -27,6 +27,7 @@ export SW_AGENT_KEEP_TRACING=true
 export SW_AGENT_NAME=extension-smoke
 export SW_AGENT_COLLECTOR_BACKEND_SERVICES=127.0.0.1:1
 classpath="$(tr ':' '\n' < "$temp/classpath" | grep -v '/local/skywalking/agent-distribution/' | paste -sd: -)"
+event_classpath="$agent/skywalking-agent.jar:$module/target/test-classes:$classpath"
 # No OAP: assert the actual active span and propagated trace ID in-process.
 timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
     -cp "$agent/skywalking-agent.jar:$module/target/test-classes:$classpath" \
@@ -50,5 +51,19 @@ timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
 # Boot matrix only: exercise the exact HTTP endpoints used for manual OAP acceptance.
 # Framework-only jobs intentionally do not build the demo.
 if [[ -z "${SPRING_VERSION:-}" ]]; then
+    # Check the shipped config, native env placeholders, empty lists, and JVM precedence.
+    event_smoke=io.github.suyanhj.skywalking.event.EventConfigSmoke
+    pool_smoke=io.github.suyanhj.skywalking.threadpool.PoolConfigSmoke
+    pool_classpath="$agent/skywalking-agent.jar:$module/target/test-classes:$classpath"
+    SW_PLUGIN_SPRINGEVENT_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" disabled
+    SW_PLUGIN_SPRINGEVENT_ACTIVE=false SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH=false \
+        SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES='io.github.suyanhj.skywalking.event.EventConfigSmoke$AllowedEvent,org.springframework.' \
+        SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES='' \
+        timeout 60s java -Dskywalking.plugin.springevent.active=true "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" filters
+    SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" publish
+    SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" disabled
+    SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS=1 SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES='Selected-' \
+        SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES='Selected-Skip-' \
+        timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" filters
     bash scripts/demo-smoke.sh "$agent"
 fi
