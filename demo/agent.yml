@@ -1,0 +1,5 @@
+# Flat YAML scalars read by run.sh before JVM startup.
+oap: "127.0.0.1:11800"
+service: "skywalking-extension-demo"
+span-limit: 500
+sample: -1

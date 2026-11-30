@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.suyanhj.skywalking.demo;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.TimeUnit;
+import org.apache.skywalking.apm.toolkit.trace.TraceContext;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.event.SimpleApplicationEventMulticaster;
+import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/demo")
+public class DemoController {
+    private final DemoWork work;
+    private final DemoEvents events;
+    private final ApplicationEventPublisher publisher;
+    private final ThreadPoolTaskExecutor pool;
+
+    public DemoController(DemoWork work, DemoEvents events, ApplicationEventPublisher publisher,
+                          @Qualifier("demoExecutor") ThreadPoolTaskExecutor pool) {
+        this.work = work;
+        this.events = events;
+        this.publisher = publisher;
+        this.pool = pool;
+    }
+
+    @GetMapping
+    public Map<String, Object> index() {
+        Map<String, Object> result = result();
+        result.put("endpoints", new String[] {
+            "POST /demo/events/sync", "POST /demo/events/async", "POST /demo/events/nested",
+            "POST /demo/events/error", "POST /demo/events/empty",
+            "POST /demo/threadpool/load?tasks=10&millis=500", "GET /demo/threadpool/status",
+            "POST /demo/spans/repeat?count=100&error=false"
+        });
+        return result;
+    }
+
+    @PostMapping("/events/{mode}")
+    public Map<String, Object> event(@PathVariable("mode") String mode) throws InterruptedException {
+        Map<String, Object> result = result();
+        if ("empty".equals(mode)) {
+            new SimpleApplicationEventMulticaster().multicastEvent(new DemoEvents.Event(this, mode));
+            result.put("completed", true);
+            return result;
+        }
+        if (!"sync".equals(mode) && !"async".equals(mode) && !"nested".equals(mode) && !"error".equals(mode)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Unknown event mode");
+        }
+        DemoEvents.Event event = new DemoEvents.Event(this, mode);
+        if ("sync".equals(mode)) {
+            SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+            bus.addApplicationListener(events);
+            bus.addApplicationListener((ApplicationListener<DemoEvents.Event>) events::handle);
+            bus.multicastEvent(event);
+        } else {
+            publisher.publishEvent(event);
+        }
+        result.put("completed", event.done.await(5, TimeUnit.SECONDS));
+        result.put("mode", mode);
+        return result;
+    }
+
+    @PostMapping("/threadpool/load")
+    public Map<String, Object> load(@RequestParam(defaultValue = "10") int tasks,
+                                   @RequestParam(defaultValue = "500") long millis) {
+        if (tasks < 1 || tasks > 100 || millis < 0 || millis > 10000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tasks 1-100, millis 0-10000");
+        }
+        Map<String, Object> result = result();
+        int accepted = 0;
+        int rejected = 0;
+        for (int i = 0; i < tasks; i++) {
+            try {
+                CompletableFuture.runAsync(() -> work.task(millis), pool);
+                accepted++;
+            } catch (RejectedExecutionException e) {
+                rejected++;
+            }
+        }
+        result.put("accepted", accepted);
+        result.put("rejected", rejected);
+        return result;
+    }
+
+    @GetMapping("/threadpool/status")
+    public Map<String, Object> status() {
+        Map<String, Object> result = result();
+        result.put("active", pool.getActiveCount());
+        result.put("size", pool.getPoolSize());
+        result.put("queue", pool.getThreadPoolExecutor().getQueue().size());
+        result.put("completed", pool.getThreadPoolExecutor().getCompletedTaskCount());
+        return result;
+    }
+
+    @PostMapping("/spans/repeat")
+    public Map<String, Object> repeat(@RequestParam(defaultValue = "100") int count,
+                                     @RequestParam(defaultValue = "false") boolean error) {
+        if (count < 1 || count > 2000) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "count 1-2000");
+        }
+        Map<String, Object> result = result();
+        for (int i = 0; i < count; i++) {
+            if (error && i == count / 2) {
+                try {
+                    work.failure();
+                } catch (IllegalStateException ignored) {
+                    // Keep the HTTP request successful; the failing child span remains visible.
+                }
+            }
+            work.repeated();
+        }
+        result.put("callsExecuted", count);
+        return result;
+    }
+
+    private static Map<String, Object> result() {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("traceId", TraceContext.traceId());
+        return result;
+    }
+}

@@ -32,6 +32,10 @@ Copy the matching JAR from `plugins/spring-event/target/` into the official Agen
 
 Initial implementation targets Spring 5.3's SimpleApplicationEventMulticaster. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Other multicaster implementations, deferred transactional listeners and additional Spring versions require validation. No OAP changes are intended.
 
+## Manual test demo
+
+See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then run `bash demo/run.sh` to exercise events, executor load and repeated spans in your own OAP. CI tests demo endpoints without OAP.
+
 ## Compatibility targets
 
 Java 8+, Spring Boot 2, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with Elasticsearch or BanyanDB. These are targets, not verified compatibility claims.

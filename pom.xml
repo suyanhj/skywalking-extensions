@@ -5,7 +5,10 @@
     <artifactId>skywalking-extensions</artifactId>
     <version>0.1.0-SNAPSHOT</version>
     <packaging>pom</packaging>
-    <modules><module>plugins/spring-event</module></modules>
+    <modules>
+        <module>plugins/spring-event</module>
+        <module>demo</module>
+    </modules>
     <properties>
         <skywalking.version>9.6.0</skywalking.version>
         <spring.version>5.3.39</spring.version>

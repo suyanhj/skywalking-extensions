@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: Apache-2.0
+package io.github.suyanhj.skywalking.demo;
+
+import java.util.concurrent.CountDownLatch;
+import org.springframework.context.ApplicationEvent;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+
+@Component
+public class DemoEvents implements ApplicationListener<DemoEvents.Event> {
+    private final DemoWork work;
+    private final ApplicationEventPublisher publisher;
+
+    public DemoEvents(DemoWork work, ApplicationEventPublisher publisher) {
+        this.work = work;
+        this.publisher = publisher;
+    }
+
+    public static class Event extends ApplicationEvent {
+        final String mode;
+        final CountDownLatch done;
+
+        Event(Object source, String mode) {
+            super(source);
+            this.mode = mode;
+            this.done = new CountDownLatch("nested".equals(mode) ? 3 : 2);
+        }
+    }
+
+    public static class Child extends ApplicationEvent {
+        final CountDownLatch done;
+
+        Child(Object source, CountDownLatch done) {
+            super(source);
+            this.done = done;
+        }
+    }
+
+    @Override
+    public void onApplicationEvent(Event event) {
+        try {
+            work.repeated();
+        } finally {
+            event.done.countDown();
+        }
+    }
+
+    @EventListener
+    public void handle(Event event) {
+        try {
+            work.task(10);
+            if ("nested".equals(event.mode)) {
+                publisher.publishEvent(new Child(this, event.done));
+            }
+            if ("error".equals(event.mode)) {
+                work.failure();
+            }
+        } finally {
+            event.done.countDown();
+        }
+    }
+
+    @EventListener
+    public void handleChild(Child event) {
+        try {
+            work.repeated();
+        } finally {
+            event.done.countDown();
+        }
+    }
+}

@@ -18,11 +18,13 @@ mvn -B -pl plugins/spring-event -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
     -Dmdep.includeScope=test -Dmdep.outputFile="$temp/classpath"
 export SW_AGENT_SAMPLE=-1
+export SW_AGENT_KEEP_TRACING=true
 export SW_AGENT_NAME=extension-smoke
 export SW_AGENT_COLLECTOR_BACKEND_SERVICES=127.0.0.1:1
+classpath="$(tr ':' '\n' < "$temp/classpath" | grep -v '/local/skywalking/agent-distribution/' | paste -sd: -)"
 # No OAP: assert the actual active span and propagated trace ID in-process.
 timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
-    -cp "$agent/skywalking-agent.jar:$module/target/test-classes:$(cat "$temp/classpath")" \
+    -cp "$agent/skywalking-agent.jar:$module/target/test-classes:$classpath" \
     io.github.suyanhj.skywalking.event.AgentSmoke || {
     if [[ -d "$agent/logs" ]]; then tail -n 100 "$agent/logs/"*.log || true; fi
     exit 1
