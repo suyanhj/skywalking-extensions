@@ -34,8 +34,20 @@ else
     agent_jar="$cache/skywalking-agent/skywalking-agent.jar"
 fi
 test -f "$agent_jar"
+# Supply an explicit POM to avoid inheriting the Agent's embedded POM.
+pom_dir="$(mktemp -d)"
+trap 'rm -rf "$pom_dir"; if [[ -n "${temp:-}" ]]; then rm -rf "$temp"; fi' EXIT
+cat > "$pom_dir/pom.xml" <<EOF
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>local.skywalking</groupId>
+  <artifactId>agent-distribution</artifactId>
+  <version>$version</version>
+  <packaging>jar</packaging>
+</project>
+EOF
 # Install under a private coordinate; do not depend on continued upstream Core publishing.
 mvn -B -N org.apache.maven.plugins:maven-install-plugin:3.1.3:install-file \
     -Dfile="$agent_jar" -DgroupId=local.skywalking -DartifactId=agent-distribution \
-    -Dversion="$version" -Dpackaging=jar -DgeneratePom=true
+    -Dversion="$version" -Dpackaging=jar -DpomFile="$pom_dir/pom.xml"
 mvn -B -Dskywalking.version="$version" clean verify "$@"

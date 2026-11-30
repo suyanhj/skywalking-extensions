@@ -38,4 +38,4 @@ Java 8+, Spring Boot 2, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with E
 
 Independent modules, minimal dependencies, no application source changes, no Agent/OAP core changes without explicit justification. This project is not an official Apache SkyWalking distribution.
 
-Intended license: Apache-2.0.
+License: [Apache-2.0](LICENSE).

@@ -1,6 +1,6 @@
 # V1 design agreement
 
-Status: proposed scope agreed for planning; implementation has not started.
+Status: Spring Event initial implementation is under review; the other modules remain planned.
 
 ## 1. Spring Event Plugin
 
@@ -56,4 +56,4 @@ Acceptance: compare grouped and ungrouped views using the same trace fixture; ev
 
 Compatibility targets: Java 8 / Spring Boot 2 initially; Agent 9.6.0; OAP 10.4.0 and 11.1.0; ES and BanyanDB. Validate rather than assume compatibility. Upgrade support, HTTP payload capture, business status codes, dynamic instrumentation and agent-side span compression are out of scope.
 
-No implementation, build scaffold, or CI until development is explicitly started. Use synthetic examples; do not commit private business code, data, credentials or production identifiers.
+Implementation has started for Spring Event only; add build infrastructure and tests as needed. Use synthetic examples; do not commit private business code, data, credentials or production identifiers.
