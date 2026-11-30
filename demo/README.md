@@ -13,6 +13,8 @@ curl -X POST http://127.0.0.1:18080/demo/events/async
 curl -X POST http://127.0.0.1:18080/demo/events/nested
 curl -X POST http://127.0.0.1:18080/demo/events/error
 curl -X POST http://127.0.0.1:18080/demo/events/empty
+curl -X POST 'http://127.0.0.1:18080/demo/events/transactional?commit=true'
+curl -X POST 'http://127.0.0.1:18080/demo/events/transactional?commit=false'
 curl -X POST 'http://127.0.0.1:18080/demo/threadpool/load?tasks=10&millis=2000'
 curl http://127.0.0.1:18080/demo/threadpool/status
 curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=100&error=true'
@@ -24,6 +26,7 @@ curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=600'
 | sync / async | dispatch and listener spans; async has original executor wrapper and propagated trace ID |
 | nested | parent event publishes child event; inspect their relationship |
 | error / empty | listener error span / dispatch without listener; no context leaks |
+| transactional | isolated synchronous context; synthetic Spring synchronization, no database; AFTER_COMMIT callback executes only when committed, dispatch and process spans differ |
 | load | 2 workers + 4 queue slots; excess submissions can reject; inspect queue and completion. Event delivery uses a separate DemoEvent- pool to avoid affecting lifecycle events |
 | repeat 100 | many consecutive Demo/repeated spans, one optional Demo/failure error; future grouping can collapse them |
 | repeat 600 | with span limit 500, some spans are not recorded; callsExecuted is ground truth, not the number stored |

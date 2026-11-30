@@ -39,6 +39,7 @@ public class DemoController {
         result.put("endpoints", new String[] {
             "POST /demo/events/sync", "POST /demo/events/async", "POST /demo/events/nested",
             "POST /demo/events/error", "POST /demo/events/empty",
+            "POST /demo/events/transactional?commit=true",
             "POST /demo/threadpool/load?tasks=10&millis=500", "GET /demo/threadpool/status",
             "POST /demo/spans/repeat?count=100&error=false"
         });

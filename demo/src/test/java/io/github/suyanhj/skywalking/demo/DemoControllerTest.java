@@ -23,6 +23,16 @@ class DemoControllerTest {
     }
 
     @Test
+    void transactionalCompletion() throws Exception {
+        mvc.perform(post("/demo/events/transactional").param("commit", "true"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.withoutTransaction").value(0))
+            .andExpect(jsonPath("$.beforeCompletion").value(0))
+            .andExpect(jsonPath("$.afterCompletion").value(1));
+        mvc.perform(post("/demo/events/transactional").param("commit", "false"))
+            .andExpect(status().isOk()).andExpect(jsonPath("$.afterCompletion").value(0));
+    }
+
+    @Test
     void repeatAndBounds() throws Exception {
         mvc.perform(post("/demo/spans/repeat").param("count", "600").param("error", "true"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.callsExecuted").value(600));
