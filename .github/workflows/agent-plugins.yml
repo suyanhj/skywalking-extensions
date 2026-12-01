@@ -1,0 +1,223 @@
+name: Agent plugin compatibility
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*', 'generator-v*']
+  workflow_dispatch:
+    inputs:
+      agent_version:
+        description: "Official Java Agent version (empty uses pom.xml)"
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.agent_version || 'default' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  generator:
+    runs-on: ubuntu-latest
+    outputs:
+      java: ${{ steps.modules.outputs.java }}
+    defaults:
+      run:
+        working-directory: tools/enhance-generator
+    steps:
+      - uses: actions/checkout@v4
+      - name: Determine available modules
+        id: modules
+        working-directory: .
+        run: |
+          java=false
+          if [[ -f pom.xml && -f plugins/spring-event/pom.xml && -f plugins/threadpool-monitor/pom.xml && -f demo/pom.xml ]]; then
+            java=true
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/generator-v* ]]; then java=false; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$java" != true ]]; then
+            echo "A full release requires both plugins and Demo on the tagged commit." >&2
+            exit 1
+          fi
+          echo "java=$java" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: tools/enhance-generator/go.sum
+      - name: Test generator
+        run: go test -mod=readonly ./...
+      - name: Build standalone binaries
+        run: |
+          mkdir -p target
+          for platform in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
+            os="${platform%/*}"
+            arch="${platform#*/}"
+            name="enhance-generator-$os-$arch"
+            if [[ "$os" == windows ]]; then name="$name.exe"; fi
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath -ldflags="-s -w" -o "target/$name" .
+          done
+          (cd target && sha256sum enhance-generator-* > SHA256SUMS)
+      - name: Upload generator binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: enhance-generator
+          path: |
+            tools/enhance-generator/target/enhance-generator-*
+            tools/enhance-generator/target/SHA256SUMS
+          if-no-files-found: error
+
+  build:
+    needs: generator
+    if: needs.generator.outputs.java == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Daily regression: the two production targets. Manual runs add the intermediate Boot.
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '[{"java":8,"boot":"2.3"},{"java":8,"boot":"2.7"},{"java":21,"boot":"3.5"}]' || '[{"java":8,"boot":"2.3"},{"java":21,"boot":"3.5"}]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Resolve Agent version
+        id: agent
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+        run: |
+          version="${SW_AGENT_VERSION:-$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache verified Agent distribution
+        uses: actions/cache@v4
+        with:
+          path: .agent/${{ steps.agent.outputs.version }}
+          key: skywalking-agent-v2-${{ runner.os }}-${{ steps.agent.outputs.version }}
+      - name: Download generator binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: tools/enhance-generator/target
+      - name: Prepare Linux generator
+        working-directory: tools/enhance-generator/target
+        run: |
+          sha256sum -c SHA256SUMS
+          chmod +x enhance-generator-linux-amd64
+          mv enhance-generator-linux-amd64 enhance-generator
+      - name: Check config append behavior
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          bash scripts/config-smoke.sh
+      - name: Build against official Agent
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+          DEMO_BOOT: ${{ matrix.boot }}
+        run: bash scripts/build.sh -Pboot-$DEMO_BOOT
+      - name: Smoke test with actual Agent
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+          DEMO_BOOT: ${{ matrix.boot }}
+          SW_TEST_CONFIG: ${{ matrix.boot != '2.7' }}
+        run: bash scripts/smoke-test.sh
+      - name: Upload canonical plugin artifacts
+        if: matrix.boot == '2.3'
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-plugins-agent-${{ steps.agent.outputs.version }}
+          path: |
+            plugins/*/target/*-plugin-*.jar
+            config/agent.config
+          if-no-files-found: error
+      - name: Upload version-specific Demo
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-boot${{ matrix.boot }}-java${{ matrix.java }}
+          path: demo/target/extension-demo.jar
+          if-no-files-found: error
+
+  framework-compatibility:
+    needs: generator
+    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {java: 8, spring: '5.0.20.RELEASE'}
+          - {java: 8, spring: '5.1.20.RELEASE'}
+          - {java: 17, spring: '6.0.23'}
+          - {java: 17, spring: '6.1.21'}
+          - {java: 21, spring: '7.0.11'}
+          - {java: 21, spring: '7.1.0'}
+    env:
+      SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+      SPRING_VERSION: ${{ matrix.spring }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Resolve Agent version
+        id: agent
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+        run: |
+          version="${SW_AGENT_VERSION:-$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Cache verified Agent distribution
+        uses: actions/cache@v4
+        with:
+          path: .agent/${{ steps.agent.outputs.version }}
+          key: skywalking-agent-v2-${{ runner.os }}-${{ steps.agent.outputs.version }}
+      - name: Build and test framework APIs
+        run: bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+      - name: Smoke test with actual Agent
+        run: bash scripts/smoke-test.sh
+
+  release:
+    needs: [generator, build, framework-compatibility]
+    if: ${{ always() && github.ref_type == 'tag' && needs.generator.result == 'success' && (startsWith(github.ref_name, 'generator-v') || (startsWith(github.ref_name, 'v') && needs.build.result == 'success' && needs.framework-compatibility.result == 'success')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify release commit
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Download generator binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: release
+      - name: Download verified plugin artifacts
+        if: startsWith(github.ref_name, 'v')
+        uses: actions/download-artifact@v4
+        with:
+          pattern: extension-plugins-agent-*
+          path: artifacts
+          merge-multiple: true
+      - name: Prepare release assets
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          cp config/enhance.example.yml release/
+          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+            for plugin in spring-event threadpool-monitor; do
+              mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*.jar")
+              [[ ${#jars[@]} -eq 1 ]]
+              cp "${jars[0]}" release/
+            done
+            cp config/agent.config release/
+          fi
+          (cd release && rm SHA256SUMS && sha256sum * > SHA256SUMS)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
