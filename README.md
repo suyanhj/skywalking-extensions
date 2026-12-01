@@ -96,7 +96,7 @@ DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
 
 ## 框架版本及测试策略
 
-常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch 执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件与配置，每个 Boot 任务上传自己的 Demo。
+常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch 执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件 JAR，每个 Boot 任务上传自己的 Demo。
 
 不修改 Demo BOM 即可测试新 Framework 版本：
 
@@ -120,4 +120,4 @@ Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Age
 
 ## 正式发布
 
-生成器及两个插件统一在本仓库发布。普通 PR/main CI 仅上传 Artifacts；`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布两个插件 JAR、五平台生成器、配置示例与校验文件。详见[发布指南](docs/release.md)。
+生成器及两个插件统一在本仓库发布。普通 PR/main CI 仅上传 Artifacts；`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布两个插件 JAR、五平台生成器与校验文件。详见[发布指南](docs/release.md)。
