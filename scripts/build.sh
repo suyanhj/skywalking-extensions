@@ -28,39 +28,98 @@ if [[ -n "${SW_AGENT_HOME:-}" ]]; then
 else
     cache="$PWD/.agent/$version"
     mkdir -p "$cache"
-    archive="apache-skywalking-java-agent-$version.tgz"
-    # The archive is verified against Apache's SHA512 on download. Store the
-    # extracted JAR's digest separately so repeat builds need no network.
-    if [[ -f "$cache/.verified" && -f "$cache/.jar.sha512" &&
-          -f "$cache/skywalking-agent/skywalking-agent.jar" &&
-          -f "$cache/skywalking-agent/config/agent.config" &&
-          -d "$cache/skywalking-agent/plugins" &&
-          -d "$cache/skywalking-agent/bootstrap-plugins" ]] &&
+    source="${SW_AGENT_SOURCE:-auto}"
+    case "$source" in auto|docker|archive) ;; *) echo "Invalid SW_AGENT_SOURCE: $source (auto/docker/archive)" >&2; exit 1 ;; esac
+    complete_agent() {
+        [[ -f "$1/skywalking-agent.jar" && -f "$1/config/agent.config" &&
+           -d "$1/plugins" && -d "$1/bootstrap-plugins" && -d "$1/optional-plugins" ]]
+    }
+    # Empty .verified markers from older builds represent Apache archives.
+    cached_source=""
+    if [[ -f "$cache/.verified" ]]; then cached_source="$(cat "$cache/.verified")"; fi
+    if [[ -f "$cache/.verified" && -f "$cache/.jar.sha512" ]] &&
+       { [[ "$source" == auto ]] ||
+         [[ "$source" == archive && ( -z "$cached_source" || "$cached_source" == archive ) ]] ||
+         [[ "$source" == docker && "$cached_source" == docker\ * ]]; } &&
+       complete_agent "$cache/skywalking-agent" &&
        (cd "$cache" && sha512sum --status -c .jar.sha512); then
-        echo "Using verified local Agent $version: $cache/skywalking-agent"
+        echo "Using verified local Agent $version (${cached_source:-archive}): $cache/skywalking-agent"
     else
-        echo "Agent $version cache missing or checksum invalid; downloading official distribution."
-        rm -f "$cache/.verified" "$cache/.jar.sha512"
+        echo "Agent $version cache unavailable for source=$source; preparing distribution."
         temp="$(mktemp -d)"
         trap 'rm -rf "$temp"' EXIT
-        downloaded=false
-        for host in https://downloads.apache.org https://archive.apache.org/dist; do
-            url="$host/skywalking/java-agent/$version/$archive"
-            if curl -fsSL --retry 2 "$url" -o "$temp/$archive" &&
-               curl -fsSL --retry 2 "$url.sha512" -o "$temp/checksum"; then
-                downloaded=true
-                break
+
+        from_docker() (
+            command -v docker >/dev/null 2>&1 || return 1
+            local image id container=""
+            local default_image="apache/skywalking-java-agent:$version-alpine"
+            local candidate
+            image="${SW_AGENT_IMAGE:-$default_image}"
+            # Prefer any already available version-matched official image; otherwise pull Alpine.
+            if [[ -z "${SW_AGENT_IMAGE:-}" ]]; then
+                for candidate in alpine java8 java11 java17 java21 java25; do
+                    if docker image inspect "apache/skywalking-java-agent:$version-$candidate" >/dev/null 2>&1; then
+                        image="apache/skywalking-java-agent:$version-$candidate"
+                        break
+                    fi
+                done
             fi
-        done
-        [[ "$downloaded" == true ]] || { echo "Official agent distribution unavailable" >&2; exit 1; }
-        checksum="$(grep -Eo '[[:xdigit:]]{128}' "$temp/checksum" | head -n 1)"
-        printf '%s  %s\n' "$checksum" "$temp/$archive" | sha512sum -c -
-        tar -xzf "$temp/$archive" -C "$temp"
-        test -f "$temp/skywalking-agent/skywalking-agent.jar"
+            if ! id="$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null)"; then
+                echo "Pulling Agent image: $image" >&2
+                if command -v timeout >/dev/null 2>&1; then
+                    timeout 120s docker pull "$image" >&2 || return 1
+                else
+                    docker pull "$image" >&2 || return 1
+                fi
+                id="$(docker image inspect --format '{{.Id}}' "$image")" || return 1
+            else
+                echo "Using local Agent image: $image" >&2
+            fi
+            # No container is started. Extract the entire distribution, not just the core JAR.
+            container="$(docker create --entrypoint /bin/true "$id")" || return 1
+            trap 'docker rm "$container" >/dev/null 2>&1 || true' EXIT
+            mkdir -p "$temp/skywalking-agent" || return 1
+            docker cp "$container:/skywalking/agent/." "$temp/skywalking-agent/" >&2 || return 1
+            complete_agent "$temp/skywalking-agent" || return 1
+            printf 'docker %s %s\n' "$image" "$id"
+        )
+        from_archive() {
+            local archive="apache-skywalking-java-agent-$version.tgz"
+            local host url checksum
+            for host in https://downloads.apache.org https://archive.apache.org/dist; do
+                url="$host/skywalking/java-agent/$version/$archive"
+                echo "Downloading Agent: $url"
+                # Check availability of the small checksum first; show archive download progress.
+                if curl -fsSL --connect-timeout 10 --max-time 30 --retry 1 "$url.sha512" -o "$temp/checksum" &&
+                   checksum="$(grep -Eo '[[:xdigit:]]{128}' "$temp/checksum" | head -n 1)" &&
+                   [[ -n "$checksum" ]] &&
+                   curl -fL --connect-timeout 10 --max-time 300 --speed-limit 1024 --speed-time 30 --retry 1 "$url" -o "$temp/$archive" &&
+                   printf '%s  %s\n' "$checksum" "$temp/$archive" | sha512sum -c - &&
+                   tar -xzf "$temp/$archive" -C "$temp" &&
+                   complete_agent "$temp/skywalking-agent"; then
+                    return 0
+                fi
+                rm -rf "$temp/skywalking-agent"
+            done
+            return 1
+        }
+        if [[ "$source" != archive ]] && provenance="$(from_docker)"; then
+            echo "Extracted Agent from $provenance"
+        else
+            rm -rf "$temp/skywalking-agent"
+            if [[ "$source" == docker ]]; then
+                echo "Unable to obtain Agent $version from Docker." >&2; exit 1
+            fi
+            if [[ "$source" == auto ]]; then echo "Docker unavailable or extraction failed; falling back to Apache archive."; fi
+            from_archive || { echo "Official agent distribution unavailable" >&2; exit 1; }
+            provenance=archive
+        fi
+        # Preserve the previous cache until the replacement has been acquired successfully.
+        rm -f "$cache/.verified" "$cache/.jar.sha512"
         rm -rf "$cache/skywalking-agent"
         mv "$temp/skywalking-agent" "$cache/"
         (cd "$cache" && sha512sum skywalking-agent/skywalking-agent.jar > .jar.sha512)
-        touch "$cache/.verified"
+        printf '%s\n' "$provenance" > "$cache/.verified"
     fi
     agent_jar="$cache/skywalking-agent/skywalking-agent.jar"
 fi

@@ -26,7 +26,9 @@ bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # 两�
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 ```
 
-默认 Agent 版本由根目录 `pom.xml` 管理。首次构建下载对应官方发行包，校验 Apache 压缩包 SHA-512，记录解压后 JAR 的 SHA-512，并以 provided 依赖所用的本地 Maven 坐标安装该 JAR。后续校验并复用 `.agent/<version>/skywalking-agent`，不重复访问 Apache；缓存缺失、损坏或旧缓存无校验记录时重新下载。Maven 依赖仍可能需要联网，`mvn clean` 不清理 Agent 缓存。快速打包可用 `bash scripts/build.sh -DskipTests`，不能替代 CI。插件直接使用 Agent 已重定位的 Byte Buddy API，不打包 Agent 本身，也不依赖官方向 Maven Central 发布 Agent Core。
+默认 Agent 版本由根目录 `pom.xml` 管理。首次构建优先从同版本官方 Docker 镜像提取完整 Agent（已有镜像直接复用，否则拉取轻量 Alpine 镜像，不启动容器）；Docker 不可用时回退 Apache 发行包并校验压缩包 SHA-512。记录来源和 JAR SHA-512，后续校验并复用 `.agent/<version>/skywalking-agent`，无需联网获取 Agent；缓存缺失或损坏时重新获取。镜像由 Docker 校验内容摘要，不等同于 ASF 发行包 SHA-512 验证。Maven 依赖仍可能需要联网，`mvn clean` 不清理 Agent 缓存。快速打包可用 `bash scripts/build.sh -DskipTests`，不能替代 CI。插件直接使用 Agent 已重定位的 Byte Buddy API，不打包 Agent 本身，也不依赖官方向 Maven Central 发布 Agent Core。
+
+默认 `SW_AGENT_SOURCE=auto`，可设 `docker`（仅镜像）或 `archive`（仅正式发行包）；`SW_AGENT_IMAGE` 可指定调用方确认版本一致的镜像（例如镜像仓库代理）。已缓存发行包和镜像均可被 auto 复用；显式来源仅复用该来源缓存。
 
 离线构建可指定解压后的 `SW_AGENT_HOME` 和实际 `SW_AGENT_VERSION`，发行包及版本由使用者校验，Maven 依赖仍需可用。构建与部署的 Agent 版本必须一致，不假设二进制兼容。
 
