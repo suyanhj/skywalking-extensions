@@ -1,6 +1,8 @@
 # Repository instructions
 
 - Active scope: Spring Event and read-only Spring ThreadPoolTaskExecutor metrics. Span Grouping is deferred; no middleware listener work. Offline enhancement generation reuses official Spring Annotation/Customize Enhance plugins; no custom runtime business tracer.
+- Follow the [official Java Agent plugin development Skill](https://skywalking.apache.org/docs/skywalking-java/latest/en/setup/service-agent/java-agent/claude-skills/); verify exact Agent and framework source for APIs and matchers.
+- Use V2 enhancement/interceptor APIs, string-based class and argument matching, and native constructor interception where needed. No reflective private-field or non-public-member access; use constructor arguments/public APIs or degrade safely. Store per-instance metadata via EnhancedInstance, never instance-keyed maps. Create/stop spans on the same thread unless using official async lifecycle APIs; keep provided dependencies and plugin definitions.
 - Reuse official Agent APIs and plugins. No Agent fork, OAP/UI source changes, business changes, JDK instrumentation, task wrapping or duplicate context propagation.
 - Keep one Java 8-compatible JAR per plugin per Agent version. Split only for incompatible enhancement semantics; match classes/methods and use witnesses when needed.
 - Ship append-only Agent configuration with native environment placeholders, sensible defaults and matching CI/Demo behavior; never override official settings or commit private deployment identifiers.

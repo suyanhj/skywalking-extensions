@@ -46,6 +46,8 @@ public final class AgentSmoke {
             trace = ContextManager.getGlobalTraceId();
             operation = ContextManager.isActive() ? ContextManager.activeSpan().getOperationName() : "";
             verifyComponent(ComponentsDefine.SPRING_ANNOTATION.getId());
+            verifyTag("event.type", TestEvent.class.getName());
+            verifyTag("event.listener", Probe.class.getName() + "#onApplicationEvent");
         }
     }
 
@@ -139,6 +141,8 @@ public final class AgentSmoke {
             operation = ContextManager.activeSpan().getOperationName();
             trace = ContextManager.getGlobalTraceId();
             verifyComponent(ComponentsDefine.SPRING_TX.getId());
+            verifyTag("event.transaction_phase", "AFTER_COMMIT");
+            verifyTag("event.listener", TransactionProbe.class.getName() + "#afterCommit");
         }
 
         @TransactionalEventListener(phase = TransactionPhase.BEFORE_COMMIT)
@@ -163,6 +167,9 @@ public final class AgentSmoke {
             verifyComponent(ComponentsDefine.SPRING_TX.getId());
             check(("SpringEvent/transactional/process/" + TransactionProbe.class.getName() + "#" + method)
                 .equals(ContextManager.activeSpan().getOperationName()), "callback span missing: " + method);
+            verifyTag("event.listener", TransactionProbe.class.getName() + "#" + method);
+            verifyTag("event.transaction_phase", "beforeCommit".equals(method) ? "BEFORE_COMMIT" :
+                "afterRollback".equals(method) ? "AFTER_ROLLBACK" : "AFTER_COMPLETION");
             checkedCallbacks++;
         }
     }
@@ -350,6 +357,13 @@ public final class AgentSmoke {
             ((AbstractTracingSpan) ContextManager.activeSpan()).transform();
         check(span.getComponentId() == component && span.getSpanType() == SpanType.Local,
             "wrong event component or span type");
+    }
+
+    private static void verifyTag(String key, String value) {
+        org.apache.skywalking.apm.network.language.agent.v3.SpanObject.Builder span =
+            ((AbstractTracingSpan) ContextManager.activeSpan()).transform();
+        check(span.getTagsList().stream().anyMatch(tag -> key.equals(tag.getKey()) && value.equals(tag.getValue())),
+            "missing span tag " + key + "=" + value);
     }
 
     private static void check(boolean condition, String message) {

@@ -11,6 +11,7 @@ import org.apache.skywalking.apm.agent.core.plugin.match.NameMatch;
 
 import static org.apache.skywalking.apm.dependencies.net.bytebuddy.matcher.ElementMatchers.named;
 import static org.apache.skywalking.apm.dependencies.net.bytebuddy.matcher.ElementMatchers.takesArguments;
+import static org.apache.skywalking.apm.agent.core.plugin.bytebuddy.ArgumentTypeNameMatch.takesArgumentWithType;
 
 public class PoolInstrumentation extends ClassInstanceMethodsEnhancePluginDefineV2 {
     @Override
@@ -26,7 +27,9 @@ public class PoolInstrumentation extends ClassInstanceMethodsEnhancePluginDefine
     @Override
     public InstanceMethodsInterceptV2Point[] getInstanceMethodsInterceptV2Points() {
         return new InstanceMethodsInterceptV2Point[] {
-            point(named("initializeExecutor").and(takesArguments(2)))
+            point(named("initializeExecutor").and(takesArguments(2))
+                .and(takesArgumentWithType(0, "java.util.concurrent.ThreadFactory"))
+                .and(takesArgumentWithType(1, "java.util.concurrent.RejectedExecutionHandler")))
         };
     }
 

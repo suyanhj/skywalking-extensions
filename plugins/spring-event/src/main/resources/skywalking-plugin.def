@@ -1,2 +1,3 @@
+extensions-spring-event-metadata=io.github.suyanhj.skywalking.event.ListenerMetadataInstrumentation
 extensions-spring-event=io.github.suyanhj.skywalking.event.EventInstrumentation
 extensions-spring-transactional-event=io.github.suyanhj.skywalking.event.TransactionalEventInstrumentation

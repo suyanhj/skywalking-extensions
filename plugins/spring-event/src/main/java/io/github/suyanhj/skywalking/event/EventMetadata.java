@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.suyanhj.skywalking.event;
 
+import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
+import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.EnhancedInstance;
 import java.lang.reflect.Proxy;
 
 /** Resolve metadata only; never stringify or serialize event payloads. */
 final class EventMetadata {
     private static final String PAYLOAD_EVENT = "org.springframework.context.PayloadApplicationEvent";
-    private static final String METHOD_ADAPTER = "org.springframework.context.event.ApplicationListenerMethodAdapter";
 
     private EventMetadata() {
     }
@@ -30,51 +32,83 @@ final class EventMetadata {
         return stableClassName(event.getClass());
     }
 
-    static String listener(Object listener) {
-        if (listener == null) {
-            return "unknown";
+    private static final String LEGACY_TX = "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter";
+    private static final String PROGRAMMATIC_TX = "org.springframework.transaction.event.TransactionalApplicationListenerAdapter";
+
+    private static final class Metadata {
+        final String listener;
+        final String phase;
+        Metadata(String listener, String phase) {
+            this.listener = listener;
+            this.phase = phase;
         }
-        Class<?> type = listener.getClass();
-        Class<?> adapter = findClass(type, METHOD_ADAPTER);
-        if (adapter != null) {
-            try {
-                Method target = targetMethod(adapter, listener);
-                if (target != null) {
-                    return target.getDeclaringClass().getName() + "#" + target.getName();
-                }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                // Spring version or module accessibility may differ.
-            }
-        }
-        // Modern programmatic transaction adapters wrap an actual application listener.
-        Class<?> programmatic = findClass(type,
-            "org.springframework.transaction.event.TransactionalApplicationListenerAdapter");
-        if (programmatic != null) {
-            try {
-                java.lang.reflect.Field field = programmatic.getDeclaredField("targetListener");
-                field.setAccessible(true);
-                Object target = field.get(listener);
-                if (target != null && target != listener) {
-                    return stableClassName(target.getClass()) + "#onApplicationEvent";
-                }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
-                // Keep the adapter identity if metadata cannot be resolved.
-            }
-        }
-        return stableClassName(type) + "#onApplicationEvent";
     }
 
-    private static Method targetMethod(Class<?> adapter, Object listener) throws ReflectiveOperationException {
-        try {
-            Method accessor = adapter.getDeclaredMethod("getTargetMethod");
-            accessor.setAccessible(true);
-            return (Method) accessor.invoke(listener);
-        } catch (NoSuchMethodException legacy) {
-            // Spring <= 5.2 exposes only the field.
-            java.lang.reflect.Field field = adapter.getDeclaredField("targetMethod");
-            field.setAccessible(true);
-            return (Method) field.get(listener);
+    static void capture(EnhancedInstance instance, Object[] args) {
+        Object previous = instance.getSkyWalkingDynamicField();
+        if (previous != null && !(previous instanceof Metadata)) return;
+        ClassLoader loader = instance.getClass().getClassLoader();
+        if (args.length == 3 && args[1] instanceof Class && args[2] instanceof Method) {
+            Method method = (Method) args[2];
+            Class<?> targetClass = (Class<?>) args[1];
+            Method target = resolveTarget(method, targetClass, loader);
+            String phase = findClass(instance.getClass(), LEGACY_TX) != null
+                ? mergedPhase(method, loader) : null;
+            instance.setSkyWalkingDynamicField(new Metadata(
+                target.getDeclaringClass().getName() + "#" + target.getName(), phase));
+        } else if (args.length == 1 && args[0] != null
+                && findClass(instance.getClass(), PROGRAMMATIC_TX) != null) {
+            instance.setSkyWalkingDynamicField(new Metadata(
+                stableClassName(args[0].getClass()) + "#onApplicationEvent", null));
         }
+    }
+
+    private static Method resolveTarget(Method method, Class<?> targetClass, ClassLoader loader) {
+        try {
+            // Match Spring's constructor resolution through public APIs.
+            if (Proxy.isProxyClass(targetClass)) {
+                Class<?> resolver = Class.forName("org.springframework.core.BridgeMethodResolver", false, loader);
+                return (Method) resolver.getMethod("findBridgedMethod", Method.class).invoke(null, method);
+            }
+            Class<?> aop = Class.forName("org.springframework.aop.support.AopUtils", false, loader);
+            return (Method) aop.getMethod("getMostSpecificMethod", Method.class, Class.class)
+                .invoke(null, method, targetClass);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return method;
+        }
+    }
+
+    private static String mergedPhase(Method method, ClassLoader loader) {
+        try {
+            // Spring 5.0-5.2 uses merged annotations on the original constructor Method.
+            Class<?> annotationType = Class.forName(
+                "org.springframework.transaction.event.TransactionalEventListener", false, loader);
+            Class<?> utils = Class.forName("org.springframework.core.annotation.AnnotatedElementUtils", false, loader);
+            Annotation annotation = (Annotation) utils.getMethod("findMergedAnnotation", AnnotatedElement.class, Class.class)
+                .invoke(null, method, annotationType);
+            if (annotation != null) {
+                Object phase = annotationType.getMethod("phase").invoke(annotation);
+                if (phase instanceof Enum) return ((Enum<?>) phase).name();
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // Metadata failure must never affect event dispatch.
+        }
+        return "unknown";
+    }
+
+    private static Metadata metadata(Object listener) {
+        if (!(listener instanceof EnhancedInstance)) return null;
+        Object value = ((EnhancedInstance) listener).getSkyWalkingDynamicField();
+        return value instanceof Metadata ? (Metadata) value : null;
+    }
+
+    static String listener(Object listener) {
+        if (listener == null) return "unknown";
+        Metadata metadata = metadata(listener);
+        if (metadata != null) return metadata.listener;
+        // Missing constructor metadata (e.g. another plugin owns the dynamic field):
+        // keep a safe framework identity instead of reading private internals.
+        return stableClassName(listener.getClass()) + "#onApplicationEvent";
     }
 
     static boolean transactional(Object listener) {
@@ -91,23 +125,22 @@ final class EventMetadata {
     }
 
     static String transactionPhase(Object listener) {
+        Metadata metadata = metadata(listener);
+        if (metadata != null && metadata.phase != null) return metadata.phase;
         try {
-            Object phase;
-            try {
-                phase = listener.getClass().getMethod("getTransactionPhase").invoke(listener);
-            } catch (NoSuchMethodException legacy) {
-                Class<?> type = findClass(listener.getClass(),
-                    "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter");
-                if (type == null) return "unknown";
-                java.lang.reflect.Field field = type.getDeclaredField("annotation");
-                field.setAccessible(true);
-                java.lang.annotation.Annotation annotation = (java.lang.annotation.Annotation) field.get(listener);
-                phase = annotation.annotationType().getMethod("phase").invoke(annotation);
+            // The public interface is available from Spring 5.3. Programmatic
+            // listeners may change their phase after construction.
+            Class<?> contract = Class.forName(
+                "org.springframework.transaction.event.TransactionalApplicationListener",
+                false, listener.getClass().getClassLoader());
+            if (contract.isInstance(listener)) {
+                Object phase = contract.getMethod("getTransactionPhase").invoke(listener);
+                if (phase instanceof Enum) return ((Enum<?>) phase).name();
             }
-            return phase instanceof Enum ? ((Enum<?>) phase).name() : "unknown";
-        } catch (ReflectiveOperationException | RuntimeException ignored) {
-            return "unknown";
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // Older Spring or unavailable metadata.
         }
+        return "unknown";
     }
 
     private static Class<?> findClass(Class<?> type, String name) {
