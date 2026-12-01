@@ -117,3 +117,7 @@ Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Age
 独立模块、最少依赖、不改业务源码，非必要不修改 Agent/OAP 核心。本项目不是 Apache SkyWalking 官方发行版。
 
 许可证：[Apache-2.0](LICENSE)。
+
+## 正式发布
+
+生成器及两个插件统一在本仓库发布。普通 PR/main CI 仅上传 Artifacts；`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布两个插件 JAR、五平台生成器、配置示例与校验文件。详见[发布指南](docs/release.md)。

@@ -3,6 +3,7 @@ on:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*', 'generator-v*']
   workflow_dispatch:
     inputs:
       agent_version:
@@ -17,11 +18,27 @@ concurrency:
 jobs:
   generator:
     runs-on: ubuntu-latest
+    outputs:
+      java: ${{ steps.modules.outputs.java }}
     defaults:
       run:
         working-directory: tools/enhance-generator
     steps:
       - uses: actions/checkout@v4
+      - name: Determine available modules
+        id: modules
+        working-directory: .
+        run: |
+          java=false
+          if [[ -f pom.xml && -f plugins/spring-event/pom.xml && -f plugins/threadpool-monitor/pom.xml && -f demo/pom.xml ]]; then
+            java=true
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/generator-v* ]]; then java=false; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* && "$java" != true ]]; then
+            echo "A full release requires both plugins and Demo on the tagged commit." >&2
+            exit 1
+          fi
+          echo "java=$java" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
@@ -50,12 +67,13 @@ jobs:
 
   build:
     needs: generator
+    if: needs.generator.outputs.java == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # Daily regression: the two production targets. Manual runs add the intermediate Boot.
-        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"java":8,"boot":"2.3"},{"java":8,"boot":"2.7"},{"java":21,"boot":"3.5"}]' || '[{"java":8,"boot":"2.3"},{"java":21,"boot":"3.5"}]') }}
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '[{"java":8,"boot":"2.3"},{"java":8,"boot":"2.7"},{"java":21,"boot":"3.5"}]' || '[{"java":8,"boot":"2.3"},{"java":21,"boot":"3.5"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -119,7 +137,8 @@ jobs:
           if-no-files-found: error
 
   framework-compatibility:
-    if: github.event_name == 'workflow_dispatch'
+    needs: generator
+    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -158,3 +177,47 @@ jobs:
         run: bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
       - name: Smoke test with actual Agent
         run: bash scripts/smoke-test.sh
+
+  release:
+    needs: [generator, build, framework-compatibility]
+    if: ${{ always() && github.ref_type == 'tag' && needs.generator.result == 'success' && (startsWith(github.ref_name, 'generator-v') || (startsWith(github.ref_name, 'v') && needs.build.result == 'success' && needs.framework-compatibility.result == 'success')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify release commit
+        run: |
+          git fetch origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Download generator binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: release
+      - name: Download verified plugin artifacts
+        if: startsWith(github.ref_name, 'v')
+        uses: actions/download-artifact@v4
+        with:
+          pattern: extension-plugins-agent-*
+          path: artifacts
+          merge-multiple: true
+      - name: Prepare release assets
+        run: |
+          (cd release && sha256sum -c SHA256SUMS)
+          cp config/enhance.example.yml release/
+          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+            for plugin in spring-event threadpool-monitor; do
+              mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*.jar")
+              [[ ${#jars[@]} -eq 1 ]]
+              cp "${jars[0]}" release/
+            done
+            cp config/agent.config release/
+          fi
+          (cd release && rm SHA256SUMS && sha256sum * > SHA256SUMS)
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
