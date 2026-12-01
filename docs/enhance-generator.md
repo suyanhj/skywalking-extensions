@@ -62,7 +62,7 @@ rules:
 | capture_values | false | 允许显式采集参数或返回值 |
 | rules | 空 | 匹配规则列表 |
 
-packages/classes/methods 支持单值或列表。包按边界前缀匹配；类和方法名支持 *、?。必须提供具体包或限定类名；不同维度为 AND，同维度列表为 OR。exclude 仅作用于当前规则，多条规则匹配结果取并集。规则匹配不到方法时报错。
+packages/classes/methods 支持单值或列表。包按边界前缀匹配；类和方法名支持 *、?。必须提供具体包或限定类名；不同维度为 AND，同维度列表为 OR。exclude 仅作用于当前规则，多条规则匹配结果取并集。整条规则最终匹配不到方法时报错并停止生成。若 methods 列表只有部分表达式未匹配到任何符合条件的方法，则在控制台输出 [WARN]（包含规则序号、表达式及类/包范围），其余匹配正常生成；不要求列表中的每个方法在每个类中都存在。方法级 exclude 有意排除的已匹配方法不产生此警告，exclude 未命中也不告警。methods 与 exclude.methods 的签名格式在匹配前检查，括号不完整、空参数项等错误直接报错，不会被其他有效匹配掩盖。
 
 方法参数可省略，表示匹配所有重载；() 表示无参。int 与 Integer 不同，long 与 Long 不同。string 是 java.lang.String 的别名；简单类名与真实字节码类型匹配，同名类型请用全限定名。数组支持 String[]、int[] 等 Java 写法。生成 XML 使用实际二进制签名，如 int.class、java.lang.Long、[Ljava.lang.String;。
 

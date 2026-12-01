@@ -28,6 +28,7 @@ public final class Generator {
     static final class Plan {
         final Map<String,Selection> custom=new TreeMap<>();
         final Set<String> spring=new TreeSet<>();
+        final List<String> warnings=new ArrayList<>();
         int methods;
     }
     public static void main(String[] args) {
@@ -58,6 +59,7 @@ public final class Generator {
             boolean enabled=bool(cfg,"enabled",false);
             Map<String,Bytecode.Clazz> classes=enabled?Bytecode.scan(inputs,bool(cfg,"include_dependencies",false)):Collections.emptyMap();
             Plan plan=plan(cfg,classes);
+            plan.warnings.forEach(warning->System.err.println("[WARN] "+warning));
             System.out.printf("Scanned %d classes; Spring Annotation: %d classes; Customize Enhance: %d classes; selected methods: %d%n",
                 classes.size(),plan.spring.size(),plan.custom.size(),plan.methods);
             plan.spring.forEach(c->System.out.println("spring-annotation "+c));
@@ -77,7 +79,9 @@ public final class Generator {
         String defaultMode=mode(str(cfg,"mode",AUTO));
         boolean capture=bool(cfg,"capture_values",false);
         Map<String,Selection> selected=new TreeMap<>();
+        int ruleIndex=0;
         for(Object item:list(cfg.get("rules"))) {
+            ruleIndex++;
             Map<?,?> rule=map(item);
             keys(rule,"mode","packages","classes","methods","exclude","tags","operation_name");
             String mode=mode(str(rule,"mode",defaultMode));
@@ -85,6 +89,9 @@ public final class Generator {
             Map<?,?> excludes=rule.containsKey("exclude")?map(rule.get("exclude")):Collections.emptyMap();
             keys(excludes,"packages","classes","methods");
             List<String> ep=strings(excludes.get("packages")),ec=strings(excludes.get("classes")),em=strings(excludes.get("methods"));
+            for(String pattern:methods) validateMethodPattern(pattern);
+            for(String pattern:em) validateMethodPattern(pattern);
+            Set<String> unmatched=new LinkedHashSet<>(methods);
             if(packages.isEmpty()&&names.stream().noneMatch(n->n.contains(".")&&!n.startsWith("*")&&!n.contains("?")))
                 throw new IllegalArgumentException("Rule requires a package or qualified class");
             for(String p:packages) if(!p.matches("[A-Za-z_$][\\w$]*(\\.[A-Za-z_$][\\w$]*)+"))
@@ -104,7 +111,16 @@ public final class Generator {
                 if(c.excluded()||!packageMatches(packages,c.name)||!classMatches(names,c.name)
                     ||(!ep.isEmpty()&&packageMatches(ep,c.name))||(!ec.isEmpty()&&classMatches(ec,c.name))) continue;
                 for(Bytecode.Method m:c.methods) {
-                    if(!m.eligible()||(!methods.isEmpty()&&!methodMatches(methods,m))||(!em.isEmpty()&&methodMatches(em,m))) continue;
+                    if(!m.eligible()) continue;
+                    boolean included=methods.isEmpty();
+                    for(String pattern:methods) {
+                        if(methodMatches(pattern,m)) {
+                            included=true;
+                            // Count all matching includes, even overlapping patterns.
+                            unmatched.remove(pattern);
+                        }
+                    }
+                    if(!included||(!em.isEmpty()&&methodMatches(em,m))) continue;
                     Selection s=selected.computeIfAbsent(c.name,k->new Selection(c));
                     s.custom|=CUSTOM.equals(mode)||precise;
                     s.spring|=SPRING.equals(mode);
@@ -123,7 +139,9 @@ public final class Generator {
                     matches++;
                 }
             }
-            if(matches==0) throw new IllegalArgumentException("Rule matched no eligible methods: "+names+" "+packages+" "+methods);
+            if(matches==0) throw new IllegalArgumentException("Rule "+ruleIndex+" matched no eligible methods: "+names+" "+packages+" "+methods);
+            for(String pattern:unmatched)
+                plan.warnings.add("Rule "+ruleIndex+": no eligible method matched '"+pattern+"' in classes="+names+", packages="+packages);
             if((!tags.isEmpty()||!operation.isEmpty())&&matches!=1)
                 throw new IllegalArgumentException("Tags/operation_name require exactly one matched method; specify its signature");
         }
@@ -141,21 +159,32 @@ public final class Generator {
             throw new IllegalArgumentException("Rule count exceeds max_classes/max_methods; narrow the selection");
         return plan;
     }
-    static boolean methodMatches(List<String> patterns,Bytecode.Method method) {
-        for(String pattern:patterns) {
-            int i=pattern.indexOf('(');
-            if(i<0) { if(glob(pattern,method.name)) return true; continue; }
-            if(!pattern.endsWith(")")) throw new IllegalArgumentException("Invalid signature: "+pattern);
-            if(!glob(pattern.substring(0,i),method.name)) continue;
-            String inner=pattern.substring(i+1,pattern.length()-1).trim();
-            String[] types=inner.isEmpty()?new String[0]:inner.split(",",-1);
-            Type[] actual=Type.getArgumentTypes(method.desc);
-            if(types.length!=actual.length) continue;
-            boolean match=true;
-            for(int a=0;a<types.length;a++) if(!typeMatches(types[a].trim(),actual[a])) { match=false; break; }
-            if(match) return true;
+    private static void validateMethodPattern(String pattern) {
+        int open=pattern.indexOf('(');
+        int close=pattern.indexOf(')');
+        if(open<0) {
+            if(close<0 && pattern.indexOf(',')<0) return;
+        } else if(open>0 && close==pattern.length()-1 && pattern.indexOf('(',open+1)<0
+            && !pattern.substring(0,open).trim().isEmpty() && pattern.substring(0,open).indexOf(',')<0) {
+            String inner=pattern.substring(open+1,close).trim();
+            if(inner.isEmpty()||Arrays.stream(inner.split(",",-1)).noneMatch(type->type.trim().isEmpty())) return;
         }
+        throw new IllegalArgumentException("Invalid method signature: "+pattern);
+    }
+    static boolean methodMatches(List<String> patterns,Bytecode.Method method) {
+        for(String pattern:patterns) if(methodMatches(pattern,method)) return true;
         return false;
+    }
+    private static boolean methodMatches(String pattern,Bytecode.Method method) {
+        int i=pattern.indexOf('(');
+        if(i<0) return glob(pattern,method.name);
+        if(!glob(pattern.substring(0,i).trim(),method.name)) return false;
+        String inner=pattern.substring(i+1,pattern.length()-1).trim();
+        String[] types=inner.isEmpty()?new String[0]:inner.split(",",-1);
+        Type[] actual=Type.getArgumentTypes(method.desc);
+        if(types.length!=actual.length) return false;
+        for(int a=0;a<types.length;a++) if(!typeMatches(types[a].trim(),actual[a])) return false;
+        return true;
     }
     static boolean typeMatches(String pattern,Type actual) {
         String name=actual.getClassName();

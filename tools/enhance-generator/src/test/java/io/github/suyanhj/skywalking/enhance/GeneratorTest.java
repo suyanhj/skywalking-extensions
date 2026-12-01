@@ -52,6 +52,38 @@ public class GeneratorTest {
         assertTrue(excluded.spring.isEmpty());
         assertTrue(excluded.custom.containsKey(c.name));
     }
+    @Test public void partialMatchReportsOnlyUnmatchedIncludes() {
+        Generator.Plan p=plan("rules:\n  - classes: example.UserService\n    methods: [query, 'query(int)', missing, 'query(string)']\n");
+        assertEquals(2,p.methods);
+        assertEquals(2,p.warnings.size());
+        assertTrue(p.warnings.get(0).contains("'missing'"));
+        assertTrue(p.warnings.get(1).contains("'query(string)'"));
+        assertTrue(p.warnings.get(0).contains("Rule 1"));
+    }
+    @Test public void exclusionsDoNotProduceFalseWarnings() {
+        Generator.Plan p=plan("rules:\n  - classes: example.UserService\n    methods: [query, format]\n    exclude: {methods: [format, absent]}\n");
+        assertEquals(2,p.methods);
+        assertTrue(p.warnings.isEmpty());
+    }
+    @Test public void malformedSignaturesFailEvenAfterValidMatch() {
+        for(String invalid:Arrays.asList("query(","query)","query(int,)","query(,int)","query(int)(long)")) {
+            try {
+                plan("rules:\n  - classes: example.UserService\n    methods: [query, '"+invalid+"']\n");
+                fail("Accepted malformed signature: "+invalid);
+            } catch(IllegalArgumentException ex) {
+                assertTrue(ex.getMessage().contains("Invalid method signature: "+invalid));
+            }
+        }
+        try {
+            plan("rules:\n  - classes: example.UserService\n    methods: query\n    exclude: {methods: ['format(string,)']}\n");
+            fail("Accepted malformed exclusion");
+        } catch(IllegalArgumentException ex) {
+            assertTrue(ex.getMessage().contains("Invalid method signature"));
+        }
+    }
+    @Test(expected=IllegalArgumentException.class) public void entirelyUnmatchedRuleFails() {
+        plan("rules:\n  - classes: example.UserService\n    methods: missing\n");
+    }
     @Test public void exclusiveClassAssignment() {
         assertTrue(plan("rules:\n  - classes: example.UserService\n").spring.contains("example.UserService"));
         Generator.Plan p=plan("rules:\n  - classes: example.UserService\n  - classes: example.UserService\n    methods: 'query(int)'\n");
