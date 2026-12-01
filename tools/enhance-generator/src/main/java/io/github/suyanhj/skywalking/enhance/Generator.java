@@ -159,7 +159,7 @@ public final class Generator {
     }
     static boolean typeMatches(String pattern,Type actual) {
         String name=actual.getClassName();
-        if(pattern.equals("string")) pattern="String";
+        if(pattern.equals("string")) pattern="java.lang.String";
         if(pattern.endsWith(".class")) pattern=pattern.substring(0,pattern.length()-6);
         if(pattern.equals(name)||pattern.equals(Bytecode.official(actual))) return true;
         if(actual.getSort()==Type.ARRAY) {

@@ -69,7 +69,10 @@ for async_mode in ("true","false"):
 pool = get("/demo/threadpool/status")
 assert pool["poolName"] == "spring:DemoWorker-", pool
 assert pool["core_pool_size"] == pool["max_pool_size"] == 2 and pool["queue_capacity"] == 4, pool
-assert get("/demo/business")["value"] == 18
+business = get("/demo/business")
+assert business["value"] == 18, business
+ids = [business[key] for key in ("entrySpanId", "serviceSpanId", "intSpanId", "longSpanId")]
+assert min(ids) >= 0 and len(set(ids)) == 4, business
 print("Demo HTTP smoke test passed")
 PY
 then

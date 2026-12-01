@@ -165,7 +165,8 @@ public class DemoController {
     @GetMapping("/business")
     public Map<String, Object> business() {
         Map<String, Object> result = result();
-        result.put("value", business.execute(3));
+        result.put("entrySpanId", TraceContext.spanId());
+        result.putAll(business.execute(3));
         return result;
     }
 
