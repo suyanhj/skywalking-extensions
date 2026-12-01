@@ -22,7 +22,7 @@ public class GeneratorTest {
         return Collections.singletonMap(c.name,c);
     }
     private Generator.Plan plan(String rules) {
-        return Generator.plan(new Yaml().load("enabled: true\n"+rules),classes());
+        return Generator.plan(new Yaml().load("enabled: true\n"+rules),classes(),new AgentSettings(true,true));
     }
     @Test public void shortTypesAndOverloads() {
         Generator.Plan p=plan("rules:\n  - classes: example.UserService\n    methods: query\n");
@@ -43,13 +43,13 @@ public class GeneratorTest {
         c.methods.add(listener);
         c.methods.add(tx);
         String rules="enabled: true\nrules:\n  - classes: example.UserService\n";
-        Generator.Plan defaults=Generator.plan(new Yaml().load(rules),classes);
+        Generator.Plan defaults=Generator.plan(new Yaml().load(rules),classes,new AgentSettings(true,true));
         assertEquals(3,defaults.methods);
         assertTrue(defaults.spring.isEmpty());
-        Generator.Plan off=Generator.plan(new Yaml().load(rules+"spring_event: {active: false}\n"),classes);
+        Generator.Plan off=Generator.plan(new Yaml().load(rules),classes,new AgentSettings(false,false));
         assertEquals(5,off.methods);
         assertTrue(off.spring.contains(c.name));
-        Generator.Plan ordinaryOff=Generator.plan(new Yaml().load(rules+"spring_event: {trace_listener: false}\n"),classes);
+        Generator.Plan ordinaryOff=Generator.plan(new Yaml().load(rules),classes,new AgentSettings(false,true));
         assertEquals(4,ordinaryOff.methods);
         assertTrue(ordinaryOff.custom.get(c.name).methods.containsKey("handle()"));
         assertFalse(ordinaryOff.custom.get(c.name).methods.containsKey("afterCommit()"));

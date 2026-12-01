@@ -32,20 +32,23 @@ public final class Generator {
     }
     public static void main(String[] args) {
         try {
-            Path config=null,output=null;
+            Path config=null,output=null,agentHome=null;
+            String agentOptions=null;
             List<Path> inputs=new ArrayList<>();
             boolean dry=false;
             for(int i=0;i<args.length;i++) {
                 switch(args[i]) {
                     case "--jar": case "--classes": inputs.add(Paths.get(args[++i])); break;
                     case "--config": config=Paths.get(args[++i]); break;
+                    case "--agent-home": agentHome=Paths.get(args[++i]); break;
+                    case "--agent-options": agentOptions=args[++i]; break;
                     case "--output": output=Paths.get(args[++i]); break;
                     case "--dry-run": dry=true; break;
                     case "--help": usage(); return;
                     default: throw new IllegalArgumentException("Unknown option: "+args[i]);
                 }
             }
-            if(config==null||inputs.isEmpty()||(!dry&&output==null)) throw new IllegalArgumentException("Missing required options");
+            if(config==null||agentHome==null||inputs.isEmpty()||(!dry&&output==null)) throw new IllegalArgumentException("Missing required options");
             LoaderOptions options=new LoaderOptions();
             options.setAllowDuplicateKeys(false);
             options.setMaxAliasesForCollections(0);
@@ -54,25 +57,11 @@ public final class Generator {
                 parsed=new Yaml(new SafeConstructor(options)).load(in);
             }
             Map<?,?> cfg=map(parsed);
-            keys(cfg,"enabled","mode","include_dependencies","max_classes","max_methods","capture_values","spring_event","rules");
+            keys(cfg,"enabled","mode","include_dependencies","max_classes","max_methods","capture_values","rules");
             boolean enabled=bool(cfg,"enabled",false);
             Map<String,Bytecode.Clazz> classes=enabled?Bytecode.scan(inputs,bool(cfg,"include_dependencies",false)):Collections.emptyMap();
-            // Mirror explicit environment/JVM overrides for the standard launcher.
-            // Offline YAML describes the target Agent, not a runtime switch.
-            Map<Object,Object> effective = new LinkedHashMap<>(cfg);
-            Map<?,?> configured = cfg.containsKey("spring_event") ? map(cfg.get("spring_event")) : Collections.emptyMap();
-            Map<Object,Object> event = new LinkedHashMap<>(configured);
-            for (String key : Arrays.asList("active","trace_listener","trace_transactional")) {
-                String value = System.getProperty("skywalking.plugin.springevent."+key,
-                    System.getenv("SW_PLUGIN_SPRINGEVENT_"+key.toUpperCase(Locale.ROOT)));
-                if (value != null) {
-                    if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false"))
-                        throw new IllegalArgumentException("Invalid Event setting: "+key);
-                    event.put(key, Boolean.valueOf(value));
-                }
-            }
-            effective.put("spring_event",event);
-            Plan plan=plan(effective,classes);
+            AgentSettings coverage = enabled ? AgentSettings.read(agentHome, agentOptions) : new AgentSettings(false, false);
+            Plan plan=plan(cfg,classes,coverage);
             System.out.printf("Scanned %d classes; Spring Annotation: %d classes; Customize Enhance: %d classes; selected methods: %d%n",
                 classes.size(),plan.spring.size(),plan.custom.size(),plan.methods);
             plan.spring.forEach(c->System.out.println("spring-annotation "+c));
@@ -84,18 +73,15 @@ public final class Generator {
         }
     }
     private static void usage() {
-        System.err.println("Usage: generate-enhance.sh --jar APP.jar [--jar OTHER.jar | --classes DIR] --config RULES.yml [--output DIR] [--dry-run]");
+        System.err.println("Usage: generate-enhance.sh --jar APP.jar [--jar OTHER.jar | --classes DIR] --config RULES.yml --agent-home AGENT_DIR [--agent-options OPTIONS] [--output DIR] [--dry-run]");
     }
-    static Plan plan(Map<?,?> cfg,Map<String,Bytecode.Clazz> classes) {
+    static Plan plan(Map<?,?> cfg,Map<String,Bytecode.Clazz> classes,AgentSettings coverage) {
         Plan plan=new Plan();
         if(!bool(cfg,"enabled",false)) return plan;
         String defaultMode=mode(str(cfg,"mode",AUTO));
         boolean capture=bool(cfg,"capture_values",false);
-        Map<?,?> event=cfg.containsKey("spring_event")?map(cfg.get("spring_event")):Collections.emptyMap();
-        keys(event,"active","trace_listener","trace_transactional");
-        boolean eventActive=bool(event,"active",true);
-        boolean ordinaryEvents=eventActive&&bool(event,"trace_listener",true);
-        boolean transactionalEvents=eventActive&&bool(event,"trace_transactional",true);
+        boolean ordinaryEvents=coverage.ordinary;
+        boolean transactionalEvents=coverage.transactional;
         Map<String,Selection> selected=new TreeMap<>();
         for(Object item:list(cfg.get("rules"))) {
             Map<?,?> rule=map(item);

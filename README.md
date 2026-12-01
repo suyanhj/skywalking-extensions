@@ -81,7 +81,7 @@ bash scripts/start.sh
 
 ## Enhancement generator
 
-Optional offline YAML compiler for official Spring Annotation and Customize Enhance plugins. See [generator usage and safety policy](docs/enhance-generator.md). Run `bash scripts/generate-enhance.sh` (or `--dry-run`) to use the default Demo paths. Disabled in the Demo by default; enable with `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs.
+Optional offline YAML compiler for official Spring Annotation and Customize Enhance plugins. See [generator usage and safety policy](docs/enhance-generator.md). Run `bash scripts/generate-enhance.sh` (or `--dry-run`) to use the default Demo paths and a temporary Demo Agent. For explicit application inputs, pass `--agent-home` pointing to the actual target Agent; its effective config and installed plugin definitions determine Event coverage. Disabled in the Demo by default; enable with `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs.
 
 ## Framework versions
 

@@ -17,7 +17,7 @@ export SW_AGENT_NAME=extension-demo-smoke
 # Exercise official gRPC appender initialization on each Boot/JDK target, without OAP.
 export LOGGING_CONFIG=classpath:logback-oap.xml
 generated="$temp/enhance"
-bash scripts/generate-enhance.sh --jar demo/target/extension-demo.jar --config config/enhance.yml --output "$generated"
+bash scripts/generate-enhance.sh --jar demo/target/extension-demo.jar --config config/enhance.yml --output "$generated" --agent-home "$agent"
 grep -q 'calculate(int.class)' "$generated/customize_enhance.xml"
 grep -q 'calculate(long.class)' "$generated/customize_enhance.xml"
 grep -q 'format(java.lang.String)' "$generated/customize_enhance.xml"

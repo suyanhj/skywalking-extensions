@@ -7,11 +7,11 @@ Build: `bash scripts/build.sh -pl tools/enhance-generator`. Generate or preview 
 ```bash
 bash scripts/generate-enhance.sh             # default Demo rules and output
 bash scripts/generate-enhance.sh --dry-run   # preview default Demo rules
-bash scripts/generate-enhance.sh --jar /app/business.jar --config config/enhance.yml --dry-run
-bash scripts/generate-enhance.sh --jar /app/business.jar --config config/enhance.yml --output /app/generated
+bash scripts/generate-enhance.sh --jar /app/business.jar --agent-home /opt/skywalking-agent --config config/enhance.yml --dry-run
+bash scripts/generate-enhance.sh --jar /app/business.jar --agent-home /opt/skywalking-agent --config config/enhance.yml --output /app/generated
 ```
 
-Omitted options default independently to demo/target/extension-demo.jar (unless any --jar or --classes is supplied), config/enhance.yml and demo/target/enhance, relative to the repository root. Explicit paths are relative to the caller's working directory. --dry-run never writes files. For production provide your own inputs, configuration and output directory. --help works before building.
+Omitted options default independently to demo/target/extension-demo.jar (unless any --jar or --classes is supplied), config/enhance.yml and demo/target/enhance, relative to the repository root. Explicit paths are relative to the caller's working directory. Without explicit application inputs or --agent-home, prepare a temporary Demo Agent using the same helper as start.sh (requires built extension JARs and a matching Agent distribution). Explicit --jar/--classes require --agent-home; production must select the actual configured Agent, not a template. --dry-run never writes files. For production provide your own inputs, configuration and output directory. --help works before building.
 
 Output: customize_enhance.xml, agent.properties (Java Properties escaping), and plugins.list. Review files and enable only the listed official optional JARs. Merge properties with deployment configuration without duplicate keys, or use equivalent JVM properties. Do not deploy an empty Spring Annotation regex: it matches all supported annotated classes. Demo uses a disposable Agent copy, refuses existing installed enhancement plugins, and passes generated properties using JVM -D. The CLI does not modify the Agent. Regenerate after application/rule changes and restart. Do not share output paths across deployments.
 
@@ -35,14 +35,10 @@ Auto uses Spring Annotation only when its public declared instance method matche
 
 ## Event overlap
 
-By default the generator assumes the extension's Event plugin and both listener tracing switches are enabled. To describe a target with Event disabled:
+The YAML only selects business methods. There are no duplicate Event switches.
+Generation reads the actual target Agent's config/agent.config (or the same -Dskywalking_config path), resolves placeholders using that Agent distribution's own helper, then applies skywalking.* JVM system properties and any supplied --agent-options (the identical string used with -javaagent:...=OPTIONS). Normal environment placeholders work only when referenced in agent.config, just as in the Agent. It also checks plugin.mount, installed skywalking-plugin.def entries, and plugin.exclude_plugins. The Event listener flags are read from the target configuration; missing flags use the extension's defaults. Unknown configuration/invalid booleans fail generation rather than guessing. Regenerate whenever the target Agent configuration, installed plugins or application changes.
 
-```yaml
-spring_event:
-  active: false
-```
-
-The optional trace_listener and trace_transactional keys (both default true) control ordinary and transactional listener exclusions separately. Explicit SW_PLUGIN_SPRINGEVENT_ACTIVE, SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER and SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL environment settings override YAML, and corresponding skywalking.plugin.springevent.* JVM properties override environment settings. This is generation-time information only; it does not turn the Agent plugin on/off. Match it to the effective target Agent configuration, including manually edited agent.config or excluded plugins. Direct annotations and composed annotations whose definitions were scanned are recognized. Inherited/external annotations, runtime event filters and programmatic listeners are not fully resolved; onApplicationEvent is conservatively excluded while either listener mode is enabled. If Event coverage is disabled, selected listener methods can be traced as ordinary business methods. The generator does not add any new runtime interceptors.
+Direct annotations and composed annotations whose definitions were scanned are recognized. Inherited/external annotations, runtime event filters and programmatic listeners are not fully resolved; onApplicationEvent is conservatively excluded while either listener mode is enabled. This is static coverage, not proof of a particular invocation's Event span. If Event coverage is disabled, selected listener methods can be traced as ordinary business methods. No new runtime interceptor is introduced.
 
 ## Data collection
 
