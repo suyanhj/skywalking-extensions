@@ -4,3 +4,4 @@ service: "skywalking-extension-demo"
 span-limit: 500
 sample: -1
 log-report: true
+enhance: false

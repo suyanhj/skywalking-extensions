@@ -51,5 +51,21 @@ bash scripts/append-config.sh "$agent/config/agent.config"
 cp "${threadpool[0]}" "$agent/plugins/"
 rm -f "$agent/plugins/"spring-event-plugin-*-agent-*.jar "$agent/plugins/"threadpool-monitor-plugin-*-agent-*.jar
 cp "${jars[@]}" "$agent/plugins/"
+enhance_args=()
+enhance="${DEMO_ENHANCE:-$(scalar enhance false)}"
+case "$enhance" in
+    true)
+        generated="$PWD/demo/target/enhance"
+        bash scripts/generate-enhance.sh --jar "$demo_jar" --config "${DEMO_ENHANCE_CONFIG:-config/enhance.yml}" --output "$generated"
+        bash scripts/enable-enhance.sh "$agent" "$generated"
+        while IFS= read -r property; do
+            [[ -n "$property" ]] || continue
+            property="${property//\\\\/\\}"
+            enhance_args+=("-Dskywalking.$property")
+        done < "$generated/agent.properties"
+        ;;
+    false) ;;
+    *) fail "Invalid enhance: $enhance (expected true or false)" ;;
+esac
 echo "Demo: $SW_AGENT_NAME -> $SW_AGENT_COLLECTOR_BACKEND_SERVICES (Agent $version, prebuilt Demo, log-report=$log_report)"
-exec java "-javaagent:$agent/skywalking-agent.jar" -jar "$demo_jar" "$@"
+exec java "${enhance_args[@]}" "-javaagent:$agent/skywalking-agent.jar" -jar "$demo_jar" "$@"

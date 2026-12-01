@@ -39,6 +39,10 @@ The demo loads the read-only ThreadPool Monitor plugin. Inspect native meter_thr
 
 To compare with/without extensions, use a matching Agent directly with the built demo jar and equivalent Agent environment variables. For an Agent upgrade, export SW_AGENT_VERSION before building and starting; SW_AGENT_HOME can select an existing matching distribution. Use the same Agent settings for both commands. Environment variables override the corresponding demo YAML values.
 
+## Generated business tracing
+
+Run `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs, then `curl http://127.0.0.1:18080/demo/business`. Rules in `config/enhance.yml` exercise both official plugins without adding Trace annotations to the business methods. See [generator guide](../docs/enhance-generator.md).
+
 ## Application logs in OAP
 
 The Demo uses the official version-aligned Logback toolkit, not a custom Agent plugin. `log-report: true` (default) in `demo/agent.yml` selects the bundled gRPC appender with console logging retained. Set it to false or run `DEMO_LOG_REPORT=false bash scripts/start.sh` for console-only logging; an explicitly supplied `LOGGING_CONFIG` or Spring Boot logging.config overrides the default. The same OAP gRPC address is used for logs, traces and metrics. No Agent configuration change is required for the default reporter.

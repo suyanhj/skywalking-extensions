@@ -16,7 +16,20 @@ export SW_AGENT_COLLECTOR_BACKEND_SERVICES=127.0.0.1:1
 export SW_AGENT_NAME=extension-demo-smoke
 # Exercise official gRPC appender initialization on each Boot/JDK target, without OAP.
 export LOGGING_CONFIG=classpath:logback-oap.xml
-java "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
+generated="$temp/enhance"
+bash scripts/generate-enhance.sh --jar demo/target/extension-demo.jar --config config/enhance.yml --output "$generated"
+grep -q 'calculate(int.class)' "$generated/customize_enhance.xml"
+grep -q 'calculate(long.class)' "$generated/customize_enhance.xml"
+grep -q 'format(java.lang.String)' "$generated/customize_enhance.xml"
+grep -q 'apm-spring-annotation-plugin' "$generated/plugins.list"
+grep -q 'apm-customize-enhance-plugin' "$generated/plugins.list"
+bash scripts/enable-enhance.sh "$agent" "$generated"
+enhance_args=()
+while IFS= read -r property; do
+    property="${property//\\\\/\\}"
+    enhance_args+=("-Dskywalking.$property")
+done < "$generated/agent.properties"
+java "${enhance_args[@]}" "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
 pid=$!
 if ! python3 - <<'PY'
 import json
@@ -56,6 +69,7 @@ for async_mode in ("true","false"):
 pool = get("/demo/threadpool/status")
 assert pool["poolName"] == "spring:DemoWorker-", pool
 assert pool["core_pool_size"] == pool["max_pool_size"] == 2 and pool["queue_capacity"] == 4, pool
+assert get("/demo/business")["value"] == 18
 print("Demo HTTP smoke test passed")
 PY
 then

@@ -21,6 +21,8 @@ import org.springframework.web.server.ResponseStatusException;
 @RequestMapping("/demo")
 public class DemoController {
     private final DemoWork work;
+    @org.springframework.beans.factory.annotation.Autowired
+    private DemoBusinessService business;
     private final DemoEvents events;
     private final ApplicationEventPublisher publisher;
     private final ThreadPoolTaskExecutor pool;
@@ -43,7 +45,7 @@ public class DemoController {
             "POST /demo/events/payload?async=false&condition=true",
             "POST /demo/events/payload?async=true&condition=true",
             "POST /demo/threadpool/load?tasks=10&millis=500", "GET /demo/threadpool/status",
-            "POST /demo/spans/repeat?count=100&error=false"
+            "POST /demo/spans/repeat?count=100&error=false", "GET /demo/business"
         });
         return result;
     }
@@ -157,6 +159,13 @@ public class DemoController {
             work.repeated();
         }
         result.put("callsExecuted", count);
+        return result;
+    }
+
+    @GetMapping("/business")
+    public Map<String, Object> business() {
+        Map<String, Object> result = result();
+        result.put("value", business.execute(3));
         return result;
     }
 

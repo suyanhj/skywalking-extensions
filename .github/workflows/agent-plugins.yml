@@ -66,6 +66,13 @@ jobs:
             plugins/*/target/*-plugin-*.jar
             config/agent.config
           if-no-files-found: error
+      - name: Upload rule generator
+        if: matrix.boot == '2.3'
+        uses: actions/upload-artifact@v4
+        with:
+          name: enhance-generator
+          path: tools/enhance-generator/target/enhance-generator.jar
+          if-no-files-found: error
       - name: Upload version-specific Demo
         uses: actions/upload-artifact@v4
         with:

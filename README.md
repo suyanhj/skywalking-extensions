@@ -15,10 +15,11 @@ See [design and acceptance criteria](docs/design.md).
 Requirements: JDK 8+, stable Maven 3.9.0 or newer, Bash, curl, tar and sha512sum. The build script checks Maven before any Agent or dependency download; install or upgrade Maven manually if the check fails.
 
 ```bash
-bash scripts/build.sh                                # all three JARs
+bash scripts/build.sh                                # all four JARs
 bash scripts/build.sh -pl plugins/spring-event       # Spring Event only
 bash scripts/build.sh -pl plugins/threadpool-monitor # ThreadPool only
 bash scripts/build.sh -pl demo                       # Demo only
+bash scripts/build.sh -pl tools/enhance-generator    # Rule generator only
 bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # both plugins
 # Test an upgrade without changing the default:
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
@@ -75,6 +76,10 @@ bash scripts/start.sh
 ```
 
 `start.sh` reuses the built Demo, matching plugin JARs and Agent distribution without running Maven. Export the same `SW_AGENT_VERSION` and `SW_AGENT_HOME` for both commands when overriding the defaults. The Demo reports application logs to OAP by default using the official Logback toolkit; set `log-report: false` in `demo/agent.yml` to keep console-only logging. CI exercises Demo endpoints and appender startup without OAP. No extra UI or Node runtime is needed.
+
+## Enhancement generator
+
+Optional offline YAML compiler for official Spring Annotation and Customize Enhance plugins. See [generator usage and safety policy](docs/enhance-generator.md). Disabled in the Demo by default; enable with `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs.
 
 ## Framework versions
 

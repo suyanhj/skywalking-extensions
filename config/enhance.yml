@@ -1,5 +1,6 @@
-# Safe defaults: opt in before generating any enhancements.
-enabled: false
+# The demo launcher must also set enhance: true to use this configuration.
+# For production, narrow the packages and review --dry-run before activating.
+enabled: true
 mode: auto
 include_dependencies: false
 max_classes: 200
