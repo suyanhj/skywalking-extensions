@@ -2,6 +2,10 @@
 
 Java 8 兼容的离线规则编译工具，复用官方 Spring Annotation 和 Customize Enhance 两个可选插件，不增加自研运行时增强。初始配置语法以 Agent 9.6.0 为基准，升级需真实 Agent CI 验证。
 
+## 职责边界
+
+部署环境固定。本工具只负责上述两个官方插件的配置转换、匹配及生成，官方原生配置可以直接使用，无需本工具。不负责全局插件冲突检查、配置漂移检测、运行时管理，也不扩展官方插件的运行时能力。
+
 ## 构建与使用
 
 单独构建：`bash scripts/build.sh -pl tools/enhance-generator`。默认 Demo 调试还需要已构建 Demo、两扩展插件 JAR 及对应 Agent。
