@@ -6,7 +6,7 @@ Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定
 | --- | --- |
 | Spring Event Plugin | 命令式 Spring 事件追踪，兼容性以真实 Agent CI 为准 |
 | ThreadPool Monitor Plugin | 基于原生 thread_pool 的只读 Spring 线程池监控 |
-| Enhance Generator | 离线 YAML 规则生成器，复用官方 Spring Annotation 和 Customize Enhance |
+| Enhance Generator | 离线 YAML 规则生成器，复用官方 Customize Enhance（默认）与 Spring Annotation（兼容） |
 | Span Grouping | 暂缓，保留原型，不随 Demo 发布 |
 
 详见[设计与验收标准](docs/design.md)。
@@ -84,7 +84,7 @@ bash scripts/start.sh
 
 ## 增强配置生成器
 
-离线 YAML 规则编译工具，不增加运行时增强插件。自动扫描真实字节码、选择 Spring Annotation 或 Customize Enhance，仅依据业务字节码与 YAML 规则生成配置，不依赖 Agent 安装或其他插件状态。
+离线 YAML 规则编译工具，不增加运行时增强插件。自动扫描真实字节码，默认生成 Customize Enhance XML，保留显式 auto 和 spring-annotation 模式，仅依据业务字节码与 YAML 规则生成配置，不依赖 Agent 安装或其他插件状态。
 
 ```bash
 bash scripts/generate-enhance.sh           # 使用默认 Demo 路径

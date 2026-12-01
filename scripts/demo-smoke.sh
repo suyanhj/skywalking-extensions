@@ -20,16 +20,21 @@ generated="$temp/enhance"
 bash scripts/generate-enhance.sh --jar demo/target/extension-demo.jar --config config/enhance.yml \
     --output "$temp/preview" --dry-run > "$temp/preview.log"
 test ! -e "$temp/preview"
-grep -q 'spring-annotation .*DemoBusinessService#execute(int.class)' "$temp/preview.log"
+grep -q 'customize-enhance .*DemoBusinessService#execute(int.class)' "$temp/preview.log"
 grep -q 'customize-enhance .*DemoBusinessProbe#describe(' "$temp/preview.log"
 bash scripts/generate-enhance.sh --jar demo/target/extension-demo.jar --config config/enhance.yml --output "$generated"
+grep -Fq 'execute(int.class)' "$generated/customize_enhance.xml"
 grep -q 'calculate(int.class)' "$generated/customize_enhance.xml"
 grep -q 'calculate(long.class)' "$generated/customize_enhance.xml"
 grep -q 'format(java.lang.String)' "$generated/customize_enhance.xml"
 grep -Fq 'describe(java.lang.Long,java.lang.String,java.util.List,boolean.class,[I)' "$generated/customize_enhance.xml"
-grep -q 'apm-spring-annotation-plugin' "$generated/plugins.list"
-grep -q 'apm-customize-enhance-plugin' "$generated/plugins.list"
+[[ $(cat "$generated/plugins.list") == apm-customize-enhance-plugin ]]
+! grep -q '^plugin.springannotation\.' "$generated/agent.properties"
 bash scripts/enable-enhance.sh "$agent" "$generated"
+if compgen -G "$agent/plugins/apm-spring-annotation-plugin*.jar" > /dev/null; then
+    echo 'Unexpected Spring Annotation plugin in default Demo' >&2
+    exit 1
+fi
 while IFS= read -r property; do
     grep -Fxq "$property" "$agent/config/agent.config"
     [[ $(awk -F= -v key="${property%%=*}" '$1 == key { count++ } END { print count+0 }' "$agent/config/agent.config") == 1 ]]

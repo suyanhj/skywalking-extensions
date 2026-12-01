@@ -1,7 +1,7 @@
 # Demo 启动时还需设置 enhance: true 才使用本规则。
 # 生产环境请缩小包范围，启用前先通过 --dry-run 审核匹配结果。
 enabled: true
-mode: auto
+mode: customize-enhance
 include_dependencies: false
 max_classes: 200
 max_methods: 1000
