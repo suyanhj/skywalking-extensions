@@ -36,7 +36,7 @@ enhance="${DEMO_ENHANCE:-$(scalar enhance false)}"
 case "$enhance" in
     true)
         generated="$PWD/demo/target/enhance"
-        bash scripts/generate-enhance.sh --jar "$demo_jar" --config "${DEMO_ENHANCE_CONFIG:-config/enhance.yml}" --output "$generated" --agent-home "$agent"
+        bash scripts/generate-enhance.sh --jar "$demo_jar" --config "${DEMO_ENHANCE_CONFIG:-config/enhance.yml}" --output "$generated"
         bash scripts/enable-enhance.sh "$agent" "$generated"
         while IFS= read -r property; do
             [[ -n "$property" ]] || continue

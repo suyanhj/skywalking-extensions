@@ -20,7 +20,7 @@ bash scripts/build.sh                                # 全部四个 JAR
 bash scripts/build.sh -pl plugins/spring-event       # 仅事件插件
 bash scripts/build.sh -pl plugins/threadpool-monitor # 仅线程池插件
 bash scripts/build.sh -pl demo                       # 仅 Demo
-bash scripts/build.sh -pl tools/enhance-generator    # 仅生成器
+mvn -f tools/enhance-generator/pom.xml clean verify # 仅生成器，无需 Agent
 bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # 两个插件
 # 不修改默认版本，测试候选 Agent
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
@@ -84,7 +84,7 @@ bash scripts/start.sh
 
 ## 增强配置生成器
 
-离线 YAML 规则编译工具，不增加运行时增强插件。自动扫描真实字节码、选择 Spring Annotation 或 Customize Enhance，并依据实际 Agent 配置识别事件覆盖范围。
+离线 YAML 规则编译工具，不增加运行时增强插件。自动扫描真实字节码、选择 Spring Annotation 或 Customize Enhance，仅依据业务字节码与 YAML 规则生成配置，不依赖 Agent 安装或其他插件状态。
 
 ```bash
 bash scripts/generate-enhance.sh           # 使用默认 Demo 路径
@@ -92,7 +92,7 @@ bash scripts/generate-enhance.sh --dry-run # 预览
 DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
 ```
 
-默认独立生成会准备临时 Demo Agent；显式指定业务输入时，必须通过 `--agent-home` 指向实际部署的 Agent。Demo 默认关闭增强生成，开启前需构建全部四个 JAR。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
+独立生成只需要生成器 JAR、业务字节码及 YAML 规则，无需准备 Agent 或扩展插件。Demo 默认关闭增强生成，开启前需构建全部四个 JAR。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
 
 ## 框架版本及测试策略
 

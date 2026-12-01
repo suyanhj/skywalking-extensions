@@ -32,23 +32,20 @@ public final class Generator {
     }
     public static void main(String[] args) {
         try {
-            Path config=null,output=null,agentHome=null;
-            String agentOptions=null;
+            Path config=null,output=null;
             List<Path> inputs=new ArrayList<>();
             boolean dry=false;
             for(int i=0;i<args.length;i++) {
                 switch(args[i]) {
                     case "--jar": case "--classes": inputs.add(Paths.get(args[++i])); break;
                     case "--config": config=Paths.get(args[++i]); break;
-                    case "--agent-home": agentHome=Paths.get(args[++i]); break;
-                    case "--agent-options": agentOptions=args[++i]; break;
                     case "--output": output=Paths.get(args[++i]); break;
                     case "--dry-run": dry=true; break;
                     case "--help": usage(); return;
                     default: throw new IllegalArgumentException("Unknown option: "+args[i]);
                 }
             }
-            if(config==null||agentHome==null||inputs.isEmpty()||(!dry&&output==null)) throw new IllegalArgumentException("Missing required options");
+            if(config==null||inputs.isEmpty()||(!dry&&output==null)) throw new IllegalArgumentException("Missing required options");
             LoaderOptions options=new LoaderOptions();
             options.setAllowDuplicateKeys(false);
             options.setMaxAliasesForCollections(0);
@@ -60,8 +57,7 @@ public final class Generator {
             keys(cfg,"enabled","mode","include_dependencies","max_classes","max_methods","capture_values","rules");
             boolean enabled=bool(cfg,"enabled",false);
             Map<String,Bytecode.Clazz> classes=enabled?Bytecode.scan(inputs,bool(cfg,"include_dependencies",false)):Collections.emptyMap();
-            AgentSettings coverage = enabled ? AgentSettings.read(agentHome, agentOptions) : new AgentSettings(false, false);
-            Plan plan=plan(cfg,classes,coverage);
+            Plan plan=plan(cfg,classes);
             System.out.printf("Scanned %d classes; Spring Annotation: %d classes; Customize Enhance: %d classes; selected methods: %d%n",
                 classes.size(),plan.spring.size(),plan.custom.size(),plan.methods);
             plan.spring.forEach(c->System.out.println("spring-annotation "+c));
@@ -73,15 +69,13 @@ public final class Generator {
         }
     }
     private static void usage() {
-        System.err.println("Usage: generate-enhance.sh --jar APP.jar [--jar OTHER.jar | --classes DIR] --config RULES.yml --agent-home AGENT_DIR [--agent-options OPTIONS] [--output DIR] [--dry-run]");
+        System.err.println("Usage: generate-enhance.sh --jar APP.jar [--jar OTHER.jar | --classes DIR] --config RULES.yml [--output DIR] [--dry-run]");
     }
-    static Plan plan(Map<?,?> cfg,Map<String,Bytecode.Clazz> classes,AgentSettings coverage) {
+    static Plan plan(Map<?,?> cfg,Map<String,Bytecode.Clazz> classes) {
         Plan plan=new Plan();
         if(!bool(cfg,"enabled",false)) return plan;
         String defaultMode=mode(str(cfg,"mode",AUTO));
         boolean capture=bool(cfg,"capture_values",false);
-        boolean ordinaryEvents=coverage.ordinary;
-        boolean transactionalEvents=coverage.transactional;
         Map<String,Selection> selected=new TreeMap<>();
         for(Object item:list(cfg.get("rules"))) {
             Map<?,?> rule=map(item);
@@ -110,7 +104,7 @@ public final class Generator {
                 if(c.excluded()||!packageMatches(packages,c.name)||!classMatches(names,c.name)
                     ||(!ep.isEmpty()&&packageMatches(ep,c.name))||(!ec.isEmpty()&&classMatches(ec,c.name))) continue;
                 for(Bytecode.Method m:c.methods) {
-                    if(!m.eligible(ordinaryEvents,transactionalEvents,classes)||(!methods.isEmpty()&&!methodMatches(methods,m))||(!em.isEmpty()&&methodMatches(em,m))) continue;
+                    if(!m.eligible()||(!methods.isEmpty()&&!methodMatches(methods,m))||(!em.isEmpty()&&methodMatches(em,m))) continue;
                     Selection s=selected.computeIfAbsent(c.name,k->new Selection(c));
                     s.custom|=CUSTOM.equals(mode)||precise;
                     s.spring|=SPRING.equals(mode);

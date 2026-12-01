@@ -25,11 +25,11 @@ V1 只读监控 Spring ThreadPoolTaskExecutor，仅增强成功的 initializeExe
 
 ## 3. 增强配置生成器
 
-独立离线工具：扫描业务字节码，以目标 Agent 有效配置及已安装插件为依据生成官方 Spring Annotation/Customize Enhance 规则，不重复声明插件开关，不新增运行时增强。按类独占分配官方插件，避免同一类被两者重复覆盖。方法级排除、标签等使用精确规则。数据采集默认关闭。
+独立离线工具：扫描业务字节码，仅根据 YAML 生成官方 Spring Annotation/Customize Enhance 规则，不读取 Agent 配置或其他插件状态，不新增运行时增强。按类独占分配官方插件，避免同一类被两者重复覆盖。方法级排除、标签等使用精确规则。数据采集默认关闭。
 
 部署环境固定，生成器仅简化上述两个官方插件的原生配置，不承担全局插件冲突分析、配置漂移检测或运行时管理，不扩展官方插件的运行时能力。手写官方原生配置无需使用生成器。
 
-验收：规则单测、Agent 配置状态测试、真实 Agent Demo HTTP 验证；OAP 完整链路与生产开销仍需验证。详见[生成器指南](enhance-generator.md)。
+验收：规则单测、真实 Agent Demo HTTP 验证；OAP 完整链路与生产开销仍需验证。详见[生成器指南](enhance-generator.md)。
 
 ## 4. Span Grouping
 

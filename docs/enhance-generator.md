@@ -8,27 +8,25 @@ Java 8 兼容的离线规则编译工具，复用官方 Spring Annotation 和 Cu
 
 ## 构建与使用
 
-单独构建：`bash scripts/build.sh -pl tools/enhance-generator`。默认 Demo 调试还需要已构建 Demo、两扩展插件 JAR 及对应 Agent。
+单独构建：`mvn -f tools/enhance-generator/pom.xml clean verify`。默认生成需要已构建的 Demo JAR；独立生成无需 Agent 或其他扩展插件。仅实际启动 Demo 时需要对应 Agent 和插件。
 
 ```bash
 bash scripts/generate-enhance.sh             # 默认 Demo 规则和输出
 bash scripts/generate-enhance.sh --dry-run   # 仅预览
-bash scripts/generate-enhance.sh --jar /app/business.jar --agent-home /opt/skywalking-agent --config /app/enhance.yml --dry-run
-bash scripts/generate-enhance.sh --jar /app/business.jar --agent-home /opt/skywalking-agent --config /app/enhance.yml --output /app/generated
+bash scripts/generate-enhance.sh --jar /app/business.jar --config /app/enhance.yml --dry-run
+bash scripts/generate-enhance.sh --jar /app/business.jar --config /app/enhance.yml --output /app/generated
 ```
 
 | 参数 | 用途 |
 | --- | --- |
 | --jar | 扫描 JAR/WAR，可重复指定；默认 demo/target/extension-demo.jar |
 | --classes | 扫描 class 目录，可重复指定；指定任一业务输入后不再默认扫描 Demo |
-| --agent-home | 实际目标 Agent 根目录，显式业务输入时必填 |
-| --agent-options | 与目标 JVM 的 -javaagent 参数等号后的配置字符串一致 |
 | --config | YAML 规则，默认 config/enhance.yml |
 | --output | 输出目录，默认 demo/target/enhance |
 | --dry-run | 预览匹配与插件选择，不写生成结果 |
 | --help | 查看帮助，无需提前构建 |
 
-默认路径基于项目根目录；显式相对路径基于调用目录。未指定输入和 --agent-home 时，共用 start.sh 的准备逻辑创建临时 Demo Agent。生产环境必须指定实际已配置的 Agent，而不是配置模板。
+默认路径基于项目根目录；显式相对路径基于调用目录。未指定业务输入时默认扫描 Demo JAR。不需要目标 Agent 路径，也不读取其配置。
 
 输出三个文件：
 
@@ -38,7 +36,7 @@ bash scripts/generate-enhance.sh --jar /app/business.jar --agent-home /opt/skywa
 | agent.properties | 官方增强插件配置（Java Properties 转义格式） |
 | plugins.list | 需要启用的官方可选插件 |
 
-先审核生成结果，再启用列表中的官方 JAR。将属性合并到部署配置（避免重复键），或使用等价的 JVM 属性。不要部署空 Spring Annotation 正则，它会匹配全部受支持的注解类。Demo 使用可丢弃的 Agent 副本，拒绝已有增强插件造成的冲突，通过 JVM -D 加载属性。生成器本身不修改 Agent。应用、规则或实际 Agent 配置变化后重新生成并重启，不同部署不得共用输出目录。
+先审核生成结果，再启用列表中的官方 JAR。将属性合并到部署配置（避免重复键），或使用等价的 JVM 属性。不要部署空 Spring Annotation 正则，它会匹配全部受支持的注解类。Demo 使用可丢弃的 Agent 副本，拒绝已有增强插件造成的冲突，通过 JVM -D 加载属性。生成器本身不修改 Agent。应用字节码或 YAML 规则变化后重新生成，使用官方配置启动应用。
 
 ## 匹配规则
 
@@ -68,21 +66,25 @@ packages/classes/methods 支持单值或列表。包按边界前缀匹配；类�
 
 方法参数可省略，表示匹配所有重载；() 表示无参。int 与 Integer 不同，long 与 Long 不同。string 是 java.lang.String 的别名；简单类名与真实字节码类型匹配，同名类型请用全限定名。数组支持 String[]、int[] 等 Java 写法。生成 XML 使用实际二进制签名，如 int.class、java.lang.Long、[Ljava.lang.String;。
 
-仅扫描直接声明的具体方法。排除构造方法、synthetic/bridge/native/abstract 方法、常见 Object 方法、已知 MVC/@Async/@Scheduled/@Trace 方法及 Controller/Configuration 类；事件方法按实际 Event 覆盖状态排除。注解判断不是所有第三方插件增强点的完整清单。
+仅扫描直接声明的具体方法。排除构造方法、synthetic/bridge/native/abstract 方法、常见 Object 方法、已知 MVC/@Async/@Scheduled/@Trace 方法及 Controller/Configuration 类。事件监听方法不再根据其他插件状态自动排除，由 YAML 明确选择。其他现有静态排除规则并非全局插件冲突检查。
 
 自动模式仅在直接标注受支持 Spring 注解的类中，Spring Annotation 的 public 实例方法覆盖范围与实际选中方法完全一致时使用该插件。指定方法、方法排除或高级选项使用 Customize Enhance。同一个类只选择一种增强方式，显式模式冲突或 Tag 值冲突时报错。也可强制指定 spring-annotation 或 customize-enhance。
 
 支持普通 JAR、Spring Boot Fat JAR、WAR、class 目录及重复输入。内部 BOOT-INF/lib 或 WEB-INF/lib JAR 需开启 include_dependencies。不扫描多版本 JAR 的版本化条目及运行时生成类（目录输入仍需避免重复类）；重复二进制类名时报错。max_classes/max_methods 限制生成规则数量，不是运行时 Span 上限。
 
-## 与 Event 插件协作
+## 事件监听方法
 
-YAML 只描述业务规则，不重复定义 Event 开关。
+生成器不读取 Event 插件配置，不扫描已安装插件。@EventListener、@TransactionalEventListener 和 onApplicationEvent 与普通方法一样按匹配规则处理（仍适用通用方法限制）。如需避免重复观测，通过 YAML 的 exclude 明确排除监听方法或监听器类。例如：
 
-生成器读取实际目标 Agent 的 config/agent.config（或相同的 -Dskywalking_config 路径），复用该 Agent 自身的配置占位符解析工具，再应用 skywalking.* JVM 属性及 --agent-options（与 -javaagent:...=OPTIONS 相同）。普通环境变量只有在 Agent 配置中引用时生效，与官方 Agent 一致。
+```yaml
+enabled: true
+rules:
+  - packages: com.example.service
+    exclude:
+      methods: [onApplicationEvent, handleEvent, afterCommit]
+```
 
-同时检查 plugin.mount、已安装 JAR 的 skywalking-plugin.def 和 plugin.exclude_plugins，读取 Event 总开关及普通/事务监听器开关。缺失属性采用扩展内置默认值；未知 YAML 配置或不合法布尔值时报错，不静默猜测。
-
-识别直接注解及已扫描到定义的组合注解。继承、未扫描的外部注解、运行时事件过滤和编程式监听器仍无法完整识别；任一监听模式启用时保守排除 onApplicationEvent。这属于静态覆盖判断，不能保证某次具体调用必定存在 Event Span。对应 Event 覆盖关闭时，匹配到的监听方法可作为普通业务方法追踪。不新增运行时拦截器。
+排除范围由规则作者决定；生成器不管理 Event 插件及其他运行时增强。
 
 ## 数据采集与安全
 
@@ -111,4 +113,4 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-示例覆盖一个 Spring Service 和普通静态 Helper，接口返回合成业务结果及 Trace ID。CI 生成规则、加载两种官方可选插件、调用真实 Agent HTTP 接口，断言业务结果为 18，并检查入口、Service、两种 calculate 重载的四个独立非负 Span ID。现有 @Trace 和受 Event 覆盖的方法不重复选择。完整 OAP 链路树仍须手动验证。
+示例覆盖一个 Spring Service 和普通静态 Helper，接口返回合成业务结果及 Trace ID。CI 生成规则、加载两种官方可选插件、调用真实 Agent HTTP 接口，断言业务结果为 18，并检查入口、Service、两种 calculate 重载的四个独立非负 Span ID。示例只匹配指定业务类及方法，不依赖 Event 插件状态。完整 OAP 链路树仍须手动验证。

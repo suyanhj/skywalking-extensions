@@ -50,7 +50,7 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-也可独立运行 `bash scripts/generate-enhance.sh` 或加 --dry-run 预览。独立生成与 start.sh 共用 Agent 准备逻辑，YAML 不重复定义 Event 开关。config/enhance.yml 示例使用两种官方插件，不需业务方法加 Trace 注解。详见[生成器指南](../docs/enhance-generator.md)。
+也可独立运行 `bash scripts/generate-enhance.sh` 或加 --dry-run 预览。独立生成仅需业务 JAR 和生成器，不准备 Agent，也不读取 Event 插件开关。config/enhance.yml 示例使用两种官方插件，不需业务方法加 Trace 注解。详见[生成器指南](../docs/enhance-generator.md)。
 
 ## OAP 应用日志
 

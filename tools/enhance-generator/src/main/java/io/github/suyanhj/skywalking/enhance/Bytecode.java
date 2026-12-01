@@ -37,13 +37,7 @@ final class Bytecode {
         final Set<String> annotations = new HashSet<>();
         boolean statik() { return (access & Opcodes.ACC_STATIC) != 0; }
         boolean springPublic() { return !statik() && (access & Opcodes.ACC_PUBLIC) != 0 && !name.startsWith("<"); }
-        boolean eligible(boolean ordinaryEvents, boolean transactionalEvents, Map<String,Clazz> classes) {
-            boolean tx = hasAnnotation(annotations, "Lorg/springframework/transaction/event/TransactionalEventListener;", classes, new HashSet<>());
-            if (transactionalEvents && tx) return false;
-            if (ordinaryEvents && !tx
-                && hasAnnotation(annotations, "Lorg/springframework/context/event/EventListener;", classes, new HashSet<>())) return false;
-            // A name alone cannot distinguish ordinary and programmatic transactional listeners.
-            if ((ordinaryEvents || transactionalEvents) && name.equals("onApplicationEvent")) return false;
+        boolean eligible() {
             return !name.startsWith("<") && (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE
                 | Opcodes.ACC_SYNTHETIC | Opcodes.ACC_BRIDGE)) == 0
                 && !Arrays.asList("toString","equals","hashCode","getClass","clone","finalize",
@@ -59,17 +53,6 @@ final class Bytecode {
             return j.toString();
         }
     }
-    private static boolean hasAnnotation(Set<String> annotations, String target,
-                                         Map<String,Clazz> classes, Set<String> visited) {
-        if (annotations.contains(target)) return true;
-        for (String annotation : annotations) {
-            if (!visited.add(annotation)) continue;
-            Clazz type = classes.get(Type.getType(annotation).getClassName());
-            if (type != null && hasAnnotation(type.annotations, target, classes, visited)) return true;
-        }
-        return false;
-    }
-
     static String official(Type t) {
         if (t.getSort() == Type.ARRAY) return t.getDescriptor().replace('/','.');
         if (t.getSort() == Type.OBJECT) return t.getClassName();
