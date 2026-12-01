@@ -51,7 +51,7 @@ bash scripts/generate-enhance.sh --jar /app/business.jar --config /app/enhance.y
 
 ```yaml
 enabled: true
-mode: auto
+mode: customize-enhance
 rules:
   - packages: com.example.service
     classes: "*Service"
@@ -64,7 +64,7 @@ rules:
 | 全局配置 | 默认值 | 说明 |
 | --- | --- | --- |
 | enabled | false | 是否生成规则 |
-| mode | auto | 自动选择官方增强方式 |
+| mode | customize-enhance | 默认精确生成 XML；可显式选择 auto 或 spring-annotation |
 | include_dependencies | false | 扫描 Fat JAR/WAR 内部依赖 JAR |
 | max_classes | 200 | 匹配类数量上限 |
 | max_methods | 1000 | 匹配方法数量上限 |
@@ -76,6 +76,8 @@ packages/classes/methods 支持单值或列表。包按边界前缀匹配；类�
 方法参数可省略，表示匹配所有重载；() 表示无参。int 与 Integer 不同，long 与 Long 不同。string 是 java.lang.String 的别名；简单类名与真实字节码类型匹配，同名类型请用全限定名。数组支持 String[]、int[] 等 Java 写法，也支持可变参数 String...、int...（仅最后一个参数），均按 JVM 数组类型匹配，不区分普通数组与 varargs 声明。泛型支持 List<String>、Map<String, List<Long>>、List<? extends Number>[] 等简写，按泛型擦除后的实际参数类型匹配，不验证泛型实参，不做泛型继承分析。含括号、逗号或泛型的表达式建议使用 YAML 引号。包含和排除方法规则使用相同解析逻辑。生成 XML 使用实际二进制签名，如 int.class、java.lang.Long、[Ljava.lang.String;。
 
 仅扫描直接声明的具体方法。排除构造方法、synthetic/bridge/native/abstract 方法、常见 Object 方法、已知 MVC/@Async/@Scheduled/@Trace 方法及 Controller/Configuration 类。事件监听方法不再根据其他插件状态自动排除，由 YAML 明确选择。其他现有静态排除规则并非全局插件冲突检查。
+
+默认使用 Customize Enhance，即使是完整 Spring Service 类也生成方法级 XML；规则内可显式覆盖全局 mode。原有显式 mode: auto 或 mode: spring-annotation 配置行为不变。此前省略 mode 的配置升级后会改用 Customize Enhance，如需保持原自动选择行为请显式设置 mode: auto。
 
 自动模式仅在直接标注受支持 Spring 注解的类中，Spring Annotation 的 public 实例方法覆盖范围与实际选中方法完全一致时使用该插件。指定方法、方法排除或高级选项使用 Customize Enhance。同一个类只选择一种增强方式，显式模式冲突或 Tag 值冲突时报错。也可强制指定 spring-annotation 或 customize-enhance。
 
@@ -122,4 +124,4 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-示例覆盖 Spring Service、静态 Helper 和普通实例方法 DemoBusinessProbe.describe。Demo 规则仅对该合成实例方法显式启用参数/返回值 Tag。CI 复用现有冒烟流程，检查 Dry Run 不写文件、生成签名、真实 Agent 完成的 Segment（固定 Span 名、父子关系、无重复 Span、Long/String/boolean/返回值 Tag），并调用 HTTP 接口，断言 value=18、description=synthetic:3:2:true:2 及入口、Service、两种 calculate 重载的四个独立非负 Span ID。完整 OAP 入库和界面展示仍须手动验证。
+Demo 默认只启用官方 Customize Enhance，不依赖 Spring Annotation；Spring Event 独立追踪事件，官方线程池插件负责异步上下文传播。示例覆盖 Spring Service、静态 Helper 和普通实例方法 DemoBusinessProbe.describe。Demo 规则仅对该合成实例方法显式启用参数/返回值 Tag。CI 复用现有冒烟流程，检查 Dry Run 不写文件、生成签名、真实 Agent 完成的 Segment（固定 Span 名、父子关系、无重复 Span、Long/String/boolean/返回值 Tag），并调用 HTTP 接口，断言 value=18、description=synthetic:3:2:true:2 及入口、Service、两种 calculate 重载的四个独立非负 Span ID。完整 OAP 入库和界面展示仍须手动验证。

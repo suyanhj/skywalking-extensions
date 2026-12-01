@@ -88,7 +88,7 @@ func decodeConfig(reader io.Reader)(config,error){
 	if c.capture,e=boolOption(m,"capture_values",false);e!=nil{return c,e}
 	if c.maxClasses,e=intOption(m,"max_classes",200);e!=nil{return c,e}
 	if c.maxMethods,e=intOption(m,"max_methods",1000);e!=nil{return c,e}
-	mode,e:=stringOption(m,"mode",auto);if e!=nil{return c,e}
+	mode,e:=stringOption(m,"mode",custom);if e!=nil{return c,e}
 	if !validMode(mode){return c,fmt.Errorf("invalid mode: %s",mode)}
 	for i,v:=range list(m["rules"]){
 		r,e:=decodeRule(v,mode);if e!=nil{return c,fmt.Errorf("rule %d: %w",i+1,e)}
