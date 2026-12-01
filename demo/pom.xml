@@ -25,6 +25,12 @@
             <groupId>org.springframework</groupId>
             <artifactId>spring-tx</artifactId>
         </dependency>
+        <!-- Demo HTTP client: same official HttpClient 4.x instrumentation on Java 8/21. -->
+        <dependency>
+            <groupId>org.apache.httpcomponents</groupId>
+            <artifactId>httpclient</artifactId>
+            <version>4.5.14</version>
+        </dependency>
         <!-- Demo only: deterministic synthetic spans and trace IDs for manual verification. -->
         <dependency>
             <groupId>org.apache.skywalking</groupId>

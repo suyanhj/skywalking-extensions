@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.suyanhj.skywalking.demo;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -9,25 +11,26 @@ import org.apache.skywalking.apm.toolkit.trace.TraceContext;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.web.context.WebServerApplicationContext;
 import org.springframework.context.ApplicationContext;
-import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.apache.http.client.config.RequestConfig;
+import org.apache.http.client.methods.CloseableHttpResponse;
+import org.apache.http.client.methods.HttpGet;
+import org.apache.http.impl.client.CloseableHttpClient;
+import org.apache.http.impl.client.HttpClients;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestTemplate;
 
 /** Demo business methods deliberately have no @Trace; YAML selects the actual methods. */
 @Component
 public class DemoBusinessFlow {
     private final ThreadPoolTaskExecutor executor;
     private final ApplicationContext context;
-    private final RestTemplate http;
+    private final ObjectMapper mapper;
 
-    public DemoBusinessFlow(@Qualifier("demoExecutor") ThreadPoolTaskExecutor executor, ApplicationContext context) {
+    public DemoBusinessFlow(@Qualifier("demoExecutor") ThreadPoolTaskExecutor executor,
+                            ApplicationContext context, ObjectMapper mapper) {
         this.executor = executor;
         this.context = context;
-        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-        factory.setConnectTimeout(2000);
-        factory.setReadTimeout(3000);
-        this.http = new RestTemplate(factory);
+        this.mapper = mapper;
     }
 
     public Map<String, Object> process(int count) {
@@ -68,7 +71,18 @@ public class DemoBusinessFlow {
 
     public Map<?, ?> queryStock(int count) {
         int port = ((WebServerApplicationContext) context).getWebServer().getPort();
-        return http.getForObject("http://127.0.0.1:" + port + "/demo/business/stock?count={count}", Map.class, count);
+        RequestConfig config = RequestConfig.custom()
+            .setConnectTimeout(2000).setConnectionRequestTimeout(2000).setSocketTimeout(3000).build();
+        HttpGet request = new HttpGet("http://127.0.0.1:" + port + "/demo/business/stock?count=" + count);
+        try (CloseableHttpClient client = HttpClients.custom().setDefaultRequestConfig(config).build();
+             CloseableHttpResponse response = client.execute(request)) {
+            if (response.getStatusLine().getStatusCode() != 200) {
+                throw new IllegalStateException("Demo stock HTTP status " + response.getStatusLine().getStatusCode());
+            }
+            return mapper.readValue(response.getEntity().getContent(), Map.class);
+        } catch (IOException e) {
+            throw new IllegalStateException("Demo stock request failed", e);
+        }
     }
 
     public Map<String, Object> settle(int total) {
