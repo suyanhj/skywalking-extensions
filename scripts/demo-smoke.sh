@@ -17,10 +17,16 @@ export SW_AGENT_NAME=extension-demo-smoke
 # Exercise official gRPC appender initialization on each Boot/JDK target, without OAP.
 export LOGGING_CONFIG=classpath:logback-oap.xml
 generated="$temp/enhance"
+bash scripts/generate-enhance.sh --jar demo/target/extension-demo.jar --config config/enhance.yml \
+    --output "$temp/preview" --dry-run > "$temp/preview.log"
+test ! -e "$temp/preview"
+grep -q 'spring-annotation .*DemoBusinessService#execute(int.class)' "$temp/preview.log"
+grep -q 'customize-enhance .*DemoBusinessProbe#describe(' "$temp/preview.log"
 bash scripts/generate-enhance.sh --jar demo/target/extension-demo.jar --config config/enhance.yml --output "$generated"
 grep -q 'calculate(int.class)' "$generated/customize_enhance.xml"
 grep -q 'calculate(long.class)' "$generated/customize_enhance.xml"
 grep -q 'format(java.lang.String)' "$generated/customize_enhance.xml"
+grep -Fq 'describe(java.lang.Long,java.lang.String,java.util.List,boolean.class,[I)' "$generated/customize_enhance.xml"
 grep -q 'apm-spring-annotation-plugin' "$generated/plugins.list"
 grep -q 'apm-customize-enhance-plugin' "$generated/plugins.list"
 bash scripts/enable-enhance.sh "$agent" "$generated"
@@ -29,6 +35,9 @@ while IFS= read -r property; do
     property="${property//\\\\/\\}"
     enhance_args+=("-Dskywalking.$property")
 done < "$generated/agent.properties"
+timeout 60s java "${enhance_args[@]}" "-javaagent:$agent/skywalking-agent.jar" \
+    -cp "$agent/skywalking-agent.jar:demo/target/classes:demo/target/test-classes" \
+    io.github.suyanhj.skywalking.demo.EnhanceSmoke
 java "${enhance_args[@]}" "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
 pid=$!
 if ! python3 - <<'PY'
@@ -71,6 +80,7 @@ assert pool["poolName"] == "spring:DemoWorker-", pool
 assert pool["core_pool_size"] == pool["max_pool_size"] == 2 and pool["queue_capacity"] == 4, pool
 business = get("/demo/business")
 assert business["value"] == 18, business
+assert business["description"] == "synthetic:3:2:true:2", business
 ids = [business[key] for key in ("entrySpanId", "serviceSpanId", "intSpanId", "longSpanId")]
 assert min(ids) >= 0 and len(set(ids)) == 4, business
 print("Demo HTTP smoke test passed")

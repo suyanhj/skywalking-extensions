@@ -16,6 +16,8 @@ public class DemoBusinessService {
         result.put("value", first[0] + second[0] + DemoBusinessHelper.format("synthetic").length());
         result.put("intSpanId", first[1]);
         result.put("longSpanId", second[1]);
+        result.put("description", new DemoBusinessProbe().describe((long) count, "synthetic",
+            java.util.Arrays.asList("a", "b"), true, 1, 2));
         return result;
     }
 }

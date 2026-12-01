@@ -36,6 +36,12 @@
             <artifactId>apm-toolkit-logback-1.x</artifactId>
             <version>${skywalking.version}</version>
         </dependency>
+        <!-- Only the standalone actual-Agent test reads finished native segments. -->
+        <dependency>
+            <groupId>local.skywalking</groupId>
+            <artifactId>agent-distribution</artifactId>
+            <scope>test</scope>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

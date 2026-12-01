@@ -118,8 +118,33 @@ public class GeneratorTest {
         assertTrue(p.spring.isEmpty());
         assertEquals(3,p.methods);
     }
-    @Test(expected=IllegalArgumentException.class) public void sensitiveStringsRejected() {
-        plan("capture_values: true\nrules:\n  - classes: example.UserService\n    methods: 'format(string)'\n    tags: {value: 'arg[0]'}\n");
+    @Test public void scalarTagsAreExplicitAndNative() {
+        Generator.Plan p=plan("capture_values: true\nrules:\n  - classes: example.UserService\n    methods: 'format(string)'\n    tags: {label: 'arg[0]', result: returnedObj}\n");
+        assertEquals("arg[0]",p.custom.get("example.UserService").methods.get("format(java.lang.String)").tags.get("label"));
+        assertEquals("returnedObj",p.custom.get("example.UserService").methods.get("format(java.lang.String)").tags.get("result"));
+        Generator.Plan boxed=plan("capture_values: true\nrules:\n  - classes: example.UserService\n    methods: 'query(Long)'\n    tags: {count: 'arg[0]'}\n");
+        assertEquals("arg[0]",boxed.custom.get("example.UserService").methods.get("query(java.lang.Long)").tags.get("count"));
+    }
+    @Test public void unsafeOrInvalidTagsRejected() {
+        for(String tags:Arrays.asList("{password: 'arg[0]'}","{value: 'arg[0].getBytes()'}",
+            "{value: 'arg[1]'}","{value: 'arg[00]'}")) {
+            try {
+                plan("capture_values: true\nrules:\n  - classes: example.UserService\n    methods: 'format(string)'\n    tags: "+tags+"\n");
+                fail("Accepted invalid tag: "+tags);
+            } catch(IllegalArgumentException expected) {
+                // Native direct scalar expressions only.
+            }
+        }
+        Map<String,Bytecode.Clazz> classes=classes();
+        classes.get("example.UserService").methods.add(method("objects","(Ljava/lang/Object;[I)V",Opcodes.ACC_PUBLIC));
+        for(String expression:Arrays.asList("arg[0]","arg[1]","returnedObj")) {
+            try {
+                Generator.plan(new Yaml().load("enabled: true\ncapture_values: true\nrules:\n  - classes: example.UserService\n    methods: objects\n    tags: {value: '"+expression+"'}\n"),classes);
+                fail("Accepted non-scalar: "+expression);
+            } catch(IllegalArgumentException expected) {
+                // Object, array and void are not scalar values.
+            }
+        }
     }
     @Test(expected=IllegalArgumentException.class) public void tagsDefaultOff() {
         plan("rules:\n  - classes: example.UserService\n    methods: 'query(int)'\n    tags: {count: 'arg[0]'}\n");

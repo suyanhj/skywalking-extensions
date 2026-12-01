@@ -62,9 +62,17 @@ public final class Generator {
             plan.warnings.forEach(warning->System.err.println("[WARN] "+warning));
             System.out.printf("Scanned %d classes; Spring Annotation: %d classes; Customize Enhance: %d classes; selected methods: %d%n",
                 classes.size(),plan.spring.size(),plan.custom.size(),plan.methods);
-            plan.spring.forEach(c->System.out.println("spring-annotation "+c));
+            plan.spring.forEach(c->classes.get(c).methods.stream().filter(Bytecode.Method::springPublic)
+                .map(Bytecode.Method::signature).distinct().sorted()
+                .forEach(m->System.out.println("spring-annotation "+c+"#"+m)));
             plan.custom.forEach((c,s)->s.methods.keySet().forEach(m->System.out.println("customize-enhance "+c+"#"+m)));
-            if(!dry) write(plan,output.toAbsolutePath().normalize());
+            if(!dry) {
+                Path destination=output.toAbsolutePath().normalize();
+                write(plan,destination);
+                System.out.println("Generated: "+destination+" (customize_enhance.xml, agent.properties, plugins.list)");
+            } else {
+                System.out.println("Dry run: no generated files written.");
+            }
         } catch(Exception ex) {
             System.err.println("Enhance generator: "+ex.getMessage());
             usage(); System.exit(1);
@@ -256,6 +264,10 @@ public final class Generator {
         }
         return actual.getSort()==Type.OBJECT && !pattern.contains(".") && name.substring(name.lastIndexOf('.')+1).equals(pattern);
     }
+    private static final Set<String> SCALAR_TAG_TYPES=new HashSet<>(Arrays.asList(
+        "java.lang.Boolean","java.lang.Byte","java.lang.Character","java.lang.Short",
+        "java.lang.Integer","java.lang.Long","java.lang.Float","java.lang.Double","java.lang.String"));
+
     private static void validateTags(boolean capture,Map<String,String> tags,Bytecode.Method method) {
         if(!capture) throw new IllegalArgumentException("Tags require explicit capture_values: true");
         Type[] args=Type.getArgumentTypes(method.desc);
@@ -266,15 +278,16 @@ public final class Generator {
                 throw new IllegalArgumentException("Sensitive or invalid tag key: "+key);
             Type type;
             if(expr.equals("returnedObj")) type=Type.getReturnType(method.desc);
-            else if(expr.matches("arg\\[[0-9]+\\]")) {
+            else if(expr.matches("arg\\[(0|[1-9][0-9]*)\\]")) {
                 int index=Integer.parseInt(expr.substring(4,expr.length()-1));
                 if(index>=args.length) throw new IllegalArgumentException("Tag argument index out of range");
                 type=args[index];
             } else throw new IllegalArgumentException("Only direct arg[n] or returnedObj is allowed; no getters, fields or containers");
-            // Allow only primitive boolean/numeric values, never arbitrary objects, strings, char or arrays.
+            // Only direct scalar values; never evaluate getters, fields or containers.
             int sort=type.getSort();
-            if(sort!=Type.BOOLEAN&&(sort<Type.BYTE||sort>Type.DOUBLE))
-                throw new IllegalArgumentException("Tag must reference a primitive boolean or number: "+key);
+            if(!(sort>=Type.BOOLEAN&&sort<=Type.DOUBLE)
+                && !(sort==Type.OBJECT&&SCALAR_TAG_TYPES.contains(type.getClassName())))
+                throw new IllegalArgumentException("Tag must reference a primitive, boxed primitive or String: "+key);
         }
     }
     static void write(Plan plan,Path out) throws Exception {

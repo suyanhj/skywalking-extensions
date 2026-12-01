@@ -23,7 +23,7 @@ bash scripts/generate-enhance.sh --jar /app/business.jar --config /app/enhance.y
 | --classes | 扫描 class 目录，可重复指定；指定任一业务输入后不再默认扫描 Demo |
 | --config | YAML 规则，默认 config/enhance.yml |
 | --output | 输出目录，默认 demo/target/enhance |
-| --dry-run | 预览匹配与插件选择，不写生成结果 |
+| --dry-run | 在控制台列出两种插件最终匹配的类及具体方法签名，不写生成结果 |
 | --help | 查看帮助，无需提前构建 |
 
 默认路径基于项目根目录；显式相对路径基于调用目录。未指定业务输入时默认扫描 Demo JAR。不需要目标 Agent 路径，也不读取其配置。
@@ -90,7 +90,7 @@ rules:
 
 默认仅追踪耗时和异常，不显式采集实参及返回值。Tag 是真实业务值，会存入 Trace，可能被查询；异常消息本身也可能包含敏感数据。
 
-首版禁止字符串、对象、Getter/字段表达式、动态操作名及 Span Log。仅显式设置 capture_values: true 后，才允许对唯一匹配方法采集直接的基本类型布尔值或数值 arg[n]、returnedObj；敏感键名会被拒绝。数值仍可能是个人信息，必须人工审核，例如只采集批大小，不采集 ID、凭据、账户号码。无运行时脱敏或截断。operation_name 支持唯一方法的固定名称。
+仅显式设置 capture_values: true 后，才允许对唯一匹配方法采集直接的 arg[n]、returnedObj。支持八种基本类型及对应包装类型、String；不允许任意对象、数组/集合、Getter/字段表达式、动态操作名及 Span Log。敏感键名会被拒绝，但不保证识别敏感值；数值及字符串都可能是个人信息，必须人工审核，例如只采集批大小或非敏感分类，不采集 ID、凭据、账户号码。无运行时脱敏或截断，由官方插件按原生语义采集。operation_name 支持唯一方法的固定名称。
 
 ```yaml
 enabled: true
@@ -113,4 +113,4 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-示例覆盖一个 Spring Service 和普通静态 Helper，接口返回合成业务结果及 Trace ID。CI 生成规则、加载两种官方可选插件、调用真实 Agent HTTP 接口，断言业务结果为 18，并检查入口、Service、两种 calculate 重载的四个独立非负 Span ID。示例只匹配指定业务类及方法，不依赖 Event 插件状态。完整 OAP 链路树仍须手动验证。
+示例覆盖 Spring Service、静态 Helper 和普通实例方法 DemoBusinessProbe.describe。Demo 规则仅对该合成实例方法显式启用参数/返回值 Tag。CI 复用现有冒烟流程，检查 Dry Run 不写文件、生成签名、真实 Agent 完成的 Segment（固定 Span 名、父子关系、无重复 Span、Long/String/boolean/返回值 Tag），并调用 HTTP 接口，断言 value=18、description=synthetic:3:2:true:2 及入口、Service、两种 calculate 重载的四个独立非负 Span ID。完整 OAP 入库和界面展示仍须手动验证。
