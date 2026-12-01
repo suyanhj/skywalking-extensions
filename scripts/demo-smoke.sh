@@ -29,7 +29,10 @@ grep -q 'calculate(long.class)' "$generated/customize_enhance.xml"
 grep -q 'format(java.lang.String)' "$generated/customize_enhance.xml"
 grep -Fq 'describe(java.lang.Long,java.lang.String,java.util.List,boolean.class,[I)' "$generated/customize_enhance.xml"
 [[ $(cat "$generated/plugins.list") == apm-customize-enhance-plugin ]]
-! grep -q '^plugin.springannotation\.' "$generated/agent.properties"
+if grep -q '^plugin\.springannotation\.' "$generated/agent.properties"; then
+    echo 'Unexpected Spring Annotation property in default Demo' >&2
+    exit 1
+fi
 bash scripts/enable-enhance.sh "$agent" "$generated"
 if compgen -G "$agent/plugins/apm-spring-annotation-plugin*.jar" > /dev/null; then
     echo 'Unexpected Spring Annotation plugin in default Demo' >&2
