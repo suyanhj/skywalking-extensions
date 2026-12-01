@@ -16,11 +16,11 @@ Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定
 环境：JDK 8+、稳定版 Maven 3.9.0 或以上、Bash、curl、tar、sha512sum。脚本在下载 Agent 或依赖之前检查 Maven，版本不满足时请手动安装或升级。
 
 ```bash
-bash scripts/build.sh                                # 全部四个 JAR
+bash scripts/build.sh                                # 两个 Java 插件和 Demo，共三个 JAR
 bash scripts/build.sh -pl plugins/spring-event       # 仅事件插件
 bash scripts/build.sh -pl plugins/threadpool-monitor # 仅线程池插件
 bash scripts/build.sh -pl demo                       # 仅 Demo
-mvn -f tools/enhance-generator/pom.xml clean verify # 仅生成器，无需 Agent
+bash scripts/build-generator.sh                      # 独立 Go 生成器，无需 Java/Maven/Agent
 bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # 两个插件
 # 不修改默认版本，测试候选 Agent
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
@@ -30,7 +30,7 @@ SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 
 离线构建可指定解压后的 `SW_AGENT_HOME` 和实际 `SW_AGENT_VERSION`，发行包及版本由使用者校验，Maven 依赖仍需可用。构建与部署的 Agent 版本必须一致，不假设二进制兼容。
 
-常规 PR/main CI 运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，验证真实 Agent、Demo HTTP 和配置（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项矩阵并指定候选 Agent 版本。详见[升级指南](docs/agent-upgrade.md)。
+常规 PR/main CI 独立构建 Go 生成器一次，运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，验证真实 Agent、Demo HTTP 和配置（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项 Java 兼容性矩阵并指定候选 Agent 版本。详见[升级指南](docs/agent-upgrade.md)。
 
 ## Spring Event 插件
 
@@ -92,11 +92,11 @@ bash scripts/generate-enhance.sh --dry-run # 预览
 DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
 ```
 
-独立生成只需要生成器 JAR、业务字节码及 YAML 规则，无需准备 Agent 或扩展插件。Demo 默认关闭增强生成，开启前需构建全部四个 JAR。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
+生成器采用纯 Go 二进制，运行时无需 Go、JDK、Maven 或 Agent。GitHub Actions 的 enhance-generator 产物包含 Linux amd64/arm64、Windows amd64、macOS amd64/arm64 及 SHA256SUMS，下载对应二进制即可直接使用；不向源码仓库提交二进制。Demo 默认关闭增强生成，开启前需准备三个 Java JAR 及对应平台的生成器。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
 
 ## 框架版本及测试策略
 
-常规 CI 仅跑两个生产目标 Boot 任务。手动 workflow_dispatch 执行九项任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件与配置，每个 Boot 任务上传自己的 Demo。
+常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch 执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件与配置，每个 Boot 任务上传自己的 Demo。
 
 不修改 Demo BOM 即可测试新 Framework 版本：
 

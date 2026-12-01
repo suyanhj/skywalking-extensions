@@ -9,7 +9,6 @@
         <module>plugins/spring-event</module>
         <module>plugins/threadpool-monitor</module>
         <module>demo</module>
-        <module>tools/enhance-generator</module>
     </modules>
     <properties>
         <skywalking.version>9.6.0</skywalking.version>

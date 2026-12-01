@@ -1,6 +1,6 @@
 # 增强配置生成器
 
-Java 8 兼容的离线规则编译工具，复用官方 Spring Annotation 和 Customize Enhance 两个可选插件，不增加自研运行时增强。初始配置语法以 Agent 9.6.0 为基准，升级需真实 Agent CI 验证。
+纯 Go 实现的离线规则编译工具，复用官方 Spring Annotation 和 Customize Enhance 两个可选插件，不增加自研运行时增强。初始配置语法以 Agent 9.6.0 为基准，升级需真实 Agent CI 验证。
 
 ## 职责边界
 
@@ -8,7 +8,16 @@ Java 8 兼容的离线规则编译工具，复用官方 Spring Annotation 和 Cu
 
 ## 构建与使用
 
-单独构建：`mvn -f tools/enhance-generator/pom.xml clean verify`。默认生成需要已构建的 Demo JAR；独立生成无需 Agent 或其他扩展插件。仅实际启动 Demo 时需要对应 Agent 和插件。
+从 GitHub Actions 工作流的 enhance-generator 构建产物下载对应平台二进制，按需校验 SHA256SUMS。Linux/macOS 解压后需赋予执行权限（chmod +x）。Windows 直接使用 .exe；不需要 Go、JDK、Maven 或 Bash。
+
+```bash
+chmod +x enhance-generator-linux-amd64
+./enhance-generator-linux-amd64 --jar /app/business.jar --config /app/enhance.yml --output /app/generated
+```
+
+可用产物：Linux amd64/arm64、Windows amd64、macOS amd64/arm64。Actions 产物有保留期限，正式发布时可将同一已验证的产物附加到 GitHub Release；不将二进制提交到源码目录。
+
+从源码构建仅需要 Go 1.23+（CI 使用 Go 1.25），执行 `bash scripts/build-generator.sh` 或在 tools/enhance-generator 中运行 `go test ./...` 和 `go build -o target/enhance-generator .`。独立二进制要求显式指定输入、规则和输出（Dry Run 无需输出）。以下 Bash 包装脚本提供原有 Demo 默认路径；默认生成需已构建 Demo JAR，但无需 Agent 或扩展插件。
 
 ```bash
 bash scripts/generate-enhance.sh             # 默认 Demo 规则和输出
@@ -26,7 +35,7 @@ bash scripts/generate-enhance.sh --jar /app/business.jar --config /app/enhance.y
 | --dry-run | 在控制台列出两种插件最终匹配的类及具体方法签名，不写生成结果 |
 | --help | 查看帮助，无需提前构建 |
 
-默认路径基于项目根目录；显式相对路径基于调用目录。未指定业务输入时默认扫描 Demo JAR。不需要目标 Agent 路径，也不读取其配置。
+表中默认路径仅适用于 scripts/generate-enhance.sh；直接执行二进制没有默认业务输入、配置或输出路径。包装脚本默认路径基于项目根目录；显式相对路径基于调用目录。包装脚本优先使用 tools/enhance-generator/target 下的本机二进制，也可使用 PATH 中的 enhance-generator。不需要目标 Agent 路径，也不读取其配置。
 
 输出三个文件：
 
@@ -70,7 +79,7 @@ packages/classes/methods 支持单值或列表。包按边界前缀匹配；类�
 
 自动模式仅在直接标注受支持 Spring 注解的类中，Spring Annotation 的 public 实例方法覆盖范围与实际选中方法完全一致时使用该插件。指定方法、方法排除或高级选项使用 Customize Enhance。同一个类只选择一种增强方式，显式模式冲突或 Tag 值冲突时报错。也可强制指定 spring-annotation 或 customize-enhance。
 
-支持普通 JAR、Spring Boot Fat JAR、WAR、class 目录及重复输入。内部 BOOT-INF/lib 或 WEB-INF/lib JAR 需开启 include_dependencies。不扫描多版本 JAR 的版本化条目及运行时生成类（目录输入仍需避免重复类）；重复二进制类名时报错。max_classes/max_methods 限制生成规则数量，不是运行时 Span 上限。
+支持普通 JAR、Spring Boot Fat JAR、WAR、class 目录及重复输入。内部 BOOT-INF/lib 或 WEB-INF/lib JAR 需开启 include_dependencies。不扫描多版本 JAR 的版本化条目及运行时生成类；重复二进制类名时报错。max_classes/max_methods 限制生成规则数量，不是运行时 Span 上限。
 
 ## 事件监听方法
 
@@ -106,7 +115,7 @@ rules:
 
 ## Demo 验证
 
-构建全部四个 JAR，设置 demo/agent.yml 的 enhance: true 或运行：
+构建三个 Java JAR（scripts/build.sh），准备生成器二进制（scripts/build-generator.sh 或下载后放入 PATH），设置 demo/agent.yml 的 enhance: true 或运行：
 
 ```bash
 DEMO_ENHANCE=true bash scripts/start.sh

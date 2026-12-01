@@ -15,7 +15,41 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.agent_version || 'default' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  generator:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools/enhance-generator
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: tools/enhance-generator/go.sum
+      - name: Test generator
+        run: go test -mod=readonly ./...
+      - name: Build standalone binaries
+        run: |
+          mkdir -p target
+          for platform in linux/amd64 linux/arm64 windows/amd64 darwin/amd64 darwin/arm64; do
+            os="${platform%/*}"
+            arch="${platform#*/}"
+            name="enhance-generator-$os-$arch"
+            if [[ "$os" == windows ]]; then name="$name.exe"; fi
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -mod=readonly -trimpath -ldflags="-s -w" -o "target/$name" .
+          done
+          (cd target && sha256sum enhance-generator-* > SHA256SUMS)
+      - name: Upload generator binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: enhance-generator
+          path: |
+            tools/enhance-generator/target/enhance-generator-*
+            tools/enhance-generator/target/SHA256SUMS
+          if-no-files-found: error
+
   build:
+    needs: generator
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -42,6 +76,17 @@ jobs:
         with:
           path: .agent/${{ steps.agent.outputs.version }}
           key: skywalking-agent-v2-${{ runner.os }}-${{ steps.agent.outputs.version }}
+      - name: Download generator binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: tools/enhance-generator/target
+      - name: Prepare Linux generator
+        working-directory: tools/enhance-generator/target
+        run: |
+          sha256sum -c SHA256SUMS
+          chmod +x enhance-generator-linux-amd64
+          mv enhance-generator-linux-amd64 enhance-generator
       - name: Check config append behavior
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
@@ -65,13 +110,6 @@ jobs:
           path: |
             plugins/*/target/*-plugin-*.jar
             config/agent.config
-          if-no-files-found: error
-      - name: Upload rule generator
-        if: matrix.boot == '2.3'
-        uses: actions/upload-artifact@v4
-        with:
-          name: enhance-generator
-          path: tools/enhance-generator/target/enhance-generator.jar
           if-no-files-found: error
       - name: Upload version-specific Demo
         uses: actions/upload-artifact@v4

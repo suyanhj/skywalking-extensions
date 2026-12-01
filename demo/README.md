@@ -43,7 +43,7 @@ Demo 加载只读 ThreadPool Monitor。在 OAP/Horizon 检查原生 meter_thread
 
 ## 生成业务增强规则
 
-构建四个 JAR 后执行：
+构建三个 Java JAR，并通过 `bash scripts/build-generator.sh` 构建或从 GitHub Actions 下载生成器二进制后执行：
 
 ```bash
 DEMO_ENHANCE=true bash scripts/start.sh

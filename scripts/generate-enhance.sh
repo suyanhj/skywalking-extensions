@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
-jar="$root/tools/enhance-generator/target/enhance-generator.jar"
+binary="$root/tools/enhance-generator/target/enhance-generator"
+if [[ ! -x "$binary" && -x "$binary.exe" ]]; then binary="$binary.exe"; fi
 
 has_input=false
 has_config=false
@@ -39,5 +40,8 @@ if $expect_value; then echo "Missing option value" >&2; exit 1; fi
 if ! $has_input; then set -- "$@" --jar "$root/demo/target/extension-demo.jar"; fi
 if ! $has_config; then set -- "$@" --config "$root/config/enhance.yml"; fi
 if ! $has_output && ! $dry_run; then set -- "$@" --output "$root/demo/target/enhance"; fi
-[[ -f "$jar" ]] || { echo "Build the generator first: mvn -f tools/enhance-generator/pom.xml clean verify" >&2; exit 1; }
-exec java -jar "$jar" "$@"
+if [[ ! -x "$binary" ]]; then
+    binary="$(command -v enhance-generator || true)"
+    [[ -n "$binary" ]] || { echo "Build the generator: bash scripts/build-generator.sh, or install a GitHub Actions binary on PATH." >&2; exit 1; }
+fi
+exec "$binary" "$@"
