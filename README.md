@@ -1,91 +1,104 @@
 # SkyWalking Extensions
 
-Independent extensions for Apache SkyWalking, focused on asynchronous business tracing, executor observability and large trace readability.
+Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定义线程池指标及大型链路可读性。
 
-| Module | Status |
+| 模块 | 定位与状态 |
 | --- | --- |
-| Spring Event Plugin | Standard imperative events; see actual-Agent CI for verified versions |
-| ThreadPool Monitor Plugin | Read-only Spring executor gauges using native thread_pool |
-| Span Grouping | Deferred; prototype retained, not shipped in the demo |
+| Spring Event Plugin | 命令式 Spring 事件追踪，兼容性以真实 Agent CI 为准 |
+| ThreadPool Monitor Plugin | 基于原生 thread_pool 的只读 Spring 线程池监控 |
+| Enhance Generator | 离线 YAML 规则生成器，复用官方 Spring Annotation 和 Customize Enhance |
+| Span Grouping | 暂缓，保留原型，不随 Demo 发布 |
 
-See [design and acceptance criteria](docs/design.md).
+详见[设计与验收标准](docs/design.md)。
 
-## Build
+## 构建
 
-Requirements: JDK 8+, stable Maven 3.9.0 or newer, Bash, curl, tar and sha512sum. The build script checks Maven before any Agent or dependency download; install or upgrade Maven manually if the check fails.
+环境：JDK 8+、稳定版 Maven 3.9.0 或以上、Bash、curl、tar、sha512sum。脚本在下载 Agent 或依赖之前检查 Maven，版本不满足时请手动安装或升级。
 
 ```bash
-bash scripts/build.sh                                # all four JARs
-bash scripts/build.sh -pl plugins/spring-event       # Spring Event only
-bash scripts/build.sh -pl plugins/threadpool-monitor # ThreadPool only
-bash scripts/build.sh -pl demo                       # Demo only
-bash scripts/build.sh -pl tools/enhance-generator    # Rule generator only
-bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # both plugins
-# Test an upgrade without changing the default:
+bash scripts/build.sh                                # 全部四个 JAR
+bash scripts/build.sh -pl plugins/spring-event       # 仅事件插件
+bash scripts/build.sh -pl plugins/threadpool-monitor # 仅线程池插件
+bash scripts/build.sh -pl demo                       # 仅 Demo
+bash scripts/build.sh -pl tools/enhance-generator    # 仅生成器
+bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # 两个插件
+# 不修改默认版本，测试候选 Agent
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 ```
 
-The default Java Agent version lives in the root `pom.xml`. The first build downloads the corresponding official binary distribution, checks Apache's archive SHA-512, records the extracted JAR's SHA-512 and installs the exact Agent JAR under a local Maven coordinate with provided scope. Later builds reuse `.agent/<version>/skywalking-agent` after a local checksum check, without contacting Apache. A missing or damaged cache is downloaded again; caches created before the JAR checksum was introduced are refreshed once. Maven dependencies may still require network access. `mvn clean` does not delete the Agent cache. For quicker local packaging, use `bash scripts/build.sh -DskipTests` (not a substitute for CI). This avoids relying on upstream publishing Agent Core to Maven Central. The plugin compiles against the Agent's already-relocated Byte Buddy API; it does not bundle the Agent.
+默认 Agent 版本由根目录 `pom.xml` 管理。首次构建下载对应官方发行包，校验 Apache 压缩包 SHA-512，记录解压后 JAR 的 SHA-512，并以 provided 依赖所用的本地 Maven 坐标安装该 JAR。后续校验并复用 `.agent/<version>/skywalking-agent`，不重复访问 Apache；缓存缺失、损坏或旧缓存无校验记录时重新下载。Maven 依赖仍可能需要联网，`mvn clean` 不清理 Agent 缓存。快速打包可用 `bash scripts/build.sh -DskipTests`，不能替代 CI。插件直接使用 Agent 已重定位的 Byte Buddy API，不打包 Agent 本身，也不依赖官方向 Maven Central 发布 Agent Core。
 
-For offline Agent preparation, set `SW_AGENT_HOME` to an extracted distribution and `SW_AGENT_VERSION` to its actual version. The caller must verify that supplied distribution/version; Maven dependencies still need to be available.
+离线构建可指定解压后的 `SW_AGENT_HOME` 和实际 `SW_AGENT_VERSION`，发行包及版本由使用者校验，Maven 依赖仍需可用。构建与部署的 Agent 版本必须一致，不假设二进制兼容。
 
-Daily PR/main CI targets Boot 2.3/JDK 8 and Boot 3.5/JDK 21 with actual-Agent, Demo HTTP and configuration regression tests (no OAP required). Manually run Agent plugin compatibility for the full nine-job matrix, optionally selecting a candidate Agent version. Upgrade the default only after compilation, tests and runtime verification. Matching the build and deployment Agent versions is required; binary compatibility is not assumed.
+常规 PR/main CI 运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，验证真实 Agent、Demo HTTP 和配置（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项矩阵并指定候选 Agent 版本。详见[升级指南](docs/agent-upgrade.md)。
 
-## Spring Event Plugin
+## Spring Event 插件
 
-Copy the matching JAR from `plugins/spring-event/target/` into the official Agent's `plugins/` directory, then restart the application. Remove the JAR and restart to disable. For async events also enable the official JDK threadpool plugin; no second context propagation implementation is included.
+将 `plugins/spring-event/target/` 下匹配版本的 JAR 放入官方 Agent 的 `plugins/` 目录并重启。移除 JAR 后重启可禁用。异步事件需要启用官方 JDK threadpool 插件，本项目不重复实现上下文传播。
 
-Targets Spring 5.x through the latest stable Spring Framework standard SimpleApplicationEventMulticaster; consult CI for verified versions. It creates dispatch and listener Local spans, records event type and listener identity, and does not serialize event objects. Listener identity is captured once from adapter constructor arguments via EnhancedInstance; no private-field reflection. Keep extensions-spring-event-metadata enabled when using either event tracing definition. Uses existing official spring-annotation (93) and spring-tx (78) component IDs for ordinary and transactional Local spans; the layer remains unspecified (not HTTP/RPC/MQ). Legacy (5.0–5.2) and modern (5.3+) transactional listener dispatch and actual process callbacks are distinguished. Other multicaster implementations, asynchronous transactional semantics and additional Spring versions require validation. No OAP changes are intended.
+目标为 Spring 5.x 至最新稳定版本的标准 SimpleApplicationEventMulticaster（已验证版本见 CI）。创建发布分发及监听器 Local Span，记录事件类型、监听器身份，不序列化事件对象。监听器身份从适配器构造参数提取一次，通过 EnhancedInstance 保存，不反射访问私有字段。使用任一事件追踪定义时，请保持 `extensions-spring-event-metadata` 启用。
 
-## Configuration
+普通事件与事务事件分别复用官方 spring-annotation（93）和 spring-tx（78）组件 ID，Layer 未指定（不是 HTTP/RPC/MQ）。区分 Spring 5.0～5.2 和 5.3+ 的事务监听器分发与实际 process 回调；注册阶段 Span 默认关闭。其他 multicaster 实现、异步事务语义及新增 Spring 版本须另行验证，不修改 OAP。
 
-Append missing plugin configuration to the official Agent's configuration using [config/agent.config](config/agent.config):
+## 配置
+
+将 [config/agent.config](config/agent.config) 中缺失的插件配置追加到官方 Agent 配置：
 
 ```bash
 bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
 ```
 
-Each plugin's existing active property (including false) skips its entire configuration block; otherwise only missing keys are appended. Existing values are never replaced. To adopt new settings for an already configured plugin, add the desired keys manually from the template (or pass -Dskywalking.plugin.springevent.trace_transactional_dispatch=true / -Dskywalking.plugin.springevent.trace_only_active=true). The template contains only extension settings with official-style environment placeholders. Install the matching plugin JARs in plugins/ and enable the official async propagation plugin as needed. Both extensions are on by default; no application config is needed. Restart to apply.
+若某插件已存在 active 属性（包括 false），则跳过整个插件配置块；否则只追加缺失键，不替换原值。已配置的插件升级后，如需新配置项，请手动补充模板中的键，或使用 `-Dskywalking.plugin.springevent.trace_transactional_dispatch=true`、`-Dskywalking.plugin.springevent.trace_only_active=true` 等 JVM 参数。模板仅包含扩展项，采用官方风格环境变量占位符。安装匹配 JAR，按需启用官方异步插件，两个扩展默认开启，无需修改应用配置，重启生效。
 
-| Environment variable | Default | Purpose |
+| 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| SW_PLUGIN_SPRINGEVENT_ACTIVE | true | Event plugin switch |
-| SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH | true | Publish spans |
-| SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER | true | Ordinary listener spans |
-| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | Transactional event master switch (actual process and optional dispatch) |
-| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH | false | Optional transaction synchronization registration-attempt span |
-| SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE | false | Require an existing Agent context; preserve standalone events by default |
-| SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES | empty | Event type prefixes to include |
-| SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES | org.springframework. | Event type prefixes to exclude |
-| SW_PLUGIN_SPRINGEVENT_LISTENER_INCLUDE_PACKAGES | empty | Resolved listener class prefixes to include |
-| SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES | org.springframework. | Resolved listener class prefixes to exclude |
-| SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE | true | Read-only pool monitoring switch |
-| SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS | 32 | Lifetime name limit per plugin classloader, clamped to 0–128 |
-| SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES | empty | Original thread-name prefixes to include |
-| SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES | empty | Original thread-name prefixes to exclude |
+| SW_PLUGIN_SPRINGEVENT_ACTIVE | true | 事件插件总开关 |
+| SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH | true | 发布分发 Span |
+| SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER | true | 普通监听器 Span |
+| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | 事务事件总开关 |
+| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH | false | 事务同步注册尝试 Span |
+| SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE | false | 仅追踪已有 Agent 上下文，默认保留独立事件 |
+| SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES | 空 | 包含事件类型前缀 |
+| SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES | org.springframework. | 排除事件类型前缀 |
+| SW_PLUGIN_SPRINGEVENT_LISTENER_INCLUDE_PACKAGES | 空 | 包含解析后的监听器类前缀 |
+| SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES | org.springframework. | 排除解析后的监听器类前缀 |
+| SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE | true | 只读线程池监控开关 |
+| SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS | 32 | 每个插件类加载器生命周期名称上限，限制为 0～128 |
+| SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES | 空 | 包含原始线程名称前缀 |
+| SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES | 空 | 排除原始线程名称前缀 |
 
-Prefix lists are comma-separated; exclusions win. Listener filters apply to the resolved listener identity, independently of event type filters, including transactional callbacks. They suppress only extension spans, not listener execution or official executor wrapper spans. Unresolved framework adapters may be excluded by default; clear the listener exclusion to inspect them. Empty includes mean all; empty excludes mean none. Filters do not alter business execution. The global official Meter settings still apply; nine gauges per pool count toward the Agent's total meter limit. The template does not override sampling, OAP addresses or official Meter settings. JVM -Dskywalking.<config-key>=<value> works without appending the template; env aliases require the template. JVM properties override file values; Agent options take precedence.
+前缀列表以逗号分隔，排除优先；空包含表示全部，空排除表示不排除。监听器过滤与事件类型过滤独立，适用于事务回调，仅抑制扩展 Span，不影响业务执行或官方线程池包装。未解析出业务身份的框架适配器可能被默认排除，清空监听器排除项可检查此类事件。官方 Meter 总限制仍生效，每个线程池注册九个 Gauge。模板不覆盖采样、OAP 地址或官方 Meter 配置。无需追加模板也可用 `-Dskywalking.<config-key>=<value>`；环境变量别名需要模板占位符。优先级为 Agent options > JVM 属性 > 配置文件（含占位符）。
 
-The plugin does not implement separate async propagation or measure the actual @Async business-method execution time at the event span.
+事件插件不独立传播异步上下文，也不保证事件 Span 包含 @Async 方法实际业务执行耗时。
 
-## Manual test demo
+## 手动测试 Demo
 
-See [demo/README.md](demo/README.md). Set the OAP gRPC address in `demo/agent.yml`, then build and start separately:
+详见 [Demo 使用说明](demo/README.md)。在 `demo/agent.yml` 设置 OAP gRPC 地址后：
 
 ```bash
 bash scripts/build.sh -DskipTests
 bash scripts/start.sh
 ```
 
-`start.sh` reuses the built Demo, matching plugin JARs and Agent distribution without running Maven. Export the same `SW_AGENT_VERSION` and `SW_AGENT_HOME` for both commands when overriding the defaults. The Demo reports application logs to OAP by default using the official Logback toolkit; set `log-report: false` in `demo/agent.yml` to keep console-only logging. CI exercises Demo endpoints and appender startup without OAP. No extra UI or Node runtime is needed.
+启动脚本复用已构建 Demo、匹配插件和 Agent，不执行 Maven。覆盖版本或 Agent 路径时，两个命令使用一致的 `SW_AGENT_VERSION`、`SW_AGENT_HOME`。Demo 默认通过官方 Logback Toolkit 向 OAP 上报应用日志，设置 `log-report: false` 保留控制台日志。CI 无需 OAP 即可验证接口与 Appender 启动，不需要额外 UI 或 Node 运行时。
 
-## Enhancement generator
+## 增强配置生成器
 
-Optional offline YAML compiler for official Spring Annotation and Customize Enhance plugins. See [generator usage and safety policy](docs/enhance-generator.md). Run `bash scripts/generate-enhance.sh` (or `--dry-run`) to use the default Demo paths and a temporary Demo Agent. For explicit application inputs, pass `--agent-home` pointing to the actual target Agent; its effective config and installed plugin definitions determine Event coverage. Disabled in the Demo by default; enable with `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs.
+离线 YAML 规则编译工具，不增加运行时增强插件。自动扫描真实字节码、选择 Spring Annotation 或 Customize Enhance，并依据实际 Agent 配置识别事件覆盖范围。
 
-## Framework versions
+```bash
+bash scripts/generate-enhance.sh           # 使用默认 Demo 路径
+bash scripts/generate-enhance.sh --dry-run # 预览
+DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
+```
 
-Daily CI runs two production-target Boot jobs. A manual workflow_dispatch run expands to nine jobs covering each Spring Framework minor branch from 5.0 through 7.1: Boot integration covers 5.2, 5.3 and 6.2; six framework-only jobs cover the remaining branches. Run the full matrix on the exact candidate revision before release or merging changes to instrumentation, compatibility logic, Agent/framework versions or JVM support; routine changes need only daily regression. The workflow does not infer major changes automatically. The verified official Agent distribution is cached by version. All jobs run actual-Agent checks, all Boot jobs exercise the Demo HTTP endpoints, and both production targets run config override regressions. Only the Boot 2.3/JDK 8 job uploads the canonical plugin JARs and config; each Boot job uploads its own Demo. To verify another patch/JDK combination, use the existing local build and smoke commands. To test a new framework release without changing the Demo BOM:
+默认独立生成会准备临时 Demo Agent；显式指定业务输入时，必须通过 `--agent-home` 指向实际部署的 Agent。Demo 默认关闭增强生成，开启前需构建全部四个 JAR。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
+
+## 框架版本及测试策略
+
+常规 CI 仅跑两个生产目标 Boot 任务。手动 workflow_dispatch 执行九项任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件与配置，每个 Boot 任务上传自己的 Demo。
+
+不修改 Demo BOM 即可测试新 Framework 版本：
 
 ```bash
 export SPRING_VERSION=7.1.0
@@ -93,14 +106,14 @@ bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspri
 bash scripts/smoke-test.sh
 ```
 
-Use a supported JDK. Framework-only cases test standard imperative events and read-only meters, not full Boot 4 or reactive transaction compatibility. New release branches should be added after checking upstream signatures. See [AGENTS.md](AGENTS.md) for maintenance policy.
+使用对应支持的 JDK。Framework 单独测试仅覆盖标准命令式事件及只读指标，不代表完整 Boot 4 或 Reactive 事务兼容；新增分支先检查上游签名。详见 [AGENTS.md](AGENTS.md)。
 
-The root POM defines all supported Spring/Boot pairs. Default: Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE. Switch with `bash scripts/build.sh -Pboot-2.7` or `-Pboot-3.5`; use JDK 21 for the latter. The two plugins remain single Java 8-targeted JARs per Agent version, not per Boot version. Build the Demo with `bash scripts/build.sh -pl demo -Pboot-3.5`, then start using `bash scripts/start.sh` (both matching plugin JARs must already exist). See CI results before claiming compatibility.
+根 POM 管理全部 Spring/Boot 版本组合。默认 Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE，可用 `-Pboot-2.7` 或 `-Pboot-3.5` 切换（3.5 使用 JDK 21）。两插件针对每个 Agent 版本分别只构建一个 Java 8 兼容 JAR，不按 Boot 版本拆包。可用 `bash scripts/build.sh -pl demo -Pboot-3.5` 重建 Demo 后启动（匹配的插件 JAR 须已存在）。兼容性以实际 CI 为准。
 
-## Compatibility targets
+## 兼容性目标
 
-Java 8-compatible plugins, Boot 2.3/2.7/3.5 and representative Spring 5.x–7.1, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with Elasticsearch or BanyanDB. These are targets, not verified compatibility claims.
+Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Agent 9.6.0、OAP 10.4.0/11.1.0 与 Elasticsearch 或 BanyanDB。以上为目标，不代表全部已通过验证。
 
-Independent modules, minimal dependencies, no application source changes, no Agent/OAP core changes without explicit justification. This project is not an official Apache SkyWalking distribution.
+独立模块、最少依赖、不改业务源码，非必要不修改 Agent/OAP 核心。本项目不是 Apache SkyWalking 官方发行版。
 
-License: [Apache-2.0](LICENSE).
+许可证：[Apache-2.0](LICENSE)。

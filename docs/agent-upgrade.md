@@ -1,12 +1,12 @@
-# Agent upgrade
+# Agent 升级指南
 
-1. Build the candidate: SW_AGENT_VERSION=x.y.z bash scripts/build.sh, or run Agent plugin compatibility with the candidate input.
-2. Review upstream release notes and compiler/test failures. The exact Agent distribution is the compile dependency, including its relocated Byte Buddy classes; no Agent Fork, no copied Core, no separate Byte Buddy version.
-3. Verify plugin loading and real traces with the candidate Agent. Exercise synchronous/async/nested Spring events, listener exceptions, no listeners, and existing threadpool propagation. Check Trace/Segment references, dropped spans, context cleanup, and application behavior.
-4. Update the single skywalking.version property in the root POM, manually rerun the full compatibility matrix on the exact candidate revision, and deploy the matching version-labelled artifact. Rollback by removing the extension or restoring the previous matching Agent/plugin pair.
+1. 使用 `SW_AGENT_VERSION=x.y.z bash scripts/build.sh` 构建候选版本，或在 Agent plugin compatibility 工作流指定候选版本。
+2. 阅读上游发布说明，检查编译和测试失败原因。以准确 Agent 发行包及其重定位的 Byte Buddy 为编译依赖，不 Fork Agent、不复制 Core、不单独引入 Byte Buddy 版本。
+3. 验证候选 Agent 的插件加载和真实链路：同步、异步、嵌套事件，监听器异常、无监听器及官方线程池传播。检查 Trace/Segment 引用、丢弃 Span、上下文清理和业务行为。
+4. 更新根 POM 的 `skywalking.version`，对准确候选提交手动运行完整矩阵，部署匹配版本标记的产物。回滚时移除扩展或恢复上一组匹配的 Agent/插件。
 
-CI covers build, focused unit tests and an in-process real-Agent smoke test, not an OAP-backed compatibility guarantee. A new Agent may change its internal plugin API; compilation alone is not sufficient. Never silently reuse an older build against a new Agent.
+CI 覆盖构建、必要单测和进程内真实 Agent 冒烟，不代表已经通过 OAP 联调。新 Agent 可能修改内部插件 API，不能只验证编译，也不能静默复用旧插件。
 
-Spring compatibility is a separate axis: use root Maven profiles boot-2.3, boot-2.7, boot-3.5 and run the corresponding JDK matrix. PR/main CI runs only the two production targets. Every manual workflow_dispatch run executes the complete nine-job matrix, using the optional agent_version input or root POM default. Run the complete matrix before release and before merging changes to enhancement points, compatibility logic, Agent/framework versions or supported JDKs. This is an explicit maintainer gate, not automatic change classification. Cache entries and canonical artifacts are isolated by Agent version. The first download verifies the official archive; repeat builds compare the cached JAR against its locally recorded SHA512 and do not contact Apache. Missing checksum metadata or mismatch causes a refresh. SW_AGENT_HOME explicitly bypasses this cache and requires caller verification. The Boot 2.3/JDK 8 job supplies the canonical plugin/config artifact, while other jobs validate their own builds; this is not a cross-deployment test of identical JAR bytes. Change the default Agent version only after all applicable tests pass.
+Spring 兼容性是独立维度，使用根 Maven profile（boot-2.3、boot-2.7、boot-3.5）及相应 JDK。PR/main 常规 CI 仅跑两个生产目标；每次手动 workflow_dispatch 执行完整九项矩阵，可指定 agent_version，否则使用根 POM 默认值。发布或合并增强点、兼容逻辑、Agent/框架版本、JDK 支持变更前必须运行全矩阵，由维护者主动判断。缓存及标准产物按 Agent 版本隔离；首次下载校验官方压缩包，后续校验本地 JAR 的 SHA-512，不访问 Apache。校验记录缺失或不匹配时刷新。SW_AGENT_HOME 绕过该缓存，调用方自行校验。Boot 2.3/JDK 8 任务提供标准插件和配置，其他任务验证各自构建的产物，不代表对完全相同 JAR 字节进行跨环境部署验证。全部适用测试通过后才更改默认 Agent 版本。
 
-For new Spring minor branches, add a representative stable patch to the framework-compatibility CI matrix. SPRING_VERSION selects the exact test dependency for build/smoke commands (pass -Dspring.version to build). Keep Boot integration profiles for real production environments; do not duplicate Demo modules or plugin JARs for each Spring minor. See AGENTS.md.
+新增 Spring 小版本时，在 Framework 兼容矩阵加入代表性稳定补丁版本。SPRING_VERSION 指定 build/smoke 测试依赖（构建时传 -Dspring.version）。保留真实生产 Boot profile，不按 Spring 小版本复制 Demo 或插件 JAR。参见 [AGENTS.md](../AGENTS.md)。

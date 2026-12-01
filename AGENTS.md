@@ -1,13 +1,13 @@
-# Repository instructions
+# 仓库开发规范
 
-- Active scope: Spring Event and read-only Spring ThreadPoolTaskExecutor metrics. Span Grouping is deferred; no middleware listener work. Offline enhancement generation reuses official Spring Annotation/Customize Enhance plugins; no custom runtime business tracer.
-- Follow the [official Java Agent plugin development Skill](https://skywalking.apache.org/docs/skywalking-java/latest/en/setup/service-agent/java-agent/claude-skills/); verify exact Agent and framework source for APIs and matchers.
-- Use V2 enhancement/interceptor APIs, string-based class and argument matching, and native constructor interception where needed. No reflective private-field or non-public-member access; use constructor arguments/public APIs or degrade safely. Store per-instance metadata via EnhancedInstance, never instance-keyed maps. Create/stop spans on the same thread unless using official async lifecycle APIs; keep provided dependencies and plugin definitions.
-- Reuse official Agent APIs and plugins. No Agent fork, OAP/UI source changes, business changes, JDK instrumentation, task wrapping or duplicate context propagation.
-- Keep one Java 8-compatible JAR per plugin per Agent version. Split only for incompatible enhancement semantics; match classes/methods and use witnesses when needed.
-- Ship append-only Agent configuration with native environment placeholders, sensible defaults and matching CI/Demo behavior; never override official settings or commit private deployment identifiers.
-- Daily CI tests only Boot 2.3/JDK 8 and Boot 3.5/JDK 21 (actual Agent, Demo HTTP, config). Manual CI tests the complete Spring minor-version matrix. Run it on the candidate revision before release or merging changes to instrumentation, compatibility logic, Agent/framework versions or JVM support. Keep one canonical plugin artifact per Agent version.
-- Centralize versions. Verify the current production Boot 2.3/JDK 8, upgrade Boot 3.5/JDK 21, and representative Spring 5.x through latest stable branches. New Agent versions require actual-Agent CI, not only compilation.
-- Preserve business behavior, MDC, exceptions, sampling, span limits and trace references. Bound metrics; no sensitive payload collection. Do not claim unsupported coverage or zero overhead.
-- Maintain the shared Demo for manual OAP acceptance and automated regression tests. Every user-visible tracing/metric scenario should have a reproducible manual endpoint, expected result and Trace ID or metric comparison; internal instrumentation assertions remain automated. Keep tests meaningful, docs concise, examples synthetic. Review PRs before merging.
-- Read [design](docs/design.md) and [upgrade guide](docs/agent-upgrade.md). Update these rules when scope or compatibility policy changes.
+- 当前范围：Spring Event、只读 Spring ThreadPoolTaskExecutor 指标及离线增强配置生成器。Span Grouping 暂缓，不开发其他中间件监听器或自研运行时业务追踪器。
+- 遵循 [官方 Java Agent 插件开发 Skill](https://skywalking.apache.org/docs/skywalking-java/latest/en/setup/service-agent/java-agent/claude-skills/)，具体 API 和匹配规则以目标 Agent、框架版本源码为准。
+- 使用 V2 增强及拦截 API、字符串类名和参数类型匹配，必要时使用原生构造方法拦截。禁止反射访问私有字段或非公开成员，使用构造参数、公开 API 或安全降级；实例元数据使用 EnhancedInstance，不使用实例键 Map。Span 同线程创建和结束，异步生命周期复用官方 API；依赖使用 provided，保留插件定义。
+- 复用官方 Agent API 和插件，不 Fork Agent，不修改 OAP/UI、业务代码，不增强 JDK、不包装任务、不重复传播上下文。
+- 每个 Agent 版本的每个插件仅交付一个 Java 8 兼容 JAR。仅在增强语义不兼容时拆分实现；必要时使用 Witness。
+- 配置模板采用只追加缺失项及官方环境变量占位符，保持合理默认值、CI 与 Demo 一致，不覆盖官方配置。生成器读取目标 Agent 实际状态，不重复定义插件开关。
+- 常规 PR/main CI 仅跑 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21（真实 Agent、Demo HTTP、配置回归）。发布或合并增强点、兼容逻辑、Agent/框架版本、JDK 支持变更前，必须对候选提交手动运行完整 Spring 小版本矩阵。每个 Agent 版本仅保留一套标准插件产物。
+- 版本集中管理，验证现网 Boot 2.3/JDK 8、升级目标 Boot 3.5/JDK 21 和代表性 Spring 5.x 至最新稳定分支；Agent 升级不能只验证编译。
+- 保持业务行为、MDC、异常、采样、Span 上限及引用关系；限制指标基数，不采集敏感载荷，不宣称未经验证的覆盖范围或零开销。
+- 维护共用 Demo，用户可见场景应提供可复现接口、预期结果及 Trace ID 或指标对比；内部增强断言留在自动化测试。测试务实、文档简洁且统一中文、示例使用合成数据，不提交私有部署标识、业务代码或凭据。合并前审查 PR。
+- 阅读[设计约定](docs/design.md)和[升级指南](docs/agent-upgrade.md)，范围或兼容策略变化时同步更新本规范。

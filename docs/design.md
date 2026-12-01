@@ -1,53 +1,60 @@
-# V1 design agreement
+# V1 设计约定
 
-Status: Spring Event and read-only Spring ThreadPool Monitor are implemented and under review. Span Grouping is deferred. Follow [AGENTS.md](../AGENTS.md) for maintenance policy.
+当前状态：Spring Event、只读 Spring ThreadPool Monitor 已实现，处于评审阶段；Span Grouping 暂缓。维护规范见 [AGENTS.md](../AGENTS.md)。
 
-## 1. Spring Event Plugin
+## 1. Spring Event 插件
 
-Goal: show meaningful event and listener spans rather than only generic executor wrapper spans.
+目标：在通用执行器 Wrapper Span 之外，展示有意义的事件及监听器信息。
 
-- Support Spring Framework 5.x through the latest stable branch for imperative application events, payload events, ApplicationListener and @EventListener; validate synchronous, asynchronous and nested dispatch.
-- Evaluate AbstractApplicationContext.publishEvent, SimpleApplicationEventMulticaster.multicastEvent/invokeListener and ApplicationListenerMethodAdapter.doInvoke. Choose the smallest non-duplicating interception set after reviewing source.
-- Capture stable event type, listener class/method, execution duration and exceptions; do not capture event payloads by default. Distinguish legacy and modern transactional listener dispatch from the later processEvent callback; never change transaction state or force an event to execute. Conditions may skip the method during processing. A global asynchronous multicaster can lose thread-bound transaction state in Spring 5; application configuration must handle that separately.
-- Capture annotated and programmatic listener identities from adapter constructor arguments using EnhancedInstance metadata; resolve bridge methods and legacy merged transaction annotations via public Spring APIs. No private fields, accessibility overrides, per-instance maps, or extra spans. A missing/conflicting dynamic field falls back to the framework adapter identity (possibly excluded by default filters). Modern mutable programmatic transaction phases use the public interface.
-- Use existing official component IDs spring-annotation (ordinary) and spring-tx (transactional); keep Local type and unspecified layer. Independent event and resolved listener filters suppress spans only, not callbacks or official executor wrappers.
-- Reuse upstream threadpool context propagation; do not add a second wrapper or replace application executors.
-- Respect existing sampling, span limits and lifecycle. No context leaks, duplicate listener spans or changed exception behavior.
-- Events without an active parent may be independent traces by default; trace_only_active=true requires an existing Agent context and does not override native sampling. Transactional dispatch spans are off by default, independently enabled under the transactional master switch. Do not fabricate a parent. An asynchronous listener need not be a child of a completed publish span if the existing references cannot support that safely.
+- 目标支持 Spring Framework 5.x 至最新稳定分支的命令式应用事件、Payload 事件、ApplicationListener 和 @EventListener，验证同步、异步、嵌套分发。
+- 对照 AbstractApplicationContext.publishEvent、SimpleApplicationEventMulticaster.multicastEvent/invokeListener、ApplicationListenerMethodAdapter.doInvoke 源码选择最少且不重复的增强点。
+- 记录稳定事件类型、监听器类/方法、耗时及异常，不采集事件载荷。区分新旧版本事务监听器分发与后续 processEvent 回调，不改变事务状态或强制执行事件。条件不成立时可能跳过实际方法；Spring 5 全局异步 multicaster 可能丢失线程绑定事务状态，由应用配置处理。
+- 从适配器构造参数提取注解及编程式监听器身份，通过 EnhancedInstance 保存；借助公开 Spring API 解析桥接方法及旧版合并事务注解。不访问私有字段、不修改可访问性、不使用实例 Map、不增加 Span。DynamicField 缺失或冲突时降级为框架适配器身份（可能被默认过滤）。新版可变的编程式事务阶段通过公开接口读取。
+- 复用官方 spring-annotation（普通事件）及 spring-tx（事务事件）组件 ID，保持 Local 类型与未指定 Layer。事件及监听器过滤独立，只抑制 Span，不改变回调或官方执行器包装。
+- 复用官方线程池上下文传播，不添加第二层包装或替换应用执行器。
+- 遵守现有采样、Span 上限及生命周期，避免上下文泄漏、重复监听 Span、改变异常行为。
+- 默认无活跃父上下文的事件可能形成独立 Trace；trace_only_active=true 要求已有 Agent 上下文，不覆盖原生采样。事务 dispatch Span 默认关闭，在事务总开关下单独启用。不伪造父引用；如现有引用无法安全表达，异步监听 Span 不一定是已结束发布 Span 的子节点。
 
-Acceptance: the shared Boot Demo and actual-Agent smoke tests exercise publishing, multiple listeners, nested events, exceptions, all four imperative transaction phases, filters and official threadpool/async propagation. Official JDBC/Redis/HTTP instrumentation remains independent. Method identity is not arbitrary Java call tracing; a condition may skip a listener and @Async may only measure submission at the event span. Full OAP acceptance remains manual.
+验收：共用 Boot Demo 与真实 Agent 冒烟测试覆盖发布、多监听器、嵌套、异常、命令式事务四阶段、过滤及官方线程池/@Async 传播。官方 JDBC/Redis/HTTP 增强独立。监听方法身份不是任意 Java 调用追踪；条件可能跳过监听器，@Async 的事件 Span 可能仅包含提交过程。完整 OAP 验收仍需手动完成。
 
-## 2. ThreadPool Monitor Plugin
+## 2. ThreadPool Monitor 插件
 
-V1 is read-only Spring ThreadPoolTaskExecutor monitoring. Instrument only successful initializeExecutor; use native thread_pool gauges with pool_name and metric_type. No JDK instrumentation, task wrapping, TaskDecorator changes, extra spans, rejection interception or custom MAL. Handle repeated initialization and use weak references and bounded labels. Preserve existing official propagation plugin and business MDC/rejection behavior. See [threadpool-monitor.md](threadpool-monitor.md).
+V1 只读监控 Spring ThreadPoolTaskExecutor，仅增强成功的 initializeExecutor，使用原生 thread_pool Gauge 及 pool_name、metric_type。不增强 JDK、不包装任务、不修改 TaskDecorator、不产生额外 Span、不拦截拒绝、不新增 MAL。处理重复初始化，弱引用和有界标签，保持原有官方传播及业务 MDC/拒绝行为。详见[线程池监控](threadpool-monitor.md)。
 
-Acceptance: actual-Agent tests verify native gauges, repeat initialization, saturation and unchanged task decorator, CallerRunsPolicy and trace propagation.
+验收：真实 Agent 测试验证原生 Gauge、重复初始化、饱和、原任务装饰器、CallerRunsPolicy 与链路传播。
 
-## 3. Span Grouping
+## 3. 增强配置生成器
 
-Deferred from V1; retain the prototype for possible future work. Do not ship a separate viewer or modify Horizon. Goal: ARMS-style expandable groups of repeated sibling spans in large traces. V1 is a presentation/analysis feature, not an Agent plugin.
+独立离线工具：扫描业务字节码，以目标 Agent 有效配置及已安装插件为依据生成官方 Spring Annotation/Customize Enhance 规则，不重复声明插件开关，不新增运行时增强。按类独占分配官方插件，避免同一类被两者重复覆盖。方法级排除、标签等使用精确规则。数据采集默认关闭。
 
-- Group only spans under the same resolved logical parent, using service, instance, component, operation name, span type and peer. Keep ambiguous or missing-parent spans separate.
-- Initially group consecutive matching siblings in original display order; never group across a different parent. Preserve cross-segment references, original IDs, children and timestamps.
-- Keep error spans visible separately. Display count, cumulative duration, min/max and optionally average; cumulative durations are not critical-path latency.
-- Allow expanding every stored member and disabling grouping to return to the original tree. Preserve search and selection of original spans.
-- Evaluate Horizon integration or an independent trace view after inspecting the supported UI version. No commitment to a runtime extension API.
-- Do not modify Agent, OAP, storage, sampling, or the trace protocol for V1.
+验收：规则单测、Agent 配置状态测试、真实 Agent Demo HTTP 验证；OAP 完整链路与生产开销仍需验证。详见[生成器指南](enhance-generator.md)。
 
-### Span limit
+## 4. Span Grouping
 
-SW_AGENT_SPAN_LIMIT limits spans per segment, not per entire distributed trace. UI folding occurs after collection and cannot recover spans dropped by this limit or sampling. Counts represent observed spans only; show a truncation/incomplete warning when reliable metadata exists; otherwise completeness is unknown. Do not imply a folded group counts all executed operations.
+V1 暂缓，保留后续研究原型。不提供独立查看器、不修改 Horizon。目标类似 ARMS，可展开大链路中重复的同级 Span，属于展示/分析功能，不是 Agent 插件。
 
-Future research (not V1): bounded agent-side counts for operations beyond the limit; only evaluate true span compression after verifying its effect on OAP metrics, errors, topology, timing, references and protocol compatibility.
+- 仅对同一已解析逻辑父节点下的 Span，按服务、实例、组件、操作名、Span 类型及 Peer 分组；父节点不明确或缺失时不合并。
+- 初期按原始展示顺序合并连续匹配的兄弟 Span，不跨父节点；保留跨 Segment 引用、原 ID、子节点及时间戳。
+- 错误 Span 单独展示。显示数量、累计耗时、最小/最大及可选平均值；累计耗时并非关键路径耗时。
+- 可展开每个已存储成员并关闭分组恢复原树，保留原始 Span 搜索与选择。
+- 检查目标 UI 版本后再评估 Horizon 集成或独立链路视图，不承诺运行时扩展 API。
+- V1 不修改 Agent、OAP、存储、采样或 Trace 协议。
 
-Acceptance: compare grouped and ungrouped views using the same trace fixture; every stored span remains accessible, errors and nested children remain visible, and aggregation is deterministic even for multiple segments. Test truncated and incomplete traces.
+### Span 上限
 
-## Delivery order
+SW_AGENT_SPAN_LIMIT 限制单个 Segment 的 Span 数，而非整个分布式 Trace。UI 折叠在采集后发生，不能恢复采样或上限丢弃的 Span。数量只代表已观测数据；存在可靠元数据时显示截断/不完整警告，否则完整性未知。不能将折叠数量视为全部实际调用次数。
 
-1. Spring Event Plugin.
-2. ThreadPool Monitor Plugin.
-3. Span Grouping deferred.
+后续研究（不属于 V1）：Agent 端对超限操作的有界计数；评估真实 Span 压缩前，须验证对 OAP 指标、错误、拓扑、耗时、引用和协议兼容性的影响。
 
-Compatibility targets: Java 8-compatible plugins, Boot 2.3/JDK 8 and Boot 3.5/JDK 21, Spring 5.x through latest stable representative versions, Agent 9.6.0 initially, and OAP 10.4.0/11.1.0. Validate rather than assume compatibility. Agent upgrade testing is in scope; HTTP payload capture, business status codes, arbitrary dynamic instrumentation and agent-side span compression are out of scope.
+验收：用相同 Trace 样例比较分组前后视图；所有存储 Span 可访问，错误和嵌套节点可见，多 Segment 下聚合结果确定；测试截断及不完整链路。
 
-Add build infrastructure and tests only as needed. Use synthetic examples; do not commit private business code, data, credentials or production identifiers.
+## 交付顺序
+
+1. Spring Event 插件。
+2. ThreadPool Monitor 插件。
+3. 增强配置生成器。
+4. Span Grouping 暂缓。
+
+目标：Java 8 兼容插件、Boot 2.3/JDK 8 与 Boot 3.5/JDK 21、代表性 Spring 5.x 至最新稳定版本、初始 Agent 9.6.0、OAP 10.4.0/11.1.0。以验证为准，不假设兼容。Agent 升级测试在范围内；HTTP 载荷采集、业务状态码、任意动态增强及 Agent 端 Span 压缩不在范围内。
+
+只按需增加构建设施和测试。使用合成示例，不提交私有业务代码、数据、凭据或生产标识。

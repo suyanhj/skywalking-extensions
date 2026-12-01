@@ -1,3 +1,9 @@
-# Span Grouping (deferred prototype)
+# Span Grouping（暂缓的原型）
 
-Not part of V1, not packaged or served by the demo. No Horizon or SW UI changes. Retained for later research. Run the standalone algorithm tests with node --test ui/span-grouping/grouping.test.mjs if needed. Counts only represent observed spans; folding cannot recover dropped spans.
+不属于 V1，不打包或通过 Demo 提供，不修改 Horizon 或 SkyWalking UI。保留用于后续研究。必要时运行独立算法测试：
+
+```bash
+node --test ui/span-grouping/grouping.test.mjs
+```
+
+数量仅代表已观测 Span，折叠无法恢复已丢弃的 Span。

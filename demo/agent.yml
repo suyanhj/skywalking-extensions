@@ -1,4 +1,4 @@
-# Flat YAML scalars read by scripts/start.sh before JVM startup.
+# scripts/start.sh 在 JVM 启动前读取的平铺单行 YAML 配置。
 oap: "127.0.0.1:11800"
 service: "skywalking-extension-demo"
 span-limit: 500

@@ -1,5 +1,5 @@
-# The demo launcher must also set enhance: true to use this configuration.
-# For production, narrow the packages and review --dry-run before activating.
+# Demo 启动时还需设置 enhance: true 才使用本规则。
+# 生产环境请缩小包范围，启用前先通过 --dry-run 审核匹配结果。
 enabled: true
 mode: auto
 include_dependencies: false

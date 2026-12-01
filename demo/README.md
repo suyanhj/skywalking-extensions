@@ -1,11 +1,11 @@
-# Manual plugin demo
+# 插件 Demo 手动验证
 
-This is a local-only Spring Boot 2.3 / Java 8+ (default) service. No Redis, MySQL or additional service is needed. It is not a production application.
+本地测试服务，默认 Spring Boot 2.3 / Java 8+，不依赖 Redis、MySQL 或其他服务，不用于生产。
 
-1. Edit `demo/agent.yml`: set `oap` to the OAP gRPC address (host:11800, not GraphQL port 12800).
-2. Run from the repository root: `bash scripts/build.sh -DskipTests` (Boot 2.3), then `bash scripts/start.sh`. If already built, only run `start.sh`; it never invokes Maven. Build with `-Pboot-2.7` or `-Pboot-3.5` for a different Boot version (JDK 21 for 3.5). The launcher uses the last built Demo JAR, refreshes the disposable Agent under demo/target, and requires both matching extension JARs and the official threadpool plugin. It reads the flat YAML scalars before the JVM starts; do not add nested keys, inline comments or multiline values to this file. To rebuild just the Demo, use `bash scripts/build.sh -pl demo` with the desired Boot profile.
-3. Open http://127.0.0.1:18080/demo for the endpoint list. The service binds to localhost by default. Spring Boot options may be passed to start.sh, e.g. --server.port=18081.
-4. Trigger a case and use the returned traceId or service skywalking-extension-demo in your own OAP/Horizon. Allow time for Agent registration and segment ingestion. OAP sampling can discard the traces; set 100% sampling for this test service if necessary.
+1. 修改 `demo/agent.yml` 的 oap 为 OAP gRPC 地址（host:11800，而非 GraphQL 12800）。
+2. 在项目根目录执行 `bash scripts/build.sh -DskipTests`，再执行 `bash scripts/start.sh`。已打包时只需启动，不会执行 Maven。使用 -Pboot-2.7 或 -Pboot-3.5 切换 Boot（3.5 使用 JDK 21）。启动脚本复用最后构建的 Demo JAR，刷新 demo/target 中可丢弃的 Agent 副本，要求两个扩展 JAR 及官方线程池插件版本匹配。demo/agent.yml 只允许平铺单行标量，不支持嵌套键、行内注释、多行值。仅重建 Demo 可运行 `bash scripts/build.sh -pl demo` 并选择 Boot profile。
+3. 访问 http://127.0.0.1:18080/demo 查看接口列表，默认仅绑定本机。start.sh 支持 Spring Boot 参数，例如 --server.port=18081。
+4. 调用测试接口，通过返回的 traceId 或服务名 skywalking-extension-demo 在 OAP/Horizon 查询。等待 Agent 注册及 Segment 入库；OAP 采样可能丢弃链路，必要时为测试服务设 100% 采样。
 
 ```bash
 curl -X POST http://127.0.0.1:18080/demo/events/sync
@@ -24,33 +24,46 @@ curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=100&error=true'
 curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=600'
 ```
 
-| Case | Expected observation |
+| 场景 | 预期观察结果 |
 | --- | --- |
-| sync / async | dispatch and listener spans; async has original executor wrapper and propagated trace ID |
-| nested | parent event publishes child event; inspect their relationship |
-| error / empty | listener error span / dispatch without listener; no context leaks |
-| transactional | isolated synchronous context; synthetic Spring synchronization, no database; commit: BEFORE_COMMIT, AFTER_COMMIT, AFTER_COMPLETION; rollback: AFTER_ROLLBACK, AFTER_COMPLETION; publish and actual process spans differ; transaction dispatch is off by default (enable SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true to inspect registration attempts with the current template, or use the corresponding JVM property) |
-| payload | actual payload class, annotated sync/async method; false condition skips business method (dispatch span may remain) |
-| load | 2 workers + 4 queue slots; excess submissions can reject; inspect queue and completion. Event delivery uses a separate DemoEvent- pool to avoid affecting lifecycle events |
-| repeat 100 | many consecutive Demo/repeated spans, one optional Demo/failure error; future grouping can collapse them |
-| repeat 600 | with span limit 500, some spans are not recorded; callsExecuted is ground truth, not the number stored |
+| sync / async | 分发和监听器 Span，异步保留原执行器 Wrapper 与传播后的 Trace ID |
+| nested | 父事件发布子事件，检查引用关系 |
+| error / empty | 监听器错误 Span / 无监听器分发，不泄漏上下文 |
+| transactional | 独立同步上下文，模拟 Spring 事务同步，无数据库；提交执行 BEFORE_COMMIT、AFTER_COMMIT、AFTER_COMPLETION；回滚执行 AFTER_ROLLBACK、AFTER_COMPLETION。发布与实际 process 不同，事务 dispatch 默认关闭 |
+| payload | 真实 Payload 类型、同步/异步注解监听方法；条件 false 跳过业务方法，分发 Span 可能保留 |
+| load | 2 个工作线程 + 4 个队列槽位，超出可能拒绝，观察队列及完成情况；事件使用独立 DemoEvent- 池以免影响生命周期事件 |
+| repeat 100 | 多个连续 Demo/repeated Span，可选 Demo/failure 错误，未来可用于折叠 |
+| repeat 600 | Span 上限 500 时部分不记录，callsExecuted 是实际调用数而非存储数 |
 
-The demo loads the read-only ThreadPool Monitor plugin. Inspect native meter_thread_pool in OAP/Horizon; no additional MAL rule is required if the official threadpool rule is enabled. Span Grouping is deferred; repeat endpoints remain useful for inspecting the raw trace and span limit. CI exercises demo endpoints without an Agent, actual Agent plugin behavior, and the same HTTP callbacks in a real-Agent Demo process without OAP. Manual OAP validation is separate.
+当前模板下可通过 SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true 或对应 JVM 属性开启事务注册尝试 Span。
 
-To compare with/without extensions, use a matching Agent directly with the built demo jar and equivalent Agent environment variables. For an Agent upgrade, export SW_AGENT_VERSION before building and starting; SW_AGENT_HOME can select an existing matching distribution. Use the same Agent settings for both commands. Environment variables override the corresponding demo YAML values.
+Demo 加载只读 ThreadPool Monitor。在 OAP/Horizon 检查原生 meter_thread_pool；官方 threadpool 规则启用时无需新增 MAL。Span Grouping 暂缓，repeat 接口可用于检查原始链路和 Span 上限。CI 验证无 Agent 的接口、真实 Agent 插件行为及无 OAP 的真实 Agent Demo HTTP 回调，OAP 联调独立进行。
 
-## Generated business tracing
+对比有无扩展插件时，可直接用匹配的官方 Agent 启动已打包 Demo，并保持 Agent 环境变量一致。升级时在构建及启动前设置同一 SW_AGENT_VERSION，SW_AGENT_HOME 可选择匹配发行包。环境变量覆盖对应 Demo YAML 配置。
 
-Run `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs, then `curl http://127.0.0.1:18080/demo/business`. Run `bash scripts/generate-enhance.sh` to generate Demo rules independently, or add `--dry-run` to preview. It prepares a temporary Demo Agent from the same source as start.sh; the YAML contains no duplicated Event settings. Rules in `config/enhance.yml` exercise both official plugins without adding Trace annotations to the business methods. See [generator guide](../docs/enhance-generator.md).
+## 生成业务增强规则
 
-## Application logs in OAP
+构建四个 JAR 后执行：
 
-The Demo uses the official version-aligned Logback toolkit, not a custom Agent plugin. `log-report: true` (default) in `demo/agent.yml` selects the bundled gRPC appender with console logging retained. Set it to false or run `DEMO_LOG_REPORT=false bash scripts/start.sh` for console-only logging; an explicitly supplied `LOGGING_CONFIG` or Spring Boot logging.config overrides the default. The same OAP gRPC address is used for logs, traces and metrics. No Agent configuration change is required for the default reporter.
+```bash
+DEMO_ENHANCE=true bash scripts/start.sh
+curl http://127.0.0.1:18080/demo/business
+```
 
-Call `POST /demo/events/async` for an INFO message ("Synthetic event listener"), and `POST /demo/events/error` for the synthetic WARN and stack trace. In OAP/Horizon Logs, select the Demo service and search for the messages; compare the INFO record's trace ID with the endpoint response. The WARN may be logged after the listener span ends. Startup logs need not have a trace ID. OAP must accept and store native logs. CI checks appender startup and Demo HTTP behavior without an OAP; actual log delivery and correlation require manual OAP validation. The reporter is not a durable log spool.
+也可独立运行 `bash scripts/generate-enhance.sh` 或加 --dry-run 预览。独立生成与 start.sh 共用 Agent 准备逻辑，YAML 不重复定义 Event 开关。config/enhance.yml 示例使用两种官方插件，不需业务方法加 Trace 注解。详见[生成器指南](../docs/enhance-generator.md)。
 
-## Compare actual trace IDs
+## OAP 应用日志
 
-Event endpoints return the request traceId, callbacks (eventType, listener, thread and traceId), and traceMatched. true means all observed callbacks had the same nonempty real ID; false means a callback has a missing or different ID despite a valid request ID; null means no callback or unavailable request tracing (including running without Agent). Check completed and callback counts separately. The five event modes use fixed HTTP routes so the Endpoint identifies the case (e.g. POST:/demo/events/async). Event Local spans use spring-annotation or spring-tx, with an unspecified layer and no peer. Listener identities are captured from adapter constructors, not private fields. If metadata cannot be captured, the framework identity is used and may be excluded by the default filters. Default listener filtering skips resolved org.springframework.* listeners; official JDK wrapper segments may still appear. Query the trace in Horizon to verify span names, errors and cross-segment references; equal IDs alone do not prove all spans were stored. The sync case uses a method reference for its second listener, so its span name may be a synthetic class; the payload endpoint exercises a real annotated method.
+Demo 使用匹配版本的官方 Logback Toolkit，而非自研插件。demo/agent.yml 的 log-report: true（默认）启用 gRPC Appender 并保留控制台日志；设为 false 或 DEMO_LOG_REPORT=false bash scripts/start.sh 可仅输出控制台日志。显式 LOGGING_CONFIG 或 Spring Boot logging.config 优先。日志、Trace、指标共用 OAP gRPC 地址，默认上报器无需额外 Agent 配置。
 
-Threadpool status returns the nine native metric names for comparison to meter_thread_pool. Keep the load active across at least one Agent/OAP reporting interval when testing gauges. The Boot CI matrix uses Python 3 for HTTP assertions; no Python is needed to run the Demo manually. Internal lifecycle checks (duplicate registration, exact decorator preservation, caller-runs behavior and context cleanup) remain in real-Agent CI; they are not all HTTP endpoints. To check event filters, set JVM properties via JAVA_TOOL_OPTIONS, restart, and compare callbacks to spans. For example -Dskywalking.plugin.springevent.trace_listener=false should suppress listener spans without changing execution. Set SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES to an empty string to inspect framework listeners too. No UI changes.
+调用 POST /demo/events/async 产生 INFO（Synthetic event listener），POST /demo/events/error 产生合成 WARN 与堆栈。在 OAP/Horizon Logs 选择 Demo 服务并搜索消息，对比 INFO 的 Trace ID 与接口返回值。WARN 可能在监听器 Span 结束后记录，启动日志不一定有 Trace ID。OAP 必须接收并存储原生日志。CI 验证 Appender 启动和 HTTP 行为，实际投递与关联仍需手动验收；上报器不是持久化日志队列。
+
+## 核对真实 Trace ID 与指标
+
+事件接口返回请求 traceId、callbacks（eventType、listener、thread、traceId）及 traceMatched。true 表示所有已观察回调与请求使用相同非空真实 ID；false 表示请求 ID 有效但有回调缺失或不同；null 表示无回调或无请求追踪（包括未加载 Agent）。还应单独检查 completed 和回调数量。五种事件模式使用固定 HTTP 路径，Endpoint 可区分场景，例如 POST:/demo/events/async。
+
+Event Local Span 使用 spring-annotation 或 spring-tx，Layer 未指定，无 Peer。监听器身份来自适配器构造参数而非私有字段；无法获取时回退为框架身份，可能被默认过滤。默认排除解析为 org.springframework.* 的监听器，官方 JDK Wrapper Segment 仍可能出现。在 Horizon 核对 Span 名称、异常及跨 Segment 引用；Trace ID 相同不代表所有 Span 已存储。sync 的第二个监听器使用方法引用，可能显示合成类；payload 接口验证真实注解方法。
+
+线程池 status 返回九个原生指标名，可与 meter_thread_pool 比较。测试 Gauge 时保持负载跨越至少一个 Agent/OAP 上报周期。Boot CI 用 Python 3 做 HTTP 断言，手动启动 Demo 不需要 Python。重复注册、装饰器保持、CallerRuns 与上下文清理等内部检查留在真实 Agent CI，并非全部提供 HTTP 接口。
+
+通过 JAVA_TOOL_OPTIONS 设置 JVM 属性后重启可验证事件过滤，例如 -Dskywalking.plugin.springevent.trace_listener=false 应抑制普通监听 Span 而不改变执行。SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES 设为空可观察框架监听器。不修改 UI。
