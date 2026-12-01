@@ -89,8 +89,7 @@ public final class Generator {
             Map<?,?> excludes=rule.containsKey("exclude")?map(rule.get("exclude")):Collections.emptyMap();
             keys(excludes,"packages","classes","methods");
             List<String> ep=strings(excludes.get("packages")),ec=strings(excludes.get("classes")),em=strings(excludes.get("methods"));
-            for(String pattern:methods) validateMethodPattern(pattern);
-            for(String pattern:em) validateMethodPattern(pattern);
+            List<MethodPattern> includes=methodPatterns(methods), excludesMethods=methodPatterns(em);
             Set<String> unmatched=new LinkedHashSet<>(methods);
             if(packages.isEmpty()&&names.stream().noneMatch(n->n.contains(".")&&!n.startsWith("*")&&!n.contains("?")))
                 throw new IllegalArgumentException("Rule requires a package or qualified class");
@@ -113,14 +112,14 @@ public final class Generator {
                 for(Bytecode.Method m:c.methods) {
                     if(!m.eligible()) continue;
                     boolean included=methods.isEmpty();
-                    for(String pattern:methods) {
-                        if(methodMatches(pattern,m)) {
+                    for(MethodPattern pattern:includes) {
+                        if(pattern.matches(m)) {
                             included=true;
                             // Count all matching includes, even overlapping patterns.
-                            unmatched.remove(pattern);
+                            unmatched.remove(pattern.source);
                         }
                     }
-                    if(!included||(!em.isEmpty()&&methodMatches(em,m))) continue;
+                    if(!included||excludesMethods.stream().anyMatch(pattern->pattern.matches(m))) continue;
                     Selection s=selected.computeIfAbsent(c.name,k->new Selection(c));
                     s.custom|=CUSTOM.equals(mode)||precise;
                     s.spring|=SPRING.equals(mode);
@@ -159,32 +158,92 @@ public final class Generator {
             throw new IllegalArgumentException("Rule count exceeds max_classes/max_methods; narrow the selection");
         return plan;
     }
-    private static void validateMethodPattern(String pattern) {
-        int open=pattern.indexOf('(');
-        int close=pattern.indexOf(')');
-        if(open<0) {
-            if(close<0 && pattern.indexOf(',')<0) return;
-        } else if(open>0 && close==pattern.length()-1 && pattern.indexOf('(',open+1)<0
-            && !pattern.substring(0,open).trim().isEmpty() && pattern.substring(0,open).indexOf(',')<0) {
-            String inner=pattern.substring(open+1,close).trim();
-            if(inner.isEmpty()||Arrays.stream(inner.split(",",-1)).noneMatch(type->type.trim().isEmpty())) return;
+    private static final class MethodPattern {
+        final String source;
+        final String name;
+        final List<String> types; // null means all overloads; empty means zero parameters.
+
+        MethodPattern(String source,String name,List<String> types) {
+            this.source=source; this.name=name; this.types=types;
         }
-        throw new IllegalArgumentException("Invalid method signature: "+pattern);
+
+        boolean matches(Bytecode.Method method) {
+            if(!glob(name,method.name)) return false;
+            if(types==null) return true;
+            Type[] actual=Type.getArgumentTypes(method.desc);
+            if(types.size()!=actual.length) return false;
+            for(int i=0;i<actual.length;i++) if(!typeMatches(types.get(i),actual[i])) return false;
+            return true;
+        }
     }
+
+    private static List<MethodPattern> methodPatterns(List<String> patterns) {
+        List<MethodPattern> parsed=new ArrayList<>();
+        for(String pattern:patterns) parsed.add(parseMethodPattern(pattern));
+        return parsed;
+    }
+
+    private static MethodPattern parseMethodPattern(String pattern) {
+        int open=pattern.indexOf('('), close=pattern.indexOf(')');
+        if(open<0) {
+            if(close<0 && pattern.indexOf(',')<0) return new MethodPattern(pattern,pattern,null);
+            throw invalidSignature(pattern);
+        }
+        if(open==0 || close!=pattern.length()-1 || pattern.indexOf('(',open+1)>=0)
+            throw invalidSignature(pattern);
+        String name=pattern.substring(0,open).trim();
+        if(name.isEmpty()||name.indexOf(',')>=0) throw invalidSignature(pattern);
+        String inner=pattern.substring(open+1,close).trim();
+        List<String> types=new ArrayList<>();
+        if(inner.isEmpty()) return new MethodPattern(pattern,name,types);
+
+        // Keep only the erased parameter types. Commas in nested generics
+        // are not argument separators; no generic type resolution is needed.
+        StringBuilder type=new StringBuilder();
+        int depth=0;
+        char previous=0;
+        for(char ch:inner.toCharArray()) {
+            if(ch=='<') {
+                if(previous==0||previous=='<'||previous==','||previous=='>'||previous=='['||previous==']')
+                    throw invalidSignature(pattern);
+                depth++;
+            } else if(ch=='>') {
+                if(depth==0||previous=='<'||previous==',') throw invalidSignature(pattern);
+                depth--;
+            } else if(ch==',' && depth==0) {
+                types.add(normalizeType(type.toString(),false,pattern));
+                type.setLength(0);
+            } else if(ch==',' && (previous=='<'||previous==',')) {
+                throw invalidSignature(pattern);
+            } else if(depth==0) {
+                type.append(ch);
+            }
+            if(!Character.isWhitespace(ch)) previous=ch;
+        }
+        if(depth!=0) throw invalidSignature(pattern);
+        types.add(normalizeType(type.toString(),true,pattern));
+        return new MethodPattern(pattern,name,types);
+    }
+
+    private static String normalizeType(String value,boolean last,String pattern) {
+        String type=value.trim().replaceAll("\\s*\\[\\s*\\]","[]");
+        if(type.endsWith("...")) {
+            if(!last) throw invalidSignature(pattern);
+            String element=type.substring(0,type.length()-3).trim();
+            if(element.isEmpty()) throw invalidSignature(pattern);
+            type=element+"[]";
+        }
+        if(type.isEmpty()||type.contains("...")||type.chars().anyMatch(Character::isWhitespace))
+            throw invalidSignature(pattern);
+        return type;
+    }
+
+    private static IllegalArgumentException invalidSignature(String pattern) {
+        return new IllegalArgumentException("Invalid method signature: "+pattern);
+    }
+
     static boolean methodMatches(List<String> patterns,Bytecode.Method method) {
-        for(String pattern:patterns) if(methodMatches(pattern,method)) return true;
-        return false;
-    }
-    private static boolean methodMatches(String pattern,Bytecode.Method method) {
-        int i=pattern.indexOf('(');
-        if(i<0) return glob(pattern,method.name);
-        if(!glob(pattern.substring(0,i).trim(),method.name)) return false;
-        String inner=pattern.substring(i+1,pattern.length()-1).trim();
-        String[] types=inner.isEmpty()?new String[0]:inner.split(",",-1);
-        Type[] actual=Type.getArgumentTypes(method.desc);
-        if(types.length!=actual.length) return false;
-        for(int a=0;a<types.length;a++) if(!typeMatches(types[a].trim(),actual[a])) return false;
-        return true;
+        return methodPatterns(patterns).stream().anyMatch(pattern->pattern.matches(method));
     }
     static boolean typeMatches(String pattern,Type actual) {
         String name=actual.getClassName();

@@ -33,6 +33,32 @@ public class GeneratorTest {
         assertEquals(1,plan("rules:\n  - classes: example.UserService\n    methods: 'format(string)'\n").methods);
         assertTrue(Generator.methodMatches(Collections.singletonList("array(int[])"),method("array","([I)V",0)));
     }
+    @Test public void genericAndVarargsUseErasedJvmTypes() {
+        Map<String,Bytecode.Clazz> classes=classes();
+        Bytecode.Clazz c=classes.get("example.UserService");
+        c.methods.add(method("process","(Ljava/util/List;)V",Opcodes.ACC_PUBLIC));
+        c.methods.add(method("process","(Ljava/util/Map;[Ljava/lang/String;)V",Opcodes.ACC_PUBLIC|Opcodes.ACC_VARARGS));
+        c.methods.add(method("array","([Ljava/util/List;)V",Opcodes.ACC_PUBLIC));
+        c.methods.add(method("sum","([I)I",Opcodes.ACC_PUBLIC|Opcodes.ACC_VARARGS));
+        String rules="enabled: true\nrules:\n  - classes: example.UserService\n"
+            +"    methods: ['process(List<String>)', 'process(Map<String, List<Long>>, string...)',"
+            +" 'array(List<? extends Number>[])', 'sum(int...)']\n";
+        Generator.Plan p=Generator.plan(new Yaml().load(rules),classes);
+        Set<String> signatures=p.custom.get(c.name).methods.keySet();
+        assertEquals(new TreeSet<>(Arrays.asList("process(java.util.List)",
+            "process(java.util.Map,[Ljava.lang.String;)","array([Ljava.util.List;)","sum([I)")),signatures);
+        assertTrue(p.warnings.isEmpty());
+        // Generic arguments are intentionally not compared, and varargs use array signatures.
+        assertTrue(Generator.methodMatches(Collections.singletonList("process(List<Integer>)"),c.methods.get(3)));
+        assertTrue(Generator.methodMatches(Collections.singletonList("sum(int[])"),c.methods.get(6)));
+        assertTrue(Generator.methodMatches(Collections.singletonList("sum(int...)"),method("sum","([I)I",0)));
+        assertFalse(Generator.methodMatches(Collections.singletonList("query(Integer)"),c.methods.get(0)));
+        Generator.Plan excluded=Generator.plan(new Yaml().load(rules+
+            "    exclude: {methods: ['process(Map<String, List<Long>>, String[])']}\n"),classes);
+        assertEquals(3,excluded.methods);
+        assertFalse(excluded.custom.get(c.name).methods.containsKey("process(java.util.Map,[Ljava.lang.String;)"));
+        assertTrue(excluded.warnings.isEmpty());
+    }
     @Test public void listenerMethodsFollowOnlyUserRules() {
         Map<String,Bytecode.Clazz> classes=classes();
         Bytecode.Clazz c=classes.get("example.UserService");
@@ -66,7 +92,9 @@ public class GeneratorTest {
         assertTrue(p.warnings.isEmpty());
     }
     @Test public void malformedSignaturesFailEvenAfterValidMatch() {
-        for(String invalid:Arrays.asList("query(","query)","query(int,)","query(,int)","query(int)(long)")) {
+        for(String invalid:Arrays.asList("query(","query)","query(int,)","query(,int)","query(int)(long)",
+            "query(List<String)","query(List<String>>)", "query(List<>)","query(Map<,String>)",
+            "query(Map<String,>)","query(int...,long)","query(...)")) {
             try {
                 plan("rules:\n  - classes: example.UserService\n    methods: [query, '"+invalid+"']\n");
                 fail("Accepted malformed signature: "+invalid);

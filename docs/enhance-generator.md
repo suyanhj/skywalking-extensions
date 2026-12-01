@@ -49,7 +49,7 @@ rules:
     exclude:
       methods: ["get*", "set*"]
   - classes: com.example.util.OrderHelper
-    methods: [query, "calculate(int)", "find(Long)", "format(string)"]
+    methods: [query, "calculate(int)", "find(Long)", "format(string)", "batch(List<String>)", "merge(Map<String, List<Long>>, String...)"]
 ```
 
 | 全局配置 | 默认值 | 说明 |
@@ -64,7 +64,7 @@ rules:
 
 packages/classes/methods 支持单值或列表。包按边界前缀匹配；类和方法名支持 *、?。必须提供具体包或限定类名；不同维度为 AND，同维度列表为 OR。exclude 仅作用于当前规则，多条规则匹配结果取并集。整条规则最终匹配不到方法时报错并停止生成。若 methods 列表只有部分表达式未匹配到任何符合条件的方法，则在控制台输出 [WARN]（包含规则序号、表达式及类/包范围），其余匹配正常生成；不要求列表中的每个方法在每个类中都存在。方法级 exclude 有意排除的已匹配方法不产生此警告，exclude 未命中也不告警。methods 与 exclude.methods 的签名格式在匹配前检查，括号不完整、空参数项等错误直接报错，不会被其他有效匹配掩盖。
 
-方法参数可省略，表示匹配所有重载；() 表示无参。int 与 Integer 不同，long 与 Long 不同。string 是 java.lang.String 的别名；简单类名与真实字节码类型匹配，同名类型请用全限定名。数组支持 String[]、int[] 等 Java 写法。生成 XML 使用实际二进制签名，如 int.class、java.lang.Long、[Ljava.lang.String;。
+方法参数可省略，表示匹配所有重载；() 表示无参。int 与 Integer 不同，long 与 Long 不同。string 是 java.lang.String 的别名；简单类名与真实字节码类型匹配，同名类型请用全限定名。数组支持 String[]、int[] 等 Java 写法，也支持可变参数 String...、int...（仅最后一个参数），均按 JVM 数组类型匹配，不区分普通数组与 varargs 声明。泛型支持 List<String>、Map<String, List<Long>>、List<? extends Number>[] 等简写，按泛型擦除后的实际参数类型匹配，不验证泛型实参，不做泛型继承分析。含括号、逗号或泛型的表达式建议使用 YAML 引号。包含和排除方法规则使用相同解析逻辑。生成 XML 使用实际二进制签名，如 int.class、java.lang.Long、[Ljava.lang.String;。
 
 仅扫描直接声明的具体方法。排除构造方法、synthetic/bridge/native/abstract 方法、常见 Object 方法、已知 MVC/@Async/@Scheduled/@Trace 方法及 Controller/Configuration 类。事件监听方法不再根据其他插件状态自动排除，由 YAML 明确选择。其他现有静态排除规则并非全局插件冲突检查。
 
