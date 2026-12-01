@@ -27,4 +27,23 @@ grep -q '^plugin.springthreadpool.active=' "$config"
 cp "$config" "$temp/first"
 bash scripts/append-config.sh "$config"
 cmp "$config" "$temp/first"
+# Generated properties override only their own keys in the disposable copy.
+agent="$temp/agent"
+generated="$temp/generated"
+mkdir -p "$agent/config" "$agent/plugins" "$agent/optional-plugins" "$generated"
+printf '%s\n' 'agent.service_name=demo' '# plugin.springannotation.classname_match_regex=comment' \
+    '  plugin.springannotation.classname_match_regex = old' \
+    'plugin.springannotation.classname_match_regex=duplicate' > "$agent/config/agent.config"
+printf '%s\n' 'apm-spring-annotation-plugin' 'apm-customize-enhance-plugin' > "$generated/plugins.list"
+touch "$agent/optional-plugins/apm-spring-annotation-plugin-test.jar" "$agent/optional-plugins/apm-customize-enhance-plugin-test.jar"
+printf '%s\n' 'plugin.springannotation.classname_match_regex=^(?:\\Qexample.Service\\E)$' \
+    'plugin.customize.enhance_file=/tmp/example/customize_enhance.xml' > "$generated/agent.properties"
+bash scripts/enable-enhance.sh "$agent" "$generated"
+grep -Fxq 'agent.service_name=demo' "$agent/config/agent.config"
+grep -Fxq '# plugin.springannotation.classname_match_regex=comment' "$agent/config/agent.config"
+[[ $(grep -c '^plugin.springannotation.classname_match_regex=' "$agent/config/agent.config") == 1 ]]
+! grep -qE ' = old|=duplicate' "$agent/config/agent.config" || exit 1
+while IFS= read -r property; do grep -Fxq "$property" "$agent/config/agent.config"; done < "$generated/agent.properties"
+test -f "$agent/plugins/apm-customize-enhance-plugin-test.jar"
+test -f "$agent/plugins/apm-spring-annotation-plugin-test.jar"
 echo "Configuration append checks passed"

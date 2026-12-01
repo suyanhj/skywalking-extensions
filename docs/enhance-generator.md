@@ -45,7 +45,7 @@ bash scripts/generate-enhance.sh --jar /app/business.jar --config /app/enhance.y
 | agent.properties | 官方增强插件配置（Java Properties 转义格式） |
 | plugins.list | 需要启用的官方可选插件 |
 
-先审核生成结果，再启用列表中的官方 JAR。将属性合并到部署配置（避免重复键），或使用等价的 JVM 属性。不要部署空 Spring Annotation 正则，它会匹配全部受支持的注解类。Demo 使用可丢弃的 Agent 副本，拒绝已有增强插件造成的冲突，通过 JVM -D 加载属性。生成器本身不修改 Agent。应用字节码或 YAML 规则变化后重新生成，使用官方配置启动应用。
+先审核生成结果，再启用列表中的官方 JAR。将属性合并到部署配置（避免重复键），或使用等价的 JVM 属性。不要部署空 Spring Annotation 正则，它会匹配全部受支持的注解类。Demo 每次启动重新复制 Agent，拒绝已有增强插件造成的冲突，将生成的 agent.properties 合并到副本 config/agent.config（只替换同名生成属性，缺失则追加，保留 Java Properties 转义），直接使用官方配置文件启动，不再传递生成的 JVM -D 参数。原始 SW_AGENT_HOME 不变。生成器本身不修改 Agent。应用字节码或 YAML 规则变化后重新生成，使用官方配置启动应用。
 
 ## 匹配规则
 

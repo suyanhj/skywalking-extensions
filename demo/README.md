@@ -50,7 +50,7 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-也可独立运行 `bash scripts/generate-enhance.sh` 或加 --dry-run 预览。独立生成仅需业务 JAR 和生成器，不准备 Agent，也不读取 Event 插件开关。config/enhance.yml 示例使用两种官方插件，不需业务方法加 Trace 注解。/demo/business 返回 value=18 和 description=synthetic:3:2:true:2；在 OAP 核对 Demo/business/describe 实例方法 Span 的 demo.count、demo.label、demo.active、demo.result 四个合成 Tag（示例显式启用采集）。CI 直接读取真实 Agent 完成的 Segment 验证 Tag 及父子关系，不依赖 OAP。详见[生成器指南](../docs/enhance-generator.md)。
+开启增强时，start.sh 将生成的 agent.properties 合并到 demo/target/agent/config/agent.config，已存在的同名生成属性替换、缺失属性追加，不重复写键；不再通过 JVM -D 传入生成属性。每次启动重新复制 Agent，原始 SW_AGENT_HOME 不变。也可独立运行 `bash scripts/generate-enhance.sh` 或加 --dry-run 预览。独立生成仅需业务 JAR 和生成器，不准备 Agent，也不读取 Event 插件开关。config/enhance.yml 示例使用两种官方插件，不需业务方法加 Trace 注解。/demo/business 返回 value=18 和 description=synthetic:3:2:true:2；在 OAP 核对 Demo/business/describe 实例方法 Span 的 demo.count、demo.label、demo.active、demo.result 四个合成 Tag（示例显式启用采集）。CI 直接读取真实 Agent 完成的 Segment 验证 Tag 及父子关系，不依赖 OAP。详见[生成器指南](../docs/enhance-generator.md)。
 
 ## OAP 应用日志
 

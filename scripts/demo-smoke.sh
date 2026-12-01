@@ -30,15 +30,14 @@ grep -Fq 'describe(java.lang.Long,java.lang.String,java.util.List,boolean.class,
 grep -q 'apm-spring-annotation-plugin' "$generated/plugins.list"
 grep -q 'apm-customize-enhance-plugin' "$generated/plugins.list"
 bash scripts/enable-enhance.sh "$agent" "$generated"
-enhance_args=()
 while IFS= read -r property; do
-    property="${property//\\\\/\\}"
-    enhance_args+=("-Dskywalking.$property")
+    grep -Fxq "$property" "$agent/config/agent.config"
+    [[ $(awk -F= -v key="${property%%=*}" '$1 == key { count++ } END { print count+0 }' "$agent/config/agent.config") == 1 ]]
 done < "$generated/agent.properties"
-timeout 60s java "${enhance_args[@]}" "-javaagent:$agent/skywalking-agent.jar" \
+timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
     -cp "$agent/skywalking-agent.jar:demo/target/classes:demo/target/test-classes" \
     io.github.suyanhj.skywalking.demo.EnhanceSmoke
-java "${enhance_args[@]}" "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
+java "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
 pid=$!
 if ! python3 - <<'PY'
 import json

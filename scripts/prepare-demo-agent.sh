@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Shared by the Demo launcher and standalone generation. Call with a disposable directory.
+# Prepare an isolated Agent for the Demo launcher. Call with a disposable directory.
 prepare_demo_agent() (
     set -euo pipefail
     cd "$(dirname "${BASH_SOURCE[0]}")/.."

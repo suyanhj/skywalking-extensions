@@ -31,21 +31,15 @@ demo_jar="$PWD/demo/target/extension-demo.jar"
 agent="$PWD/demo/target/agent"
 source scripts/prepare-demo-agent.sh
 prepare_demo_agent "$agent"
-enhance_args=()
 enhance="${DEMO_ENHANCE:-$(scalar enhance false)}"
 case "$enhance" in
     true)
         generated="$PWD/demo/target/enhance"
         bash scripts/generate-enhance.sh --jar "$demo_jar" --config "${DEMO_ENHANCE_CONFIG:-config/enhance.yml}" --output "$generated"
         bash scripts/enable-enhance.sh "$agent" "$generated"
-        while IFS= read -r property; do
-            [[ -n "$property" ]] || continue
-            property="${property//\\\\/\\}"
-            enhance_args+=("-Dskywalking.$property")
-        done < "$generated/agent.properties"
         ;;
     false) ;;
     *) fail "Invalid enhance: $enhance (expected true or false)" ;;
 esac
 echo "Demo: $SW_AGENT_NAME -> $SW_AGENT_COLLECTOR_BACKEND_SERVICES (Agent $version, prebuilt Demo, log-report=$log_report)"
-exec java "${enhance_args[@]}" "-javaagent:$agent/skywalking-agent.jar" -jar "$demo_jar" "$@"
+exec java "-javaagent:$agent/skywalking-agent.jar" -jar "$demo_jar" "$@"
