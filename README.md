@@ -1,40 +1,123 @@
 # SkyWalking Extensions
 
-独立 Apache SkyWalking 扩展与离线配置工具，不属于官方发行版。
+Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定义线程池指标及大型链路可读性。
 
-## 当前主分支
-
-| 模块 | 状态 |
+| 模块 | 定位与状态 |
 | --- | --- |
-| Enhance Generator | 已实现，独立 Go 命令行工具 |
-| Spring Event Plugin | 独立开发 PR，待验收合入 |
-| ThreadPool Monitor Plugin | 独立开发 PR，待验收合入 |
-| Span Grouping | 暂缓 |
+| Spring Event Plugin | 命令式 Spring 事件追踪，兼容性以真实 Agent CI 为准 |
+| ThreadPool Monitor Plugin | 基于原生 thread_pool 的只读 Spring 线程池监控 |
+| Enhance Generator | 离线 YAML 规则生成器，复用官方 Customize Enhance（默认）与 Spring Annotation（兼容） |
+| Span Grouping | 暂缓，保留原型，不随 Demo 发布 |
 
-生成器扫描业务 JAR、WAR 或 class 目录，将简化 YAML 转换为官方 Customize Enhance（默认）及兼容模式 Spring Annotation 插件配置。运行时无需 Go、JDK、Maven 或 Agent。
+详见[设计与验收标准](docs/design.md)。
 
-## 使用
+## 构建
 
-从 [GitHub Actions](https://github.com/suyanhj/skywalking-extensions/actions) 或 [Releases](https://github.com/suyanhj/skywalking-extensions/releases) 下载对应平台二进制，复制 `config/enhance.example.yml` 修改规则。
-
-```bash
-chmod +x enhance-generator-linux-amd64
-./enhance-generator-linux-amd64 --jar business.jar --config enhance.yml --dry-run
-./enhance-generator-linux-amd64 --jar business.jar --config enhance.yml --output generated
-```
-
-从源码构建（仅需要 Go 1.23+）：
+环境：JDK 8+、稳定版 Maven 3.9.0 或以上、Bash、curl、tar、sha512sum。脚本在下载 Agent 或依赖之前检查 Maven，版本不满足时请手动安装或升级。
 
 ```bash
-bash scripts/build-generator.sh
+bash scripts/build.sh                                # 两个 Java 插件和 Demo，共三个 JAR
+bash scripts/build.sh -pl plugins/spring-event       # 仅事件插件
+bash scripts/build.sh -pl plugins/threadpool-monitor # 仅线程池插件
+bash scripts/build.sh -pl demo                       # 仅 Demo
+bash scripts/build-generator.sh                      # 独立 Go 生成器，无需 Java/Maven/Agent
+bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # 两个插件
+# 不修改默认版本，测试候选 Agent
+SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 ```
 
-生成器输出 customize_enhance.xml、agent.properties 和 plugins.list。详见[生成器指南](docs/enhance-generator.md)。
+默认 Agent 版本由根目录 `pom.xml` 管理。首次构建下载对应官方发行包，校验 Apache 压缩包 SHA-512，记录解压后 JAR 的 SHA-512，并以 provided 依赖所用的本地 Maven 坐标安装该 JAR。后续校验并复用 `.agent/<version>/skywalking-agent`，不重复访问 Apache；缓存缺失、损坏或旧缓存无校验记录时重新下载。Maven 依赖仍可能需要联网，`mvn clean` 不清理 Agent 缓存。快速打包可用 `bash scripts/build.sh -DskipTests`，不能替代 CI。插件直接使用 Agent 已重定位的 Byte Buddy API，不打包 Agent 本身，也不依赖官方向 Maven Central 发布 Agent Core。
 
-## 自动构建与发布
+离线构建可指定解压后的 `SW_AGENT_HOME` 和实际 `SW_AGENT_VERSION`，发行包及版本由使用者校验，Maven 依赖仍需可用。构建与部署的 Agent 版本必须一致，不假设二进制兼容。
 
-main 构建相关变更通过常规 CI 后自动创建 `main-<构建编号>-<提交号>` 预发布版本，发布五平台生成器及校验文件；两插件合入后同时发布两个 JAR。纯文档改动不发布。推送 `generator-v*` 标签发布正式独立工具；推送 `v*` 标签执行完整兼容性矩阵并正式发布。详见[发布指南](docs/release.md)。
+常规 PR/main CI 独立构建 Go 生成器一次，运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，验证真实 Agent、Demo HTTP 和配置（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项 Java 兼容性矩阵并指定候选 Agent 版本。详见[升级指南](docs/agent-upgrade.md)。
 
-## 设计
+## Spring Event 插件
 
-部署环境固定，保持模块独立，不修改业务代码，不扩展官方插件运行时能力。见[设计说明](docs/design.md)。许可证 Apache-2.0。
+将 `plugins/spring-event/target/` 下匹配版本的 JAR 放入官方 Agent 的 `plugins/` 目录并重启。移除 JAR 后重启可禁用。异步事件需要启用官方 JDK threadpool 插件，本项目不重复实现上下文传播。
+
+目标为 Spring 5.x 至最新稳定版本的标准 SimpleApplicationEventMulticaster（已验证版本见 CI）。创建发布分发及监听器 Local Span，记录事件类型、监听器身份，不序列化事件对象。监听器身份从适配器构造参数提取一次，通过 EnhancedInstance 保存，不反射访问私有字段。使用任一事件追踪定义时，请保持 `extensions-spring-event-metadata` 启用。
+
+普通事件与事务事件分别复用官方 spring-annotation（93）和 spring-tx（78）组件 ID，Layer 未指定（不是 HTTP/RPC/MQ）。区分 Spring 5.0～5.2 和 5.3+ 的事务监听器分发与实际 process 回调；注册阶段 Span 默认关闭。其他 multicaster 实现、异步事务语义及新增 Spring 版本须另行验证，不修改 OAP。
+
+## 配置
+
+将 [config/agent.config](config/agent.config) 中缺失的插件配置追加到官方 Agent 配置：
+
+```bash
+bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
+```
+
+若某插件已存在 active 属性（包括 false），则跳过整个插件配置块；否则只追加缺失键，不替换原值。已配置的插件升级后，如需新配置项，请手动补充模板中的键，或使用 `-Dskywalking.plugin.springevent.trace_transactional_dispatch=true`、`-Dskywalking.plugin.springevent.trace_only_active=true` 等 JVM 参数。模板仅包含扩展项，采用官方风格环境变量占位符。安装匹配 JAR，按需启用官方异步插件，两个扩展默认开启，无需修改应用配置，重启生效。
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| SW_PLUGIN_SPRINGEVENT_ACTIVE | true | 事件插件总开关 |
+| SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH | true | 发布分发 Span |
+| SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER | true | 普通监听器 Span |
+| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | 事务事件总开关 |
+| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH | false | 事务同步注册尝试 Span |
+| SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE | false | 仅追踪已有 Agent 上下文，默认保留独立事件 |
+| SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES | 空 | 包含事件类型前缀 |
+| SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES | org.springframework. | 排除事件类型前缀 |
+| SW_PLUGIN_SPRINGEVENT_LISTENER_INCLUDE_PACKAGES | 空 | 包含解析后的监听器类前缀 |
+| SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES | org.springframework. | 排除解析后的监听器类前缀 |
+| SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE | true | 只读线程池监控开关 |
+| SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS | 32 | 每个插件类加载器生命周期名称上限，限制为 0～128 |
+| SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES | 空 | 包含原始线程名称前缀 |
+| SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES | 空 | 排除原始线程名称前缀 |
+
+前缀列表以逗号分隔，排除优先；空包含表示全部，空排除表示不排除。监听器过滤与事件类型过滤独立，适用于事务回调，仅抑制扩展 Span，不影响业务执行或官方线程池包装。未解析出业务身份的框架适配器可能被默认排除，清空监听器排除项可检查此类事件。官方 Meter 总限制仍生效，每个线程池注册九个 Gauge。模板不覆盖采样、OAP 地址或官方 Meter 配置。无需追加模板也可用 `-Dskywalking.<config-key>=<value>`；环境变量别名需要模板占位符。优先级为 Agent options > JVM 属性 > 配置文件（含占位符）。
+
+事件插件不独立传播异步上下文，也不保证事件 Span 包含 @Async 方法实际业务执行耗时。
+
+## 手动测试 Demo
+
+详见 [Demo 使用说明](demo/README.md)。在 `demo/agent.yml` 设置 OAP gRPC 地址后：
+
+```bash
+bash scripts/build.sh -DskipTests
+bash scripts/start.sh
+```
+
+启动脚本复用已构建 Demo、匹配插件和 Agent，不执行 Maven。覆盖版本或 Agent 路径时，两个命令使用一致的 `SW_AGENT_VERSION`、`SW_AGENT_HOME`。Demo 默认通过官方 Logback Toolkit 向 OAP 上报应用日志，设置 `log-report: false` 保留控制台日志。CI 无需 OAP 即可验证接口与 Appender 启动，不需要额外 UI 或 Node 运行时。
+
+## 增强配置生成器
+
+离线 YAML 规则编译工具，不增加运行时增强插件。自动扫描真实字节码，默认生成 Customize Enhance XML，保留显式 auto 和 spring-annotation 模式，仅依据业务字节码与 YAML 规则生成配置，不依赖 Agent 安装或其他插件状态。
+
+```bash
+bash scripts/generate-enhance.sh           # 使用默认 Demo 路径
+bash scripts/generate-enhance.sh --dry-run # 预览
+DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
+```
+
+生成器采用纯 Go 二进制，运行时无需 Go、JDK、Maven 或 Agent。GitHub Actions 的 enhance-generator 产物包含 Linux amd64/arm64、Windows amd64、macOS amd64/arm64 及 SHA256SUMS，下载对应二进制即可直接使用；不向源码仓库提交二进制。Demo 默认关闭增强生成，开启前需准备三个 Java JAR 及对应平台的生成器。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
+
+## 框架版本及测试策略
+
+常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch 执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件 JAR，每个 Boot 任务上传自己的 Demo。
+
+不修改 Demo BOM 即可测试新 Framework 版本：
+
+```bash
+export SPRING_VERSION=7.1.0
+bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+bash scripts/smoke-test.sh
+```
+
+使用对应支持的 JDK。Framework 单独测试仅覆盖标准命令式事件及只读指标，不代表完整 Boot 4 或 Reactive 事务兼容；新增分支先检查上游签名。详见 [AGENTS.md](AGENTS.md)。
+
+根 POM 管理全部 Spring/Boot 版本组合。默认 Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE，可用 `-Pboot-2.7` 或 `-Pboot-3.5` 切换（3.5 使用 JDK 21）。两插件针对每个 Agent 版本分别只构建一个 Java 8 兼容 JAR，不按 Boot 版本拆包。可用 `bash scripts/build.sh -pl demo -Pboot-3.5` 重建 Demo 后启动（匹配的插件 JAR 须已存在）。兼容性以实际 CI 为准。
+
+## 兼容性目标
+
+Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Agent 9.6.0、OAP 10.4.0/11.1.0 与 Elasticsearch 或 BanyanDB。以上为目标，不代表全部已通过验证。
+
+独立模块、最少依赖、不改业务源码，非必要不修改 Agent/OAP 核心。本项目不是 Apache SkyWalking 官方发行版。
+
+许可证：[Apache-2.0](LICENSE)。
+
+## 正式发布
+
+生成器及两个插件统一在本仓库发布。普通 PR CI 仅上传 Artifacts；main 构建相关变更通过常规 CI 后自动创建带构建编号和提交号的预发布版本，同时发布生成器及两个插件 JAR，不要求手动打标签；纯文档改动不发布。`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布两个插件 JAR、五平台生成器与校验文件。详见[发布指南](docs/release.md)。

@@ -45,7 +45,7 @@ bash scripts/generate-enhance.sh --jar /app/business.jar --config /app/enhance.y
 | agent.properties | 官方增强插件配置（Java Properties 转义格式） |
 | plugins.list | 需要启用的官方可选插件 |
 
-先审核生成结果，再启用列表中的官方 JAR。将属性合并到部署配置（避免重复键），或使用等价的 JVM 属性。不要部署空 Spring Annotation 正则，它会匹配全部受支持的注解类。Demo 使用可丢弃的 Agent 副本，拒绝已有增强插件造成的冲突，通过 JVM -D 加载属性。生成器本身不修改 Agent。应用字节码或 YAML 规则变化后重新生成，使用官方配置启动应用。
+先审核生成结果，再启用列表中的官方 JAR。将属性合并到部署配置（避免重复键），或使用等价的 JVM 属性。不要部署空 Spring Annotation 正则，它会匹配全部受支持的注解类。Demo 每次启动重新复制 Agent，拒绝已有增强插件造成的冲突，将生成的 agent.properties 合并到副本 config/agent.config（只替换同名生成属性，缺失则追加，保留 Java Properties 转义），直接使用官方配置文件启动，不再传递生成的 JVM -D 参数。原始 SW_AGENT_HOME 不变。生成器本身不修改 Agent。应用字节码或 YAML 规则变化后重新生成，使用官方配置启动应用。
 
 ## 匹配规则
 
@@ -124,4 +124,4 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-Demo 默认只启用官方 Customize Enhance，不依赖 Spring Annotation；Spring Event 独立追踪事件，官方线程池插件负责异步上下文传播。示例覆盖 Spring Service、静态 Helper 和普通实例方法 DemoBusinessProbe.describe。Demo 规则仅对该合成实例方法显式启用参数/返回值 Tag。CI 复用现有冒烟流程，检查 Dry Run 不写文件、生成签名、真实 Agent 完成的 Segment（固定 Span 名、父子关系、无重复 Span、Long/String/boolean/返回值 Tag），并调用 HTTP 接口，断言 value=18、description=synthetic:3:2:true:2 及入口、Service、两种 calculate 重载的四个独立非负 Span ID。完整 OAP 入库和界面展示仍须手动验证。
+Demo 默认只启用官方 Customize Enhance，不依赖 Spring Annotation；Spring Event 独立追踪事件，官方线程池插件负责异步上下文传播。示例覆盖 Spring Service、静态 Helper 和普通实例方法 DemoBusinessProbe.describe。Demo 规则仅对该合成实例方法显式启用参数/返回值 Tag。CI 复用现有冒烟流程，检查 Dry Run 不写文件、生成签名、真实 Agent 完成的 Segment（固定 Span 名、父子关系、无重复 Span、Long/String/boolean/返回值 Tag），并调用 HTTP 接口，断言 value=18、description=synthetic:3:2:true:2 及入口、Service、两种 calculate 重载的四个独立非负 Span ID。另外通过 DemoBusinessFlow 的 XML 规则观察同类方法嵌套、Apache HttpClient 4.5.14 真实本机 HTTP 请求和线程池异步结算；默认 count=3 时 order.total=270、available=97、settlement.reference=DEMO-270，CI 对比 HTTP 与异步分支的 Trace ID。完整 OAP 入库和界面展示仍须手动验证。

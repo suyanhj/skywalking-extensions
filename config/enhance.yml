@@ -22,3 +22,6 @@ rules:
       demo.label: "arg[1]"
       demo.active: "arg[3]"
       demo.result: "returnedObj"
+  # Force method-level XML matching on a Spring bean; calls inside the same class are intentional.
+  - classes: io.github.suyanhj.skywalking.demo.DemoBusinessFlow
+    methods: [process, validate, calculateTotal, discount, queryStock, settle, receipt]

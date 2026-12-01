@@ -1,0 +1,7 @@
+# scripts/start.sh 在 JVM 启动前读取的平铺单行 YAML 配置。
+oap: "127.0.0.1:11800"
+service: "skywalking-extension-demo"
+span-limit: 500
+sample: -1
+log-report: true
+enhance: false
