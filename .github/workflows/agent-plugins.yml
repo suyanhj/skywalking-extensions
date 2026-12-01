@@ -127,7 +127,6 @@ jobs:
           name: extension-plugins-agent-${{ steps.agent.outputs.version }}
           path: |
             plugins/*/target/*-plugin-*.jar
-            config/agent.config
           if-no-files-found: error
       - name: Upload version-specific Demo
         uses: actions/upload-artifact@v4
@@ -207,14 +206,12 @@ jobs:
       - name: Prepare release assets
         run: |
           (cd release && sha256sum -c SHA256SUMS)
-          cp config/enhance.example.yml release/
           if [[ "$GITHUB_REF_NAME" == v* ]]; then
             for plugin in spring-event threadpool-monitor; do
               mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*.jar")
               [[ ${#jars[@]} -eq 1 ]]
               cp "${jars[0]}" release/
             done
-            cp config/agent.config release/
           fi
           (cd release && rm SHA256SUMS && sha256sum * > SHA256SUMS)
       - name: Publish GitHub Release
