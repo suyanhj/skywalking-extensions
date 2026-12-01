@@ -33,6 +33,17 @@ Use a single string or list for packages/classes/methods. Package matches are bo
 
 Auto uses Spring Annotation only when its public declared instance method matcher exactly covers the selected methods of a directly annotated class. Any method-level selection/exclusion or advanced option uses Customize Enhance. Overlapping rules produce one backend per class; conflicting explicit backends or tag values fail. Forced modes: spring-annotation or customize-enhance. Ordinary JAR, Boot fat JAR, WAR and classes directory inputs supported; repeat --jar/--classes. Nested BOOT-INF/lib or WEB-INF/lib JARs require include_dependencies: true. Multi-release versioned entries and runtime-generated classes are not scanned; duplicate binary names fail. Set max_classes/max_methods to limit generated rules (not runtime span count).
 
+## Event overlap
+
+By default the generator assumes the extension's Event plugin and both listener tracing switches are enabled. To describe a target with Event disabled:
+
+```yaml
+spring_event:
+  active: false
+```
+
+The optional trace_listener and trace_transactional keys (both default true) control ordinary and transactional listener exclusions separately. Explicit SW_PLUGIN_SPRINGEVENT_ACTIVE, SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER and SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL environment settings override YAML, and corresponding skywalking.plugin.springevent.* JVM properties override environment settings. This is generation-time information only; it does not turn the Agent plugin on/off. Match it to the effective target Agent configuration, including manually edited agent.config or excluded plugins. Direct annotations and composed annotations whose definitions were scanned are recognized. Inherited/external annotations, runtime event filters and programmatic listeners are not fully resolved; onApplicationEvent is conservatively excluded while either listener mode is enabled. If Event coverage is disabled, selected listener methods can be traced as ordinary business methods. The generator does not add any new runtime interceptors.
+
 ## Data collection
 
 Default is timing and errors only, with no explicit argument or return tags. Tags are real business values, stored in traces and potentially searchable. Exception messages can still contain sensitive data. First version rejects strings, objects, getter/field expressions, dynamic operation names and span logs. Explicit capture_values: true permits direct primitive boolean/numeric arg[n] or returnedObj on exactly one resolved method; known sensitive key names are blocked. Numeric values can still be personal data, so opt in only for reviewed non-sensitive fields (e.g. batch size), never IDs, credentials or account numbers. No runtime masking or truncation is provided by this offline generator. An optional static operation_name is allowed for exactly one resolved method.

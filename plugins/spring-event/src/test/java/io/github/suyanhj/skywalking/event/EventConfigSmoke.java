@@ -28,6 +28,14 @@ public final class EventConfigSmoke {
 
     public static void main(String[] args) {
         String mode = args[0];
+        if ("active-only".equals(mode) || "standalone".equals(mode)) {
+            activeOnly("active-only".equals(mode));
+            System.exit(0);
+        }
+        if ("transaction-dispatch".equals(mode) || "transaction-no-dispatch".equals(mode)) {
+            transactionDispatch("transaction-dispatch".equals(mode));
+            System.exit(0);
+        }
         if ("listener-filters".equals(mode)) {
             listenerFilters();
             System.exit(0);
@@ -56,6 +64,53 @@ public final class EventConfigSmoke {
         if (ContextManager.isActive()) throw new AssertionError("context leaked");
         System.out.println("Event config " + mode + " passed");
         System.exit(0);
+    }
+
+    private static void activeOnly(boolean onlyActive) {
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        AtomicReference<String> op = new AtomicReference<>();
+        bus.addApplicationListener((ApplicationListener<ApplicationEvent>) event ->
+            op.set(ContextManager.isActive() ? ContextManager.activeSpan().getOperationName() : "inactive"));
+        bus.multicastEvent(new AllowedEvent());
+        check(op.get(), onlyActive ? "inactive" : "SpringEvent/listener/");
+        if (ContextManager.isActive()) throw new AssertionError("standalone context leaked");
+        ContextManager.createLocalSpan("config/parent");
+        try {
+            bus.multicastEvent(new AllowedEvent());
+            check(op.get(), "SpringEvent/listener/");
+            check(ContextManager.activeSpan().getOperationName(), "config/parent");
+        } finally {
+            ContextManager.stopSpan();
+        }
+        if (ContextManager.isActive()) throw new AssertionError("active context leaked");
+    }
+
+    public static class TransactionListener {
+        @org.springframework.transaction.event.TransactionalEventListener
+        public void handle(AllowedEvent event) {
+            throw new AssertionError("No transaction: listener must not execute");
+        }
+    }
+
+    private static void transactionDispatch(boolean dispatch) {
+        try (AnnotationConfigApplicationContext app = new AnnotationConfigApplicationContext()) {
+            app.registerBean(org.springframework.transaction.event.TransactionalEventListenerFactory.class);
+            app.registerBean(TransactionListener.class);
+            app.refresh();
+            int parent = ContextManager.createLocalSpan("config/parent").getSpanId();
+            try {
+                app.publishEvent(new AllowedEvent());
+                int next = ContextManager.createLocalSpan("config/next").getSpanId();
+                ContextManager.stopSpan();
+                if (next - parent != (dispatch ? 3 : 2)) {
+                    throw new AssertionError("Unexpected transaction dispatch span count: " + (next - parent - 1));
+                }
+                check(ContextManager.activeSpan().getOperationName(), "config/parent");
+            } finally {
+                ContextManager.stopSpan();
+            }
+        }
+        if (ContextManager.isActive()) throw new AssertionError("transaction dispatch leaked");
     }
 
     private static void listenerFilters() {

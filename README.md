@@ -45,14 +45,16 @@ Append missing plugin configuration to the official Agent's configuration using 
 bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
 ```
 
-Each plugin's existing active property (including false) skips its entire configuration block; otherwise only missing keys are appended. Existing values are never replaced. To adopt new settings for an already configured plugin, add the desired keys manually from the template. The template contains only extension settings with official-style environment placeholders. Install the matching plugin JARs in plugins/ and enable the official async propagation plugin as needed. Both extensions are on by default; no application config is needed. Restart to apply.
+Each plugin's existing active property (including false) skips its entire configuration block; otherwise only missing keys are appended. Existing values are never replaced. To adopt new settings for an already configured plugin, add the desired keys manually from the template (or pass -Dskywalking.plugin.springevent.trace_transactional_dispatch=true / -Dskywalking.plugin.springevent.trace_only_active=true). The template contains only extension settings with official-style environment placeholders. Install the matching plugin JARs in plugins/ and enable the official async propagation plugin as needed. Both extensions are on by default; no application config is needed. Restart to apply.
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | SW_PLUGIN_SPRINGEVENT_ACTIVE | true | Event plugin switch |
 | SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH | true | Publish spans |
 | SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER | true | Ordinary listener spans |
-| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | Transactional dispatch/process spans |
+| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | Transactional event master switch (actual process and optional dispatch) |
+| SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH | false | Optional transaction synchronization registration-attempt span |
+| SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE | false | Require an existing Agent context; preserve standalone events by default |
 | SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES | empty | Event type prefixes to include |
 | SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES | org.springframework. | Event type prefixes to exclude |
 | SW_PLUGIN_SPRINGEVENT_LISTENER_INCLUDE_PACKAGES | empty | Resolved listener class prefixes to include |

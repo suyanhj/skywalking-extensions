@@ -29,7 +29,7 @@ curl -X POST 'http://127.0.0.1:18080/demo/spans/repeat?count=600'
 | sync / async | dispatch and listener spans; async has original executor wrapper and propagated trace ID |
 | nested | parent event publishes child event; inspect their relationship |
 | error / empty | listener error span / dispatch without listener; no context leaks |
-| transactional | isolated synchronous context; synthetic Spring synchronization, no database; commit: BEFORE_COMMIT, AFTER_COMMIT, AFTER_COMPLETION; rollback: AFTER_ROLLBACK, AFTER_COMPLETION; dispatch and process spans differ |
+| transactional | isolated synchronous context; synthetic Spring synchronization, no database; commit: BEFORE_COMMIT, AFTER_COMMIT, AFTER_COMPLETION; rollback: AFTER_ROLLBACK, AFTER_COMPLETION; publish and actual process spans differ; transaction dispatch is off by default (enable SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true to inspect registration attempts with the current template, or use the corresponding JVM property) |
 | payload | actual payload class, annotated sync/async method; false condition skips business method (dispatch span may remain) |
 | load | 2 workers + 4 queue slots; excess submissions can reject; inspect queue and completion. Event delivery uses a separate DemoEvent- pool to avoid affecting lifecycle events |
 | repeat 100 | many consecutive Demo/repeated spans, one optional Demo/failure error; future grouping can collapse them |

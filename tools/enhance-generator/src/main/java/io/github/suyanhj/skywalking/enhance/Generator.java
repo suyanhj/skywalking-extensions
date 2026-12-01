@@ -54,10 +54,25 @@ public final class Generator {
                 parsed=new Yaml(new SafeConstructor(options)).load(in);
             }
             Map<?,?> cfg=map(parsed);
-            keys(cfg,"enabled","mode","include_dependencies","max_classes","max_methods","capture_values","rules");
+            keys(cfg,"enabled","mode","include_dependencies","max_classes","max_methods","capture_values","spring_event","rules");
             boolean enabled=bool(cfg,"enabled",false);
             Map<String,Bytecode.Clazz> classes=enabled?Bytecode.scan(inputs,bool(cfg,"include_dependencies",false)):Collections.emptyMap();
-            Plan plan=plan(cfg,classes);
+            // Mirror explicit environment/JVM overrides for the standard launcher.
+            // Offline YAML describes the target Agent, not a runtime switch.
+            Map<Object,Object> effective = new LinkedHashMap<>(cfg);
+            Map<?,?> configured = cfg.containsKey("spring_event") ? map(cfg.get("spring_event")) : Collections.emptyMap();
+            Map<Object,Object> event = new LinkedHashMap<>(configured);
+            for (String key : Arrays.asList("active","trace_listener","trace_transactional")) {
+                String value = System.getProperty("skywalking.plugin.springevent."+key,
+                    System.getenv("SW_PLUGIN_SPRINGEVENT_"+key.toUpperCase(Locale.ROOT)));
+                if (value != null) {
+                    if (!value.equalsIgnoreCase("true") && !value.equalsIgnoreCase("false"))
+                        throw new IllegalArgumentException("Invalid Event setting: "+key);
+                    event.put(key, Boolean.valueOf(value));
+                }
+            }
+            effective.put("spring_event",event);
+            Plan plan=plan(effective,classes);
             System.out.printf("Scanned %d classes; Spring Annotation: %d classes; Customize Enhance: %d classes; selected methods: %d%n",
                 classes.size(),plan.spring.size(),plan.custom.size(),plan.methods);
             plan.spring.forEach(c->System.out.println("spring-annotation "+c));
@@ -76,6 +91,11 @@ public final class Generator {
         if(!bool(cfg,"enabled",false)) return plan;
         String defaultMode=mode(str(cfg,"mode",AUTO));
         boolean capture=bool(cfg,"capture_values",false);
+        Map<?,?> event=cfg.containsKey("spring_event")?map(cfg.get("spring_event")):Collections.emptyMap();
+        keys(event,"active","trace_listener","trace_transactional");
+        boolean eventActive=bool(event,"active",true);
+        boolean ordinaryEvents=eventActive&&bool(event,"trace_listener",true);
+        boolean transactionalEvents=eventActive&&bool(event,"trace_transactional",true);
         Map<String,Selection> selected=new TreeMap<>();
         for(Object item:list(cfg.get("rules"))) {
             Map<?,?> rule=map(item);
@@ -104,7 +124,7 @@ public final class Generator {
                 if(c.excluded()||!packageMatches(packages,c.name)||!classMatches(names,c.name)
                     ||(!ep.isEmpty()&&packageMatches(ep,c.name))||(!ec.isEmpty()&&classMatches(ec,c.name))) continue;
                 for(Bytecode.Method m:c.methods) {
-                    if(!m.eligible()||(!methods.isEmpty()&&!methodMatches(methods,m))||(!em.isEmpty()&&methodMatches(em,m))) continue;
+                    if(!m.eligible(ordinaryEvents,transactionalEvents,classes)||(!methods.isEmpty()&&!methodMatches(methods,m))||(!em.isEmpty()&&methodMatches(em,m))) continue;
                     Selection s=selected.computeIfAbsent(c.name,k->new Selection(c));
                     s.custom|=CUSTOM.equals(mode)||precise;
                     s.spring|=SPRING.equals(mode);

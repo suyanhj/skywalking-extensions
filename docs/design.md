@@ -12,7 +12,7 @@ Goal: show meaningful event and listener spans rather than only generic executor
 - Use existing official component IDs spring-annotation (ordinary) and spring-tx (transactional); keep Local type and unspecified layer. Independent event and resolved listener filters suppress spans only, not callbacks or official executor wrappers.
 - Reuse upstream threadpool context propagation; do not add a second wrapper or replace application executors.
 - Respect existing sampling, span limits and lifecycle. No context leaks, duplicate listener spans or changed exception behavior.
-- Events without an active parent may be independent traces; do not fabricate a parent. An asynchronous listener need not be a child of a completed publish span if the existing references cannot support that safely.
+- Events without an active parent may be independent traces by default; trace_only_active=true requires an existing Agent context and does not override native sampling. Transactional dispatch spans are off by default, independently enabled under the transactional master switch. Do not fabricate a parent. An asynchronous listener need not be a child of a completed publish span if the existing references cannot support that safely.
 
 Acceptance: the shared Boot Demo and actual-Agent smoke tests exercise publishing, multiple listeners, nested events, exceptions, all four imperative transaction phases, filters and official threadpool/async propagation. Official JDBC/Redis/HTTP instrumentation remains independent. Method identity is not arbitrary Java call tracing; a condition may skip a listener and @Async may only measure submission at the event span. Full OAP acceptance remains manual.
 

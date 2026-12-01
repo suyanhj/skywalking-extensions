@@ -33,6 +33,27 @@ public class GeneratorTest {
         assertEquals(1,plan("rules:\n  - classes: example.UserService\n    methods: 'format(string)'\n").methods);
         assertTrue(Generator.methodMatches(Collections.singletonList("array(int[])"),method("array","([I)V",0)));
     }
+    @Test public void eventCoverageControlsExclusion() {
+        Map<String,Bytecode.Clazz> classes=classes();
+        Bytecode.Clazz c=classes.get("example.UserService");
+        Bytecode.Method listener=method("handle","()V",Opcodes.ACC_PUBLIC);
+        listener.annotations.add("Lorg/springframework/context/event/EventListener;");
+        Bytecode.Method tx=method("afterCommit","()V",Opcodes.ACC_PUBLIC);
+        tx.annotations.add("Lorg/springframework/transaction/event/TransactionalEventListener;");
+        c.methods.add(listener);
+        c.methods.add(tx);
+        String rules="enabled: true\nrules:\n  - classes: example.UserService\n";
+        Generator.Plan defaults=Generator.plan(new Yaml().load(rules),classes);
+        assertEquals(3,defaults.methods);
+        assertTrue(defaults.spring.isEmpty());
+        Generator.Plan off=Generator.plan(new Yaml().load(rules+"spring_event: {active: false}\n"),classes);
+        assertEquals(5,off.methods);
+        assertTrue(off.spring.contains(c.name));
+        Generator.Plan ordinaryOff=Generator.plan(new Yaml().load(rules+"spring_event: {trace_listener: false}\n"),classes);
+        assertEquals(4,ordinaryOff.methods);
+        assertTrue(ordinaryOff.custom.get(c.name).methods.containsKey("handle()"));
+        assertFalse(ordinaryOff.custom.get(c.name).methods.containsKey("afterCommit()"));
+    }
     @Test public void exclusiveClassAssignment() {
         assertTrue(plan("rules:\n  - classes: example.UserService\n").spring.contains("example.UserService"));
         Generator.Plan p=plan("rules:\n  - classes: example.UserService\n  - classes: example.UserService\n    methods: 'query(int)'\n");
