@@ -33,7 +33,13 @@ func makePlan(t *testing.T,source string,classes map[string]classInfo)(plan,erro
 func TestRulesAndNativeSignatures(t *testing.T){
 	classes:=testClasses(t)
 	p,e:=makePlan(t,"rules:\n  - classes: example.UserService\n",classes)
-	if e!=nil||len(p.spring)!=1||p.methods!=3{t.Fatalf("spring plan: %+v %v",p,e)}
+	if e!=nil||len(p.spring)!=0||len(p.custom)!=1||p.methods!=3{t.Fatalf("default customize plan: %+v %v",p,e)}
+	for _,mode:=range []string{"auto","spring-annotation"}{
+		p,e=makePlan(t,"mode: "+mode+"\nrules:\n  - classes: example.UserService\n",classes)
+		if e!=nil||len(p.spring)!=1||len(p.custom)!=0||p.methods!=3{t.Fatalf("%s plan: %+v %v",mode,p,e)}
+	}
+	p,e=makePlan(t,"rules:\n  - classes: example.UserService\n    mode: spring-annotation\n",classes)
+	if e!=nil||len(p.spring)!=1||len(p.custom)!=0{t.Fatalf("rule override: %+v %v",p,e)}
 	p,e=makePlan(t,"rules:\n  - classes: example.UserService\n    methods: [query, 'query(int)', missing, 'query(string)']\n",classes)
 	if e!=nil||p.methods!=2||len(p.custom)!=1||len(p.warnings)!=2{t.Fatalf("partial plan: %+v %v",p,e)}
 	if _,ok:=p.custom["example.UserService"].methods["query(java.lang.Long)"];!ok{t.Fatal("boxed overload missing")}
@@ -84,7 +90,7 @@ func TestTagsAndGeneratedXML(t *testing.T){
 	}
 	if e=validateTags(true,map[string]string{"count":"arg[0]"},mustMethod(t,"query","(Ljava/lang/Long;)I",accPublic));e!=nil{t.Fatal(e)}
 	if e=validateTags(true,map[string]string{"value":"arg[0]"},mustMethod(t,"query","([I)V",accPublic));e==nil{t.Fatal("accepted array tag")}
-	p,e=makePlan(t,"rules:\n  - classes: example.UserService\n",classes);if e!=nil{t.Fatal(e)}
+	p,e=makePlan(t,"mode: spring-annotation\nrules:\n  - classes: example.UserService\n",classes);if e!=nil{t.Fatal(e)}
 	if e=writePlan(p,out);e!=nil{t.Fatal(e)}
 	props,e:=os.ReadFile(filepath.Join(out,"agent.properties"));if e!=nil{t.Fatal(e)}
 	if string(props)!="plugin.springannotation.classname_match_regex=^(?:\\\\Qexample.UserService\\\\E)$\n"{t.Fatalf("properties: %s",props)}
@@ -147,8 +153,8 @@ func TestScanAndCLI(t *testing.T){
 	var out,stderr bytes.Buffer
 	args:=[]string{"--jar",jar,"--config",rules,"--output",dest}
 	if e=run(append(args,"--dry-run"),&out,&stderr);e!=nil{t.Fatal(e)}
-	if !strings.Contains(out.String(),"spring-annotation example.UserService#query(int.class)"){t.Fatal(out.String())}
+	if !strings.Contains(out.String(),"customize-enhance example.UserService#query(int.class)"){t.Fatal(out.String())}
 	if _,e=os.Stat(dest);!os.IsNotExist(e){t.Fatal("dry run wrote files")}
 	if e=run(args,&out,&stderr);e!=nil{t.Fatal(e)}
-	plugins,e:=os.ReadFile(filepath.Join(dest,"plugins.list"));if e!=nil||string(plugins)!="apm-spring-annotation-plugin\n"{t.Fatalf("%s %v",plugins,e)}
+	plugins,e:=os.ReadFile(filepath.Join(dest,"plugins.list"));if e!=nil||string(plugins)!="apm-customize-enhance-plugin\n"{t.Fatalf("%s %v",plugins,e)}
 }

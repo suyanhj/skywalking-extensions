@@ -11,7 +11,7 @@
 | ThreadPool Monitor Plugin | 独立开发 PR，待验收合入 |
 | Span Grouping | 暂缓 |
 
-生成器扫描业务 JAR、WAR 或 class 目录，将简化 YAML 转换为官方 Spring Annotation 与 Customize Enhance 插件配置。运行时无需 Go、JDK、Maven 或 Agent。
+生成器扫描业务 JAR、WAR 或 class 目录，将简化 YAML 转换为官方 Customize Enhance（默认）及兼容模式 Spring Annotation 插件配置。运行时无需 Go、JDK、Maven 或 Agent。
 
 ## 使用
 
