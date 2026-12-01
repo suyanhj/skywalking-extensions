@@ -56,6 +56,13 @@ if [[ -z "${SPRING_VERSION:-}" ]]; then
         # Check the shipped config, native env placeholders, empty lists, and JVM precedence.
         event_smoke=io.github.suyanhj.skywalking.event.EventConfigSmoke
         pool_smoke=io.github.suyanhj.skywalking.threadpool.PoolConfigSmoke
+        for detail in false true; do
+            mode=errors-safe
+            if [[ "$detail" == true ]]; then mode=errors-details; fi
+            SW_PLUGIN_SPRINGEVENT_LOG_EXCEPTION_DETAILS="$detail" timeout 60s java \
+                -Dskywalking.statuscheck.ignored_exceptions=java.lang.IllegalArgumentException \
+                "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" "$mode"
+        done
         pool_classpath="$agent/skywalking-agent.jar:$module/target/test-classes:$classpath"
         SW_PLUGIN_SPRINGEVENT_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" disabled
         SW_PLUGIN_SPRINGEVENT_ACTIVE=false SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH=false \
@@ -71,6 +78,7 @@ if [[ -z "${SPRING_VERSION:-}" ]]; then
         SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-no-dispatch
         SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-dispatch
         SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" disabled
+        SW_PLUGIN_SPRINGTHREADPOOL_COLLECT_WORKER_COUNTS=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" lightweight
         SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS=1 SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES='Selected-' \
             SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES='Selected-Skip-' \
             timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" filters

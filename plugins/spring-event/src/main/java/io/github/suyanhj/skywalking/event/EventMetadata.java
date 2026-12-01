@@ -10,6 +10,24 @@ import java.lang.reflect.Proxy;
 /** Resolve metadata only; never stringify or serialize event payloads. */
 final class EventMetadata {
     private static final String PAYLOAD_EVENT = "org.springframework.context.PayloadApplicationEvent";
+    private static final String TX_LISTENER = "org.springframework.transaction.event.TransactionalApplicationListener";
+    private static final ClassValue<Method> PAYLOAD_GETTER = new ClassValue<Method>() {
+        @Override protected Method computeValue(Class<?> type) {
+            Class<?> base = findClass(type, PAYLOAD_EVENT);
+            if (base == null) return null;
+            try {
+                return base.getMethod("getPayload");
+            } catch (ReflectiveOperationException | SecurityException ignored) {
+                return null;
+            }
+        }
+    };
+    private static final ClassValue<String> CLASS_NAMES = new ClassValue<String>() {
+        @Override protected String computeValue(Class<?> type) {
+            if (type.isArray()) return get(type.getComponentType()) + "[]";
+            return stableClassName(type);
+        }
+    };
 
     private EventMetadata() {
     }
@@ -18,18 +36,18 @@ final class EventMetadata {
         if (event == null) {
             return "unknown";
         }
-        Class<?> payloadEvent = findClass(event.getClass(), PAYLOAD_EVENT);
-        if (payloadEvent != null) {
+        Method getter = PAYLOAD_GETTER.get(event.getClass());
+        if (getter != null) {
             try {
-                Object payload = payloadEvent.getMethod("getPayload").invoke(event);
+                Object payload = getter.invoke(event);
                 if (payload != null) {
-                    return stableClassName(payload.getClass());
+                    return CLASS_NAMES.get(payload.getClass());
                 }
             } catch (ReflectiveOperationException | RuntimeException ignored) {
                 // Fall back to the event class without affecting dispatch.
             }
         }
-        return stableClassName(event.getClass());
+        return CLASS_NAMES.get(event.getClass());
     }
 
     private static final String LEGACY_TX = "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter";
@@ -58,8 +76,11 @@ final class EventMetadata {
                 target.getDeclaringClass().getName() + "#" + target.getName(), phase));
         } else if (args.length == 1 && args[0] != null
                 && findClass(instance.getClass(), PROGRAMMATIC_TX) != null) {
-            instance.setSkyWalkingDynamicField(new Metadata(
-                stableClassName(args[0].getClass()) + "#onApplicationEvent", null));
+            Class<?> target = args[0].getClass();
+            // Spring's forPayload factory wraps the Consumer in its own lambda.
+            String listener = target.isSynthetic() && target.getName().startsWith(TX_LISTENER + "$$Lambda")
+                ? "TransactionalApplicationListener#forPayload" : CLASS_NAMES.get(target) + "#onApplicationEvent";
+            instance.setSkyWalkingDynamicField(new Metadata(listener, null));
         }
     }
 
@@ -108,21 +129,23 @@ final class EventMetadata {
         if (metadata != null) return metadata.listener;
         // Missing constructor metadata (e.g. another plugin owns the dynamic field):
         // keep a safe framework identity instead of reading private internals.
-        return stableClassName(listener.getClass()) + "#onApplicationEvent";
+        return CLASS_NAMES.get(listener.getClass()) + "#onApplicationEvent";
     }
 
     static boolean transactional(Object listener) {
-        if (listener == null) return false;
-        for (Class<?> type = listener.getClass(); type != null; type = type.getSuperclass()) {
-            String name = type.getName();
-            if ("org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter".equals(name)
-                    || "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter".equals(name)
-                    || "org.springframework.transaction.event.TransactionalApplicationListenerAdapter".equals(name)) {
-                return true;
-            }
-        }
-        return false;
+        return listener != null && TRANSACTIONAL.get(listener.getClass());
     }
+
+    private static final ClassValue<Boolean> TRANSACTIONAL = new ClassValue<Boolean>() {
+        @Override protected Boolean computeValue(Class<?> listenerClass) {
+            for (Class<?> type = listenerClass; type != null; type = type.getSuperclass()) {
+                String name = type.getName();
+                if ("org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter".equals(name)
+                        || LEGACY_TX.equals(name) || PROGRAMMATIC_TX.equals(name)) return true;
+            }
+            return false;
+        }
+    };
 
     static String transactionPhase(Object listener) {
         Metadata metadata = metadata(listener);
@@ -131,7 +154,7 @@ final class EventMetadata {
             // The public interface is available from Spring 5.3. Programmatic
             // listeners may change their phase after construction.
             Class<?> contract = Class.forName(
-                "org.springframework.transaction.event.TransactionalApplicationListener",
+                TX_LISTENER,
                 false, listener.getClass().getClassLoader());
             if (contract.isInstance(listener)) {
                 Object phase = contract.getMethod("getTransactionPhase").invoke(listener);

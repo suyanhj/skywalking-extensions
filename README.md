@@ -60,16 +60,20 @@ bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
 | SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | 事务事件总开关 |
 | SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH | false | 事务同步注册尝试 Span |
 | SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE | false | 仅追踪已有 Agent 上下文，默认保留独立事件 |
+| SW_PLUGIN_SPRINGEVENT_LOG_EXCEPTION_DETAILS | false | 开启后将业务异常消息与堆栈写入事件 Span。默认仅记录异常类型，错误状态遵循 Agent 忽略规则 |
 | SW_PLUGIN_SPRINGEVENT_INCLUDE_PACKAGES | 空 | 包含事件类型前缀 |
 | SW_PLUGIN_SPRINGEVENT_EXCLUDE_PACKAGES | org.springframework. | 排除事件类型前缀 |
 | SW_PLUGIN_SPRINGEVENT_LISTENER_INCLUDE_PACKAGES | 空 | 包含解析后的监听器类前缀 |
 | SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES | org.springframework. | 排除解析后的监听器类前缀 |
 | SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE | true | 只读线程池监控开关 |
+| SW_PLUGIN_SPRINGTHREADPOOL_COLLECT_WORKER_COUNTS | true | 采集 active_size、task_count、completed_task_count。大线程池可关闭这三项以减少持锁遍历 |
 | SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS | 32 | 每个插件类加载器生命周期名称上限，限制为 0～128 |
 | SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES | 空 | 包含原始线程名称前缀 |
 | SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES | 空 | 排除原始线程名称前缀 |
 
-前缀列表以逗号分隔，排除优先；空包含表示全部，空排除表示不排除。监听器过滤与事件类型过滤独立，适用于事务回调，仅抑制扩展 Span，不影响业务执行或官方线程池包装。未解析出业务身份的框架适配器可能被默认排除，清空监听器排除项可检查此类事件。官方 Meter 总限制仍生效，每个线程池注册九个 Gauge。模板不覆盖采样、OAP 地址或官方 Meter 配置。无需追加模板也可用 `-Dskywalking.<config-key>=<value>`；环境变量别名需要模板占位符。优先级为 Agent options > JVM 属性 > 配置文件（含占位符）。
+前缀列表以逗号分隔，排除优先；空包含表示全部，空排除表示不排除。监听器过滤与事件类型过滤独立，适用于事务回调，仅抑制扩展 Span，不影响业务执行或官方线程池包装。未解析出业务身份的框架适配器可能被默认排除，清空监听器排除项可检查此类事件。官方 Meter 总限制仍生效，每个线程池默认注册九个 Gauge，关闭工作线程计数后注册六个。模板不覆盖采样、OAP 地址或官方 Meter 配置。无需追加模板也可用 `-Dskywalking.<config-key>=<value>`；环境变量别名需要模板占位符。优先级为 Agent options > JVM 属性 > 配置文件（含占位符）。
+
+数组事件按元素类型的包名前缀过滤，名称保留数组维度。Spring 5.3+ 的事务监听器工厂使用稳定名称 `TransactionalApplicationListener#forPayload`，监听器前缀作用于此名称，事件类型保存在 `event.type`。
 
 事件插件不独立传播异步上下文，也不保证事件 Span 包含 @Async 方法实际业务执行耗时。
 

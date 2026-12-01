@@ -56,6 +56,7 @@ public final class AgentSmoke {
         async();
         failure();
         transactional();
+        transactionalPayloadFactory();
         annotatedNested();
         annotatedAsync();
         filterFrameworkEvents();
@@ -224,6 +225,39 @@ public final class AgentSmoke {
                 ContextManager.stopSpan();
             }
             check(!ContextManager.isActive(), "transaction callback context leaked");
+        }
+    }
+
+    private static void transactionalPayloadFactory() throws Exception {
+        Class<?> contract;
+        try {
+            contract = Class.forName("org.springframework.transaction.event.TransactionalApplicationListener");
+        } catch (ClassNotFoundException beforeSpring53) {
+            return;
+        }
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.Consumer<String> consumer = value -> {
+            verifyTag("event.listener", "TransactionalApplicationListener#forPayload");
+            verifyTag("event.transaction_phase", "AFTER_COMMIT");
+            check("SpringEvent/transactional/process/TransactionalApplicationListener#forPayload"
+                .equals(ContextManager.activeSpan().getOperationName()), "missing factory callback span");
+            calls.incrementAndGet();
+        };
+        ApplicationListener<?> listener = (ApplicationListener<?>) contract
+            .getMethod("forPayload", java.util.function.Consumer.class).invoke(null, consumer);
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        bus.addApplicationListener(listener);
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            bus.multicastEvent(new org.springframework.context.PayloadApplicationEvent<>(bus, "test"));
+            check(calls.get() == 0, "early factory callback");
+            TransactionSynchronizationUtils.invokeAfterCompletion(TransactionSynchronizationManager.getSynchronizations(),
+                TransactionSynchronization.STATUS_COMMITTED);
+            check(calls.get() == 1, "factory callback count");
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+            TransactionSynchronizationManager.setActualTransactionActive(false);
         }
     }
 

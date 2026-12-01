@@ -19,7 +19,7 @@
 
 ## 2. ThreadPool Monitor 插件
 
-V1 只读监控 Spring ThreadPoolTaskExecutor，仅增强成功的 initializeExecutor，使用原生 thread_pool Gauge 及 pool_name、metric_type。不增强 JDK、不包装任务、不修改 TaskDecorator、不产生额外 Span、不拦截拒绝、不新增 MAL。处理重复初始化，弱引用和有界标签，保持原有官方传播及业务 MDC/拒绝行为。详见[线程池监控](threadpool-monitor.md)。
+V1 只读监控 Spring ThreadPoolTaskExecutor，在 createQueue 时记录标准队列的容量，在 initializeExecutor 成功后注册指标，使用原生 thread_pool Gauge 及 pool_name、metric_type。不增强 JDK、不包装任务、不修改 TaskDecorator、不产生额外 Span、不拦截拒绝、不新增 MAL。处理重复初始化，弱引用和有界标签，保持原有官方传播及业务 MDC/拒绝行为。详见[线程池监控](threadpool-monitor.md)。
 
 验收：真实 Agent 测试验证原生 Gauge、重复初始化、饱和、原任务装饰器、CallerRunsPolicy 与链路传播。
 

@@ -4,6 +4,8 @@ package io.github.suyanhj.skywalking.threadpool;
 import java.lang.ref.WeakReference;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.function.ToDoubleFunction;
 import org.apache.skywalking.apm.agent.core.meter.MeterFactory;
@@ -17,8 +19,18 @@ final class PoolMetrics {
     private static boolean limitWarned;
     private volatile WeakReference<ThreadPoolExecutor> executor = new WeakReference<>(null);
     private WeakReference<Object> owner = new WeakReference<>(null);
+    private volatile QueueCapacity queueCapacity;
 
-    static synchronized void observe(String prefix, Object pool, ThreadPoolExecutor actual) {
+    // Created by Spring's base createQueue(int). Subclasses may replace the queue.
+    static final class QueueCapacity extends WeakReference<BlockingQueue<?>> {
+        final int value;
+        QueueCapacity(BlockingQueue<?> queue, int requested) {
+            super(queue);
+            value = requested == Integer.MAX_VALUE ? -1 : Math.max(0, requested);
+        }
+    }
+
+    static synchronized void observe(String prefix, Object pool, ThreadPoolExecutor actual, QueueCapacity capacity) {
         if (prefix == null || prefix.trim().isEmpty() || prefix.length() > 120 || !PoolPluginConfig.accepts(prefix)) {
             return;
         }
@@ -36,6 +48,7 @@ final class PoolMetrics {
             metrics = new PoolMetrics();
             metrics.owner = new WeakReference<>(pool);
             metrics.executor = new WeakReference<>(actual);
+            metrics.queueCapacity = capacity;
             POOLS.put(name, metrics);
             metrics.register(name);
             return;
@@ -49,21 +62,25 @@ final class PoolMetrics {
         // Spring may initialize the same owner repeatedly; keep the same meter suppliers.
         metrics.owner = new WeakReference<>(pool);
         metrics.executor = new WeakReference<>(actual);
+        metrics.queueCapacity = capacity;
     }
 
     private void register(String name) {
-        gauge(name, "active_size", ThreadPoolExecutor::getActiveCount);
+        if (PoolPluginConfig.Plugin.Springthreadpool.COLLECT_WORKER_COUNTS) {
+            gauge(name, "active_size", ThreadPoolExecutor::getActiveCount);
+            gauge(name, "task_count", ThreadPoolExecutor::getTaskCount);
+            gauge(name, "completed_task_count", ThreadPoolExecutor::getCompletedTaskCount);
+        }
         gauge(name, "core_pool_size", ThreadPoolExecutor::getCorePoolSize);
         gauge(name, "max_pool_size", ThreadPoolExecutor::getMaximumPoolSize);
         gauge(name, "pool_size", ThreadPoolExecutor::getPoolSize);
         gauge(name, "largest_pool_size", ThreadPoolExecutor::getLargestPoolSize);
         gauge(name, "queue_size", p -> p.getQueue().size());
-        gauge(name, "task_count", ThreadPoolExecutor::getTaskCount);
-        gauge(name, "completed_task_count", ThreadPoolExecutor::getCompletedTaskCount);
         gauge(name, "queue_capacity", p -> {
-            int remaining = p.getQueue().remainingCapacity();
-            long capacity = (long) remaining + p.getQueue().size();
-            return capacity >= Integer.MAX_VALUE ? -1 : capacity;
+            BlockingQueue<?> queue = p.getQueue();
+            if (queue instanceof SynchronousQueue) return 0;
+            QueueCapacity capacity = queueCapacity;
+            return capacity != null && capacity.get() == queue ? capacity.value : -1;
         });
     }
 

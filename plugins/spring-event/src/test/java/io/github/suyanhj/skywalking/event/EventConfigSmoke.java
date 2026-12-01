@@ -3,6 +3,8 @@ package io.github.suyanhj.skywalking.event;
 
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.skywalking.apm.agent.core.context.ContextManager;
+import org.apache.skywalking.apm.agent.core.context.trace.AbstractTracingSpan;
+import org.apache.skywalking.apm.network.language.agent.v3.SpanObject;
 import org.springframework.context.ApplicationEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.SimpleApplicationEventMulticaster;
@@ -28,6 +30,12 @@ public final class EventConfigSmoke {
 
     public static void main(String[] args) {
         String mode = args[0];
+        if (mode.startsWith("errors-")) {
+            boolean details = mode.equals("errors-details");
+            checkError(new IllegalArgumentException("synthetic-private-value"), false, details);
+            checkError(new IllegalStateException("synthetic-private-value"), true, details);
+            System.exit(0);
+        }
         if ("active-only".equals(mode) || "standalone".equals(mode)) {
             activeOnly("active-only".equals(mode));
             System.exit(0);
@@ -64,6 +72,40 @@ public final class EventConfigSmoke {
         if (ContextManager.isActive()) throw new AssertionError("context leaked");
         System.out.println("Event config " + mode + " passed");
         System.exit(0);
+    }
+
+    private static void checkError(RuntimeException failure, boolean expectedError, boolean details) {
+        AtomicReference<AbstractTracingSpan> publish = new AtomicReference<>();
+        AtomicReference<AbstractTracingSpan> listener = new AtomicReference<>();
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster() {
+            @Override protected void invokeListener(ApplicationListener<?> target, ApplicationEvent event) {
+                publish.set((AbstractTracingSpan) ContextManager.activeSpan());
+                super.invokeListener(target, event);
+            }
+        };
+        bus.addApplicationListener((ApplicationListener<AllowedEvent>) event -> {
+            listener.set((AbstractTracingSpan) ContextManager.activeSpan());
+            throw failure;
+        });
+        ContextManager.createLocalSpan("config/errors");
+        try {
+            bus.multicastEvent(new AllowedEvent());
+            throw new AssertionError("listener exception missing");
+        } catch (RuntimeException actual) {
+            if (actual != failure) throw actual;
+            if (listener.get() == publish.get()) throw new AssertionError("listener span missing");
+            for (AbstractTracingSpan span : new AbstractTracingSpan[]{publish.get(), listener.get()}) {
+                SpanObject.Builder data = span.transform();
+                if (data.getIsError() != expectedError) throw new AssertionError("incorrect error status");
+                if (details != data.toString().contains(failure.getMessage())) throw new AssertionError("error details");
+                if (!details && (data.getLogsCount() != 0 || data.getTagsList().stream().noneMatch(
+                        tag -> tag.getKey().equals("error.kind") && tag.getValue().equals(failure.getClass().getName())))) {
+                    throw new AssertionError("expected only the exception type");
+                }
+            }
+        } finally {
+            ContextManager.stopSpan();
+        }
     }
 
     private static void activeOnly(boolean onlyActive) {

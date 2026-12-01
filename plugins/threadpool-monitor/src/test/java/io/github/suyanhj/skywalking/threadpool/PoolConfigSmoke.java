@@ -20,7 +20,7 @@ public final class PoolConfigSmoke {
                 pools[i].initialize();
             }
             for (int i = 0; i < names.length; i++) {
-                int expected = enabled && i == 2 ? 9 : 0;
+                int expected = "lightweight".equals(args[0]) ? 6 : enabled && i == 2 ? 9 : 0;
                 int actual = count(names[i]);
                 if (actual != expected) throw new AssertionError(names[i] + ": " + actual + " != " + expected);
             }
