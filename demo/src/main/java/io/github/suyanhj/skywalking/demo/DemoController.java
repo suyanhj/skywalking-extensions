@@ -45,7 +45,8 @@ public class DemoController {
             "POST /demo/events/payload?async=false&condition=true",
             "POST /demo/events/payload?async=true&condition=true",
             "POST /demo/threadpool/load?tasks=10&millis=500", "GET /demo/threadpool/status",
-            "POST /demo/spans/repeat?count=100&error=false", "GET /demo/business"
+            "POST /demo/spans/repeat?count=100&error=false", "GET /demo/business?count=3",
+            "GET /demo/business/stock?count=3"
         });
         return result;
     }
@@ -163,10 +164,25 @@ public class DemoController {
     }
 
     @GetMapping("/business")
-    public Map<String, Object> business() {
+    public Map<String, Object> business(@RequestParam(defaultValue = "3") int count) {
+        if (count < 1 || count > 10) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "count 1-10");
+        }
         Map<String, Object> result = result();
         result.put("entrySpanId", TraceContext.spanId());
-        result.putAll(business.execute(3));
+        result.putAll(business.execute(count));
+        return result;
+    }
+
+    // Real loopback HTTP request from DemoBusinessFlow, not a direct Java call.
+    @GetMapping("/business/stock")
+    public Map<String, Object> stock(@RequestParam(defaultValue = "3") int count) throws InterruptedException {
+        if (count < 1 || count > 10) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "count 1-10");
+        }
+        Thread.sleep(80);
+        Map<String, Object> result = result();
+        result.put("available", 100 - count);
         return result;
     }
 

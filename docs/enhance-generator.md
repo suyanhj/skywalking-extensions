@@ -122,4 +122,4 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-示例覆盖 Spring Service、静态 Helper 和普通实例方法 DemoBusinessProbe.describe。Demo 规则仅对该合成实例方法显式启用参数/返回值 Tag。CI 复用现有冒烟流程，检查 Dry Run 不写文件、生成签名、真实 Agent 完成的 Segment（固定 Span 名、父子关系、无重复 Span、Long/String/boolean/返回值 Tag），并调用 HTTP 接口，断言 value=18、description=synthetic:3:2:true:2 及入口、Service、两种 calculate 重载的四个独立非负 Span ID。完整 OAP 入库和界面展示仍须手动验证。
+示例覆盖 Spring Service、静态 Helper 和普通实例方法 DemoBusinessProbe.describe。Demo 规则仅对该合成实例方法显式启用参数/返回值 Tag。CI 复用现有冒烟流程，检查 Dry Run 不写文件、生成签名、真实 Agent 完成的 Segment（固定 Span 名、父子关系、无重复 Span、Long/String/boolean/返回值 Tag），并调用 HTTP 接口，断言 value=18、description=synthetic:3:2:true:2 及入口、Service、两种 calculate 重载的四个独立非负 Span ID。另外通过 DemoBusinessFlow 的 XML 规则观察同类方法嵌套、真实本机 HTTP 请求和线程池异步结算；默认 count=3 时 order.total=270、available=97、settlement.reference=DEMO-270，CI 对比 HTTP 与异步分支的 Trace ID。完整 OAP 入库和界面展示仍须手动验证。

@@ -50,7 +50,7 @@ DEMO_ENHANCE=true bash scripts/start.sh
 curl http://127.0.0.1:18080/demo/business
 ```
 
-开启增强时，start.sh 将生成的 agent.properties 合并到 demo/target/agent/config/agent.config，已存在的同名生成属性替换、缺失属性追加，不重复写键；不再通过 JVM -D 传入生成属性。每次启动重新复制 Agent，原始 SW_AGENT_HOME 不变。也可独立运行 `bash scripts/generate-enhance.sh` 或加 --dry-run 预览。独立生成仅需业务 JAR 和生成器，不准备 Agent，也不读取 Event 插件开关。config/enhance.yml 示例使用两种官方插件，不需业务方法加 Trace 注解。/demo/business 返回 value=18 和 description=synthetic:3:2:true:2；在 OAP 核对 Demo/business/describe 实例方法 Span 的 demo.count、demo.label、demo.active、demo.result 四个合成 Tag（示例显式启用采集）。CI 直接读取真实 Agent 完成的 Segment 验证 Tag 及父子关系，不依赖 OAP。详见[生成器指南](../docs/enhance-generator.md)。
+开启增强时，start.sh 将生成的 agent.properties 合并到 demo/target/agent/config/agent.config，已存在的同名生成属性替换、缺失属性追加，不重复写键；不再通过 JVM -D 传入生成属性。每次启动重新复制 Agent，原始 SW_AGENT_HOME 不变。也可独立运行 `bash scripts/generate-enhance.sh` 或加 --dry-run 预览。独立生成仅需业务 JAR 和生成器，不准备 Agent，也不读取 Event 插件开关。config/enhance.yml 示例使用两种官方插件，不需业务方法加 Trace 注解。/demo/business?count=3 返回 value=18、description=synthetic:3:2:true:2 及 order（total=270、available=97、settlement.reference=DEMO-270）。count 支持 1～10，默认 3。DemoBusinessFlow 通过 XML 精确匹配 process、validate、calculateTotal/discount、queryStock、settle/receipt，包含同类嵌套调用、RestTemplate 真实请求本机 /demo/business/stock（固定约 80ms，使用当前 HTTP 端口）、DemoWorker 线程池异步结算（receipt 固定约 30ms）。无需外网或额外服务。对比 order.remoteTraceId、order.settlement.traceId 与入口 traceId，观察 HTTP Exit/Entry 与异步跨 Segment 的引用。不同 Segment 内的 Span ID 可以重复；未启用生成增强时原生 HTTP 与线程池追踪仍可能存在。在 OAP 核对 Demo/business/describe 实例方法 Span 的 demo.count、demo.label、demo.active、demo.result 四个合成 Tag（示例显式启用采集）。CI 直接读取真实 Agent 完成的 Segment 验证 Tag 及父子关系，不依赖 OAP。详见[生成器指南](../docs/enhance-generator.md)。
 
 ## OAP 应用日志
 

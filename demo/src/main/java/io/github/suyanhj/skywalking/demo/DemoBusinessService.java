@@ -8,6 +8,12 @@ import org.springframework.stereotype.Service;
 
 @Service
 public class DemoBusinessService {
+    private final DemoBusinessFlow flow;
+
+    public DemoBusinessService(DemoBusinessFlow flow) {
+        this.flow = flow;
+    }
+
     public Map<String, Object> execute(int count) {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("serviceSpanId", TraceContext.spanId());
@@ -18,6 +24,7 @@ public class DemoBusinessService {
         result.put("longSpanId", second[1]);
         result.put("description", new DemoBusinessProbe().describe((long) count, "synthetic",
             java.util.Arrays.asList("a", "b"), true, 1, 2));
+        result.put("order", flow.process(count));
         return result;
     }
 }

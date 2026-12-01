@@ -82,6 +82,13 @@ assert business["value"] == 18, business
 assert business["description"] == "synthetic:3:2:true:2", business
 ids = [business[key] for key in ("entrySpanId", "serviceSpanId", "intSpanId", "longSpanId")]
 assert min(ids) >= 0 and len(set(ids)) == 4, business
+order = business["order"]
+assert order["total"] == 270 and order["available"] == 97, business
+assert order["remoteTraceId"] == business["traceId"], business
+settlement = order["settlement"]
+assert settlement["payable"] == 270 and settlement["reference"] == "DEMO-270", business
+assert settlement["thread"].startswith("DemoWorker-"), business
+assert settlement["traceId"] == business["traceId"] and settlement["spanId"] >= 0, business
 print("Demo HTTP smoke test passed")
 PY
 then
