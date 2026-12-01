@@ -41,7 +41,7 @@ To compare with/without extensions, use a matching Agent directly with the built
 
 ## Generated business tracing
 
-Run `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs, then `curl http://127.0.0.1:18080/demo/business`. Rules in `config/enhance.yml` exercise both official plugins without adding Trace annotations to the business methods. See [generator guide](../docs/enhance-generator.md).
+Run `DEMO_ENHANCE=true bash scripts/start.sh` after building all four JARs, then `curl http://127.0.0.1:18080/demo/business`. Run `bash scripts/generate-enhance.sh` to generate Demo rules independently, or add `--dry-run` to preview. Rules in `config/enhance.yml` exercise both official plugins without adding Trace annotations to the business methods. See [generator guide](../docs/enhance-generator.md).
 
 ## Application logs in OAP
 

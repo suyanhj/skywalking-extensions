@@ -2,12 +2,16 @@
 
 A Java 8-compatible offline rule compiler for the two official optional plugins. No custom runtime instrumentation. Agent 9.6.0 syntax is the initial baseline; verify new releases with actual-Agent CI.
 
-Build: `bash scripts/build.sh -pl tools/enhance-generator`. Generate or preview:
+Build: `bash scripts/build.sh -pl tools/enhance-generator`. Generate or preview (build the Demo JAR too for default inputs):
 
 ```bash
+bash scripts/generate-enhance.sh             # default Demo rules and output
+bash scripts/generate-enhance.sh --dry-run   # preview default Demo rules
 bash scripts/generate-enhance.sh --jar /app/business.jar --config config/enhance.yml --dry-run
 bash scripts/generate-enhance.sh --jar /app/business.jar --config config/enhance.yml --output /app/generated
 ```
+
+Omitted options default independently to demo/target/extension-demo.jar (unless any --jar or --classes is supplied), config/enhance.yml and demo/target/enhance, relative to the repository root. Explicit paths are relative to the caller's working directory. --dry-run never writes files. For production provide your own inputs, configuration and output directory. --help works before building.
 
 Output: customize_enhance.xml, agent.properties (Java Properties escaping), and plugins.list. Review files and enable only the listed official optional JARs. Merge properties with deployment configuration without duplicate keys, or use equivalent JVM properties. Do not deploy an empty Spring Annotation regex: it matches all supported annotated classes. Demo uses a disposable Agent copy, refuses existing installed enhancement plugins, and passes generated properties using JVM -D. The CLI does not modify the Agent. Regenerate after application/rule changes and restart. Do not share output paths across deployments.
 
