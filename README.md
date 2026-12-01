@@ -1,36 +1,40 @@
 # SkyWalking Extensions
 
-Independent extensions for Apache SkyWalking, focused on asynchronous business tracing, executor observability and large trace readability.
+独立 Apache SkyWalking 扩展与离线配置工具，不属于官方发行版。
 
-**Status: planning only. No implementation yet.**
+## 当前主分支
 
-| Module | Purpose |
+| 模块 | 状态 |
 | --- | --- |
-| Spring Event Plugin | Trace Spring application events and listeners, including asynchronous and nested events. |
-| ThreadPool Monitor Plugin | Monitor executor state, queue delay, execution time and rejection. |
-| Span Grouping | Collapse repeated sibling spans without changing the original trace. |
+| Enhance Generator | 已实现，独立 Go 命令行工具 |
+| Spring Event Plugin | 独立开发 PR，待验收合入 |
+| ThreadPool Monitor Plugin | 独立开发 PR，待验收合入 |
+| Span Grouping | 暂缓 |
 
-See [design and acceptance criteria](docs/design.md).
+生成器扫描业务 JAR、WAR 或 class 目录，将简化 YAML 转换为官方 Spring Annotation 与 Customize Enhance 插件配置。运行时无需 Go、JDK、Maven 或 Agent。
 
-## Compatibility targets
+## 使用
 
-Java 8+, Spring Framework 5 / Spring Boot 2, Java Agent 9.6.0 initially; OAP 10.4.0 and 11.1.0 with Elasticsearch or BanyanDB. Newer versions and Horizon integration require validation. These are targets, not verified compatibility claims.
+从 [GitHub Actions](https://github.com/suyanhj/skywalking-extensions/actions) 或 [Releases](https://github.com/suyanhj/skywalking-extensions/releases) 下载对应平台二进制，复制 `config/enhance.example.yml` 修改规则。
 
-## Planned layout
-
-```text
-plugins/spring-event/       # Maven module
-plugins/threadpool-monitor/ # Maven module
-ui/span-grouping/           # UI / trace analysis
-config/                     # Optional agent, MAL and UI config
-examples/                   # Minimal reproducible applications
-docs/                       # Design and usage
+```bash
+chmod +x enhance-generator-linux-amd64
+./enhance-generator-linux-amd64 --jar business.jar --config enhance.yml --dry-run
+./enhance-generator-linux-amd64 --jar business.jar --config enhance.yml --output generated
 ```
 
-Create build files, directories and CI only when needed. No empty scaffolding.
+从源码构建（仅需要 Go 1.23+）：
 
-## Principles
+```bash
+bash scripts/build-generator.sh
+```
 
-Independent modules, minimal dependencies, no application source changes, no Agent/OAP core changes without explicit justification. Preserve trace semantics and protect application stability. This project is not an official Apache SkyWalking distribution.
+生成器输出 customize_enhance.xml、agent.properties 和 plugins.list。详见[生成器指南](docs/enhance-generator.md)。
 
-Intended license: Apache-2.0; add the license before implementation.
+## 自动构建与发布
+
+普通 CI 上传五平台生成器二进制及校验文件。推送 `generator-v*` 标签发布独立工具；两插件合入后，推送 `v*` 标签自动完成完整项目构建、验证及统一 Release。详见[发布指南](docs/release.md)。
+
+## 设计
+
+部署环境固定，保持模块独立，不修改业务代码，不扩展官方插件运行时能力。见[设计说明](docs/design.md)。许可证 Apache-2.0。

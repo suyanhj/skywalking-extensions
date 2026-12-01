@@ -1,0 +1,24 @@
+# Demo 启动时还需设置 enhance: true 才使用本规则。
+# 生产环境请缩小包范围，启用前先通过 --dry-run 审核匹配结果。
+enabled: true
+mode: auto
+include_dependencies: false
+max_classes: 200
+max_methods: 1000
+# 仅 Demo 的合成数据验证；生成器默认 false，实际业务按需显式启用。
+capture_values: true
+rules:
+  - packages: io.github.suyanhj.skywalking.demo
+    classes: DemoBusinessService
+  - classes: io.github.suyanhj.skywalking.demo.DemoBusinessHelper
+    methods:
+      - calculate
+      - "format(string)"
+  - classes: io.github.suyanhj.skywalking.demo.DemoBusinessProbe
+    methods: "describe(Long, string, List<String>, boolean, int...)"
+    operation_name: "Demo/business/describe"
+    tags:
+      demo.count: "arg[0]"
+      demo.label: "arg[1]"
+      demo.active: "arg[3]"
+      demo.result: "returnedObj"

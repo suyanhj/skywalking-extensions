@@ -1,0 +1,16 @@
+# 修改为自己的业务包、类及方法；不需要 Agent 配置。
+enabled: true
+mode: auto
+include_dependencies: false
+max_classes: 200
+max_methods: 1000
+capture_values: false
+rules:
+  - packages: com.example.service
+    classes: "*Service"
+    exclude:
+      methods: ["get*", "set*"]
+  - classes: com.example.util.OrderHelper
+    methods:
+      - "calculate(int)"
+      - "batch(List<String>)"
