@@ -1,0 +1,14 @@
+# Safe defaults: opt in before generating any enhancements.
+enabled: false
+mode: auto
+include_dependencies: false
+max_classes: 200
+max_methods: 1000
+capture_values: false
+rules:
+  - packages: io.github.suyanhj.skywalking.demo
+    classes: DemoBusinessService
+  - classes: io.github.suyanhj.skywalking.demo.DemoBusinessHelper
+    methods:
+      - calculate
+      - "format(string)"
