@@ -4,6 +4,14 @@ on:
   push:
     branches: [main]
     tags: ['v*', 'generator-v*']
+    paths:
+      - 'tools/enhance-generator/**'
+      - 'plugins/**'
+      - 'demo/**'
+      - 'scripts/**'
+      - 'config/**'
+      - 'pom.xml'
+      - '.github/workflows/agent-plugins.yml'
   workflow_dispatch:
     inputs:
       agent_version:
@@ -179,7 +187,10 @@ jobs:
 
   release:
     needs: [generator, build, framework-compatibility]
-    if: ${{ always() && github.ref_type == 'tag' && needs.generator.result == 'success' && (startsWith(github.ref_name, 'generator-v') || (startsWith(github.ref_name, 'v') && needs.build.result == 'success' && needs.framework-compatibility.result == 'success')) }}
+    if: ${{ always() && github.event_name == 'push' && needs.generator.result == 'success' &&
+      ((github.ref == 'refs/heads/main' && (needs.generator.outputs.java == 'false' || needs.build.result == 'success')) ||
+      (github.ref_type == 'tag' && (startsWith(github.ref_name, 'generator-v') ||
+      (startsWith(github.ref_name, 'v') && needs.build.result == 'success' && needs.framework-compatibility.result == 'success')))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -197,16 +208,18 @@ jobs:
           name: enhance-generator
           path: release
       - name: Download verified plugin artifacts
-        if: startsWith(github.ref_name, 'v')
+        if: needs.generator.outputs.java == 'true'
         uses: actions/download-artifact@v4
         with:
           pattern: extension-plugins-agent-*
           path: artifacts
           merge-multiple: true
       - name: Prepare release assets
+        env:
+          INCLUDE_PLUGINS: ${{ needs.generator.outputs.java }}
         run: |
           (cd release && sha256sum -c SHA256SUMS)
-          if [[ "$GITHUB_REF_NAME" == v* ]]; then
+          if [[ "$INCLUDE_PLUGINS" == true ]]; then
             for plugin in spring-event threadpool-monitor; do
               mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*.jar")
               [[ ${#jars[@]} -eq 1 ]]
@@ -217,4 +230,10 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            tag="main-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:12}"
+            gh release create "$tag" release/* --target "$GITHUB_SHA" --prerelease --latest=false --generate-notes --title "$tag"
+          else
+            gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+          fi
