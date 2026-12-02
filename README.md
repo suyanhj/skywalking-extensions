@@ -56,9 +56,9 @@ bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
 
 | 环境变量 | 默认值 | 用途 |
 | --- | --- | --- |
-| SW_PLUGIN_SPRINGEVENT_ACTIVE | true | 事件插件总开关 |
-| SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH | true | 发布分发 Span |
-| SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER | true | 普通监听器 Span |
+| SW_PLUGIN_SPRINGEVENT_ACTIVE | true | 事件插件总开关，false 时不安装事件方法和构造器拦截 |
+| SW_PLUGIN_SPRINGEVENT_TRACE_PUBLISH | true | 发布分发 Span；false 不增强 multicastEvent |
+| SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER | true | 普通监听器 Span；与事务注册追踪均关闭时不增强 doInvokeListener |
 | SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL | true | 事务事件总开关 |
 | SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH | false | 事务同步注册尝试 Span |
 | SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE | false | 仅追踪已有 Agent 上下文，默认保留独立事件 |
@@ -78,6 +78,8 @@ bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
 数组事件按元素类型的包名前缀过滤，名称保留数组维度。Spring 5.3+ 的事务监听器工厂使用稳定名称 `TransactionalApplicationListener#forPayload`，监听器前缀作用于此名称，事件类型保存在 `event.type`。
 
 事件插件不独立传播异步上下文，也不保证事件 Span 包含 @Async 方法实际业务执行耗时。
+
+性能优先部署可只启用发布追踪：保持 active / trace_publish=true，并设置 trace_listener=false、trace_transactional=false。这样不增强监听器分发、事务回调和适配器构造方法；若仍需少数业务方法耗时，可结合生成器和官方 Customize Enhance 精确匹配。所有开关重启生效，保留原有插件定义名称及默认值。启用事务回调时，继承自普通适配器的 processEvent 仍可能在普通注解监听器上进入拦截器；不需要事务追踪时应关闭该开关。
 
 ## 手动测试 Demo
 

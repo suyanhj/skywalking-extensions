@@ -26,21 +26,21 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
         if (transactional && !EventPluginConfig.Plugin.Springevent.TRACE_TRANSACTIONAL) return;
         if (transactional && !transactionCallback && !EventPluginConfig.Plugin.Springevent.TRACE_TRANSACTIONAL_DISPATCH) return;
         if (!dispatch && !transactional && !EventPluginConfig.Plugin.Springevent.TRACE_LISTENER) return;
-        String event = EventMetadata.eventType(args[dispatch || transactionCallback ? 0 : 1]);
-        if (!EventPluginConfig.accepts(event)) return;
-        String listener = listenerObject == null ? null : EventMetadata.listener(listenerObject);
-        if (listener != null && !EventPluginConfig.acceptsListener(listener)) return;
-        String operation = dispatch ? "SpringEvent/publish/" + event
-            : transactionCallback ? "SpringEvent/transactional/process/" + listener
-            : transactional ? "SpringEvent/transactional/dispatch/" + listener
-            : "SpringEvent/listener/" + listener;
+        EventMetadata.Metadata listener = listenerObject == null ? null : EventMetadata.listenerMetadata(listenerObject);
+        if (listener != null && !listener.accepted) return;
+        EventMetadata.EventType event = EventMetadata.event(args[dispatch || transactionCallback ? 0 : 1]);
+        if (!event.accepted) return;
+        String operation = dispatch ? event.operation
+            : transactionCallback ? listener.transactionProcessOperation
+            : transactional ? listener.transactionDispatchOperation
+            : listener.listenerOperation;
         AbstractSpan span = ContextManager.createLocalSpan(operation);
         // Per-invocation state: nested and concurrent callbacks cannot overwrite each other.
         context.setContext(span);
         span.setComponent(transactional ? ComponentsDefine.SPRING_TX : ComponentsDefine.SPRING_ANNOTATION);
-        span.tag("event.type", event);
+        span.tag("event.type", event.name);
         if (listener != null) {
-            span.tag("event.listener", listener);
+            span.tag("event.listener", listener.listener);
         }
         if (transactional) {
             span.tag("event.transaction_phase", EventMetadata.transactionPhase(listenerObject));

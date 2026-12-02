@@ -26,6 +26,25 @@ public final class EventPluginConfig {
     private EventPluginConfig() {
     }
 
+    // These switches are startup-only. AgentClassLoader initializes @PluginConfig
+    // for both enhancement definitions and application-side interceptors.
+    static boolean publishEnabled() {
+        return Plugin.Springevent.ACTIVE && Plugin.Springevent.TRACE_PUBLISH;
+    }
+
+    static boolean transactionalEnabled() {
+        return Plugin.Springevent.ACTIVE && Plugin.Springevent.TRACE_TRANSACTIONAL;
+    }
+
+    static boolean dispatchEnabled() {
+        return Plugin.Springevent.ACTIVE && (Plugin.Springevent.TRACE_LISTENER
+            || (Plugin.Springevent.TRACE_TRANSACTIONAL && Plugin.Springevent.TRACE_TRANSACTIONAL_DISPATCH));
+    }
+
+    static boolean metadataEnabled() {
+        return dispatchEnabled() || transactionalEnabled();
+    }
+
     static boolean accepts(String eventType) {
         return accepts(eventType, Filters.INCLUDE, Filters.EXCLUDE);
     }

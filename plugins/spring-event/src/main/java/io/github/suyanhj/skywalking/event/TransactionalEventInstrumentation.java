@@ -28,6 +28,7 @@ public class TransactionalEventInstrumentation extends ClassInstanceMethodsEnhan
 
     @Override
     public InstanceMethodsInterceptV2Point[] getInstanceMethodsInterceptV2Points() {
+        if (!EventPluginConfig.transactionalEnabled()) return null;
         return new InstanceMethodsInterceptV2Point[] {
             point(named("processEvent").and(takesArguments(1))
                 .and(takesArgumentWithType(0, "org.springframework.context.ApplicationEvent")))

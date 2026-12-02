@@ -23,6 +23,7 @@ public class ListenerMetadataInstrumentation extends ClassInstanceMethodsEnhance
 
     @Override
     public ConstructorInterceptPoint[] getConstructorsInterceptPoints() {
+        if (!EventPluginConfig.metadataEnabled()) return null;
         return new ConstructorInterceptPoint[] {
             new ConstructorInterceptPoint() {
                 @Override

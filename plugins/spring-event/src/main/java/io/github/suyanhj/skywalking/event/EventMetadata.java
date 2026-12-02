@@ -6,22 +6,11 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.EnhancedInstance;
 import java.lang.reflect.Proxy;
+import org.springframework.context.PayloadApplicationEvent;
 
 /** Resolve metadata only; never stringify or serialize event payloads. */
 final class EventMetadata {
-    private static final String PAYLOAD_EVENT = "org.springframework.context.PayloadApplicationEvent";
     private static final String TX_LISTENER = "org.springframework.transaction.event.TransactionalApplicationListener";
-    private static final ClassValue<Method> PAYLOAD_GETTER = new ClassValue<Method>() {
-        @Override protected Method computeValue(Class<?> type) {
-            Class<?> base = findClass(type, PAYLOAD_EVENT);
-            if (base == null) return null;
-            try {
-                return base.getMethod("getPayload");
-            } catch (ReflectiveOperationException | SecurityException ignored) {
-                return null;
-            }
-        }
-    };
     private static final ClassValue<String> CLASS_NAMES = new ClassValue<String>() {
         @Override protected String computeValue(Class<?> type) {
             if (type.isArray()) return get(type.getComponentType()) + "[]";
@@ -32,35 +21,71 @@ final class EventMetadata {
     private EventMetadata() {
     }
 
-    static String eventType(Object event) {
-        if (event == null) {
-            return "unknown";
+    static final class EventType {
+        final String name;
+        final String operation;
+        final boolean accepted;
+
+        EventType(String name) {
+            this.name = name;
+            this.operation = "SpringEvent/publish/" + name;
+            this.accepted = EventPluginConfig.accepts(name);
         }
-        Method getter = PAYLOAD_GETTER.get(event.getClass());
-        if (getter != null) {
+    }
+
+    private static final ClassValue<EventType> EVENT_TYPES = new ClassValue<EventType>() {
+        @Override protected EventType computeValue(Class<?> type) {
+            return new EventType(CLASS_NAMES.get(type));
+        }
+    };
+
+    static EventType event(Object event) {
+        if (event == null) return Unknown.EVENT;
+        if (event instanceof PayloadApplicationEvent) {
             try {
-                Object payload = getter.invoke(event);
-                if (payload != null) {
-                    return CLASS_NAMES.get(payload.getClass());
-                }
-            } catch (ReflectiveOperationException | RuntimeException ignored) {
+                Object payload = ((PayloadApplicationEvent<?>) event).getPayload();
+                if (payload != null) return EVENT_TYPES.get(payload.getClass());
+            } catch (RuntimeException | LinkageError ignored) {
                 // Fall back to the event class without affecting dispatch.
             }
         }
-        return CLASS_NAMES.get(event.getClass());
+        return EVENT_TYPES.get(event.getClass());
+    }
+
+    private static class Unknown {
+        static final EventType EVENT = new EventType("unknown");
+    }
+
+    static String eventType(Object event) {
+        return event(event).name;
     }
 
     private static final String LEGACY_TX = "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter";
     private static final String PROGRAMMATIC_TX = "org.springframework.transaction.event.TransactionalApplicationListenerAdapter";
 
-    private static final class Metadata {
+    static final class Metadata {
         final String listener;
         final String phase;
+        final boolean accepted;
+        final String listenerOperation;
+        final String transactionDispatchOperation;
+        final String transactionProcessOperation;
+
         Metadata(String listener, String phase) {
             this.listener = listener;
             this.phase = phase;
+            this.accepted = EventPluginConfig.acceptsListener(listener);
+            this.listenerOperation = "SpringEvent/listener/" + listener;
+            this.transactionDispatchOperation = "SpringEvent/transactional/dispatch/" + listener;
+            this.transactionProcessOperation = "SpringEvent/transactional/process/" + listener;
         }
     }
+
+    private static final ClassValue<Metadata> DIRECT_LISTENERS = new ClassValue<Metadata>() {
+        @Override protected Metadata computeValue(Class<?> type) {
+            return new Metadata(CLASS_NAMES.get(type) + "#onApplicationEvent", null);
+        }
+    };
 
     static void capture(EnhancedInstance instance, Object[] args) {
         Object previous = instance.getSkyWalkingDynamicField();
@@ -123,13 +148,16 @@ final class EventMetadata {
         return value instanceof Metadata ? (Metadata) value : null;
     }
 
-    static String listener(Object listener) {
-        if (listener == null) return "unknown";
+    static Metadata listenerMetadata(Object listener) {
         Metadata metadata = metadata(listener);
-        if (metadata != null) return metadata.listener;
+        if (metadata != null) return metadata;
         // Missing constructor metadata (e.g. another plugin owns the dynamic field):
         // keep a safe framework identity instead of reading private internals.
-        return CLASS_NAMES.get(listener.getClass()) + "#onApplicationEvent";
+        return DIRECT_LISTENERS.get(listener.getClass());
+    }
+
+    static String listener(Object listener) {
+        return listener == null ? "unknown" : listenerMetadata(listener).listener;
     }
 
     static boolean transactional(Object listener) {

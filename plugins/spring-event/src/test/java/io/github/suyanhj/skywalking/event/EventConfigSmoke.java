@@ -48,6 +48,10 @@ public final class EventConfigSmoke {
             listenerFilters();
             System.exit(0);
         }
+        if ("disabled".equals(mode) || "publish".equals(mode) || "publish-only".equals(mode)
+                || "filters".equals(mode)) {
+            checkEnhancement(mode);
+        }
         SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
         AtomicReference<String> op = new AtomicReference<>();
         bus.addApplicationListener((ApplicationListener<ApplicationEvent>) event ->
@@ -57,10 +61,10 @@ public final class EventConfigSmoke {
             try {
                 bus.multicastEvent(new AllowedEvent());
                 String expected = "filters".equals(mode) ? "SpringEvent/listener/" :
-                    "publish".equals(mode) ? "SpringEvent/publish/" : "config/parent";
+                    ("publish".equals(mode) || "publish-only".equals(mode)) ? "SpringEvent/publish/" : "config/parent";
                 check(op.get(), expected);
                 bus.multicastEvent(new BlockedEvent());
-                check(op.get(), "publish".equals(mode) ? "SpringEvent/publish/" : "config/parent");
+                check(op.get(), ("publish".equals(mode) || "publish-only".equals(mode)) ? "SpringEvent/publish/" : "config/parent");
                 bus.multicastEvent(new ContextRefreshedEvent(source));
                 // Explicit empty exclusion must override the built-in framework exclusion.
                 check(op.get(), "filters".equals(mode) ? "SpringEvent/listener/" : "config/parent");
@@ -72,6 +76,26 @@ public final class EventConfigSmoke {
         if (ContextManager.isActive()) throw new AssertionError("context leaked");
         System.out.println("Event config " + mode + " passed");
         System.exit(0);
+    }
+
+    private static void checkEnhancement(String mode) {
+        boolean publish = mode.startsWith("publish");
+        boolean listener = "filters".equals(mode);
+        checkOriginal(SimpleApplicationEventMulticaster.class, "multicastEvent", publish);
+        checkOriginal(SimpleApplicationEventMulticaster.class, "doInvokeListener", listener);
+        if ("disabled".equals(mode) || "publish-only".equals(mode)) {
+            Class<?> adapter = org.springframework.context.event.ApplicationListenerMethodAdapter.class;
+            checkOriginal(adapter, "processEvent", false);
+            if (org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.EnhancedInstance.class
+                    .isAssignableFrom(adapter)) throw new AssertionError("Disabled adapter still enhanced");
+        }
+    }
+
+    private static void checkOriginal(Class<?> type, String method, boolean expected) {
+        boolean found = java.util.Arrays.stream(type.getDeclaredMethods())
+            .anyMatch(m -> m.getName().startsWith("$sw$original$" + method + "$"));
+        if (found != expected) throw new AssertionError("Unexpected enhancement: " + type + "#" + method
+            + ", expected=" + expected + ", found=" + found);
     }
 
     private static void checkError(RuntimeException failure, boolean expectedError, boolean details) {
