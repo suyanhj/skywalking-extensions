@@ -1,0 +1,10 @@
+mode,rep,trace_ok,meter_ok,segments,spans,requests,link_checks,event_spans,trace_proto_bytes,pool_points,rpc_error,decode_errors,other_error
+pool6,1,0,3,0,0,0,0,0,0,144,0,0,0
+pool9,1,0,3,0,0,0,0,0,0,216,0,0,0
+core,1,0,0,0,0,0,0,0,0,0,0,0,0
+pool9,2,0,3,0,0,0,0,0,0,216,0,0,0
+core,2,0,0,0,0,0,0,0,0,0,0,0,0
+pool6,2,0,3,0,0,0,0,0,0,144,0,0,0
+pool9,3,0,3,0,0,0,0,0,0,216,0,0,0
+core,3,0,0,0,0,0,0,0,0,0,0,0,0
+pool6,3,0,3,0,0,0,0,0,0,144,0,0,0
