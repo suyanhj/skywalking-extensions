@@ -18,12 +18,12 @@ Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定
 环境：JDK 8+、稳定版 Maven 3.9.0 或以上、Bash、curl、tar、sha512sum。脚本在下载 Agent 或依赖之前检查 Maven，版本不满足时请手动安装或升级。
 
 ```bash
-bash scripts/build.sh                                # 两个 Java 插件和 Demo，共三个 JAR
-bash scripts/build.sh -pl plugins/spring-event       # 仅事件插件
+bash scripts/build.sh                                # 两个 Java 插件和 Demo，共五个 JAR
+bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus # 仅事件插件
 bash scripts/build.sh -pl plugins/threadpool-monitor # 仅线程池插件
 bash scripts/build.sh -pl demo                       # 仅 Demo
 bash scripts/build-generator.sh                      # 独立 Go 生成器，无需 Java/Maven/Agent
-bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor # 两个插件
+bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor # 两个插件
 # 不修改默认版本，测试候选 Agent
 SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 ```
@@ -38,7 +38,7 @@ SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 
 ## Spring Event 插件
 
-将 `plugins/spring-event/target/` 下匹配版本的 JAR 放入官方 Agent 的 `plugins/` 目录并重启。移除 JAR 后重启可禁用。异步事件需要启用官方 JDK threadpool 插件，本项目不重复实现上下文传播。
+将三个匹配 Agent 版本的事件 JAR（spring-event-plugin 公共增强、spring-event-5.0-5.2-plugin、spring-event-5.3-plus-plugin）一同放入官方 Agent 的 `plugins/` 目录并重启；旧版单 JAR 升级时先清除旧产物。事务适配器按类名及 Witness 匹配，普通事件仅公共 JAR 增强一次。移除全部事件 JAR 后重启可禁用。异步事件需要启用官方 JDK threadpool 插件，本项目不重复实现上下文传播。
 
 目标为 Spring 5.x 至最新稳定版本的标准 SimpleApplicationEventMulticaster（已验证版本见 CI）。创建发布分发及监听器 Local Span，记录事件类型、监听器身份，不序列化事件对象。监听器身份从适配器构造参数提取一次，通过 EnhancedInstance 保存，不反射访问私有字段。使用任一事件追踪定义时，请保持 `extensions-spring-event-metadata` 启用。
 
@@ -102,7 +102,7 @@ bash scripts/generate-enhance.sh --dry-run # 预览
 DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
 ```
 
-生成器采用纯 Go 二进制，运行时无需 Go、JDK、Maven 或 Agent。GitHub Actions 的 enhance-generator 产物包含 Linux amd64/arm64、Windows amd64、macOS amd64/arm64 及 SHA256SUMS，下载对应二进制即可直接使用；不向源码仓库提交二进制。Demo 默认关闭增强生成，开启前需准备三个 Java JAR 及对应平台的生成器。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
+生成器采用纯 Go 二进制，运行时无需 Go、JDK、Maven 或 Agent。GitHub Actions 的 enhance-generator 产物包含 Linux amd64/arm64、Windows amd64、macOS amd64/arm64 及 SHA256SUMS，下载对应二进制即可直接使用；不向源码仓库提交二进制。Demo 默认关闭增强生成，开启前需准备五个 Java JAR 及对应平台的生成器。完整参数、匹配规则、数据安全及限制见[生成器指南](docs/enhance-generator.md)。
 
 ## 框架版本及测试策略
 
@@ -112,13 +112,13 @@ DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
 
 ```bash
 export SPRING_VERSION=7.1.0
-bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
 bash scripts/smoke-test.sh
 ```
 
 使用对应支持的 JDK。Framework 单独测试仅覆盖标准命令式事件及只读指标，不代表完整 Boot 4 或 Reactive 事务兼容；新增分支先检查上游签名。详见 [AGENTS.md](AGENTS.md)。
 
-根 POM 管理全部 Spring/Boot 版本组合。默认 Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE，可用 `-Pboot-2.7` 或 `-Pboot-3.5` 切换（3.5 使用 JDK 21）。两插件针对每个 Agent 版本分别只构建一个 Java 8 兼容 JAR，不按 Boot 版本拆包。可用 `bash scripts/build.sh -pl demo -Pboot-3.5` 重建 Demo 后启动（匹配的插件 JAR 须已存在）。兼容性以实际 CI 为准。
+根 POM 管理全部 Spring/Boot 版本组合。默认 Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE，可用 `-Pboot-2.7` 或 `-Pboot-3.5` 切换（3.5 使用 JDK 21）。每个 Agent 版本构建一套 Java 8 兼容产物：三个事件 JAR（公共、5.0–5.2、5.3+）及一个线程池 JAR，不按 Boot 版本重复打包。可用 `bash scripts/build.sh -pl demo -Pboot-3.5` 重建 Demo 后启动（匹配的插件 JAR 须已存在）。兼容性以实际 CI 为准。
 
 ## 兼容性目标
 
@@ -130,4 +130,4 @@ Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Age
 
 ## 正式发布
 
-生成器及两个插件统一在本仓库发布。普通 PR CI 仅上传 Artifacts；main 构建相关变更通过常规 CI 后自动创建带构建编号和提交号的预发布版本，同时发布生成器及两个插件 JAR，不要求手动打标签；纯文档改动不发布。`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布两个插件 JAR、五平台生成器与校验文件。详见[发布指南](docs/release.md)。
+生成器及两个插件统一在本仓库发布。普通 PR CI 仅上传 Artifacts；main 构建相关变更通过常规 CI 后自动创建带构建编号和提交号的预发布版本，同时发布生成器及四个插件 JAR，不要求手动打标签；纯文档改动不发布。`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布四个插件 JAR、五平台生成器与校验文件。详见[发布指南](docs/release.md)。

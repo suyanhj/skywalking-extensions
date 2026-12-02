@@ -15,8 +15,10 @@ cp -a "$source_agent" "$temp/agent"
 agent="$temp/agent"
 bash scripts/append-config.sh "$agent/config/agent.config"
 # Use the actual version-aligned plugin and the official context propagation plugin.
-rm -f "$agent/plugins/"spring-event-plugin-*.jar
-cp "$module/target/spring-event-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
+rm -f "$agent/plugins/"spring-event*-plugin-*.jar
+for event_module in spring-event spring-event-5.0-5.2 spring-event-5.3-plus; do
+    cp "$PWD/plugins/$event_module/target/$event_module-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
+done
 cp "$agent/bootstrap-plugins/"apm-jdk-threadpool-plugin-*.jar "$agent/plugins/"
 mvn -B -P"$profile" "${framework_args[@]}" -pl plugins/spring-event -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \

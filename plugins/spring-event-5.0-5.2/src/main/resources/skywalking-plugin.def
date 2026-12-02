@@ -1,0 +1,1 @@
+extensions-spring-transactional-event=io.github.suyanhj.skywalking.event.LegacyTransactionInstrumentation

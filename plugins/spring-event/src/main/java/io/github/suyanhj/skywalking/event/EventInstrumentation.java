@@ -32,18 +32,18 @@ public class EventInstrumentation extends ClassInstanceMethodsEnhancePluginDefin
         if (EventPluginConfig.publishEnabled()) {
             points.add(point(named("multicastEvent").and(takesArguments(2))
                 .and(takesArgumentWithType(0, "org.springframework.context.ApplicationEvent"))
-                .and(takesArgumentWithType(1, "org.springframework.core.ResolvableType"))));
+                .and(takesArgumentWithType(1, "org.springframework.core.ResolvableType")), "EventPublishInterceptor"));
         }
         if (EventPluginConfig.dispatchEnabled()) {
             // Intercept inside the error handler so listener exceptions can be observed.
             points.add(point(named("doInvokeListener").and(takesArguments(2))
                 .and(takesArgumentWithType(0, "org.springframework.context.ApplicationListener"))
-                .and(takesArgumentWithType(1, "org.springframework.context.ApplicationEvent"))));
+                .and(takesArgumentWithType(1, "org.springframework.context.ApplicationEvent")), "EventListenerInterceptor"));
         }
         return points.toArray(new InstanceMethodsInterceptV2Point[0]);
     }
 
-    private static InstanceMethodsInterceptV2Point point(final ElementMatcher<MethodDescription> matcher) {
+    private static InstanceMethodsInterceptV2Point point(final ElementMatcher<MethodDescription> matcher, final String interceptor) {
         return new InstanceMethodsInterceptV2Point() {
             @Override
             public ElementMatcher<MethodDescription> getMethodsMatcher() {
@@ -52,7 +52,7 @@ public class EventInstrumentation extends ClassInstanceMethodsEnhancePluginDefin
 
             @Override
             public String getMethodsInterceptorV2() {
-                return "io.github.suyanhj.skywalking.event.EventInterceptor";
+                return "io.github.suyanhj.skywalking.event." + interceptor;
             }
 
             @Override

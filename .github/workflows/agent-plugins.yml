@@ -181,7 +181,7 @@ jobs:
           path: .agent/${{ steps.agent.outputs.version }}
           key: skywalking-agent-v3-${{ runner.os }}-${{ steps.agent.outputs.version }}
       - name: Build and test framework APIs
-        run: bash scripts/build.sh -pl plugins/spring-event,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+        run: bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
       - name: Smoke test with actual Agent
         run: bash scripts/smoke-test.sh
 
@@ -220,7 +220,7 @@ jobs:
         run: |
           (cd release && sha256sum -c SHA256SUMS)
           if [[ "$INCLUDE_PLUGINS" == true ]]; then
-            for plugin in spring-event threadpool-monitor; do
+            for plugin in spring-event spring-event-5.0-5.2 spring-event-5.3-plus threadpool-monitor; do
               mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*.jar")
               [[ ${#jars[@]} -eq 1 ]]
               cp "${jars[0]}" release/

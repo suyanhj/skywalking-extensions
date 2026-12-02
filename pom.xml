@@ -7,12 +7,15 @@
     <packaging>pom</packaging>
     <modules>
         <module>plugins/spring-event</module>
+        <module>plugins/spring-event-5.0-5.2</module>
+        <module>plugins/spring-event-5.3-plus</module>
         <module>plugins/threadpool-monitor</module>
         <module>demo</module>
     </modules>
     <properties>
         <skywalking.version>9.6.0</skywalking.version>
         <spring.version>5.2.15.RELEASE</spring.version>
+        <spring.event.modern.version>5.3.31</spring.event.modern.version>
         <spring-boot.version>2.3.12.RELEASE</spring-boot.version>
         <maven.compiler.parameters>true</maven.compiler.parameters>
         <maven.compiler.release>8</maven.compiler.release>

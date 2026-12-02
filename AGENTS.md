@@ -4,7 +4,7 @@
 - 遵循 [官方 Java Agent 插件开发 Skill](https://skywalking.apache.org/docs/skywalking-java/latest/en/setup/service-agent/java-agent/claude-skills/)，具体 API 和匹配规则以目标 Agent、框架版本源码为准。
 - 使用 V2 增强及拦截 API、字符串类名和参数类型匹配，必要时使用原生构造方法拦截。禁止反射访问私有字段或非公开成员，使用构造参数、公开 API 或安全降级；实例元数据使用 EnhancedInstance，不使用实例键 Map。Span 同线程创建和结束，异步生命周期复用官方 API；依赖使用 provided，保留插件定义。
 - 复用官方 Agent API 和插件，不 Fork Agent，不修改 OAP/UI、业务代码，不增强 JDK、不包装任务、不重复传播上下文。
-- 每个 Agent 版本的每个插件仅交付一个 Java 8 兼容 JAR。仅在增强语义不兼容时拆分实现；必要时使用 Witness。
+- 每个 Agent 版本交付一套 Java 8 兼容插件 JAR。按实际 API/增强语义不兼容边界拆分实现，Spring Event 公共模块与 5.0–5.2、5.3+ 事务模块共存，使用互斥类匹配与必要 Witness；优先公开 API 直接调用。
 - 部署环境固定，按实际需求保持设计简洁，不为不存在的部署场景增加额外机制。
 - 生成器采用独立纯 Go CLI，二进制由 CI 构建及上传，不提交源码仓库，不依赖 Java/Maven。仅负责官方 Spring Annotation 和 Customize Enhance 的离线配置转换、匹配与生成；不承担全局插件冲突检查、配置漂移检测或运行时管理，也不扩展官方插件的运行时能力。官方原生配置可独立使用。
 - 配置模板采用只追加缺失项及官方环境变量占位符，保持合理默认值、CI 与 Demo 一致，不覆盖官方配置。生成器独立于 Agent 安装和其他插件状态，不读取或定义其他插件开关。

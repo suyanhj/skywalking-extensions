@@ -3,7 +3,7 @@
 本地测试服务，默认 Spring Boot 2.3 / Java 8+，不依赖 Redis、MySQL 或其他服务，不用于生产。
 
 1. 修改 `demo/agent.yml` 的 oap 为 OAP gRPC 地址（host:11800，而非 GraphQL 12800）。
-2. 在项目根目录执行 `bash scripts/build.sh -DskipTests`，再执行 `bash scripts/start.sh`。已打包时只需启动，不会执行 Maven。使用 -Pboot-2.7 或 -Pboot-3.5 切换 Boot（3.5 使用 JDK 21）。启动脚本复用最后构建的 Demo JAR，刷新 demo/target 中可丢弃的 Agent 副本，要求两个扩展 JAR 及官方线程池插件版本匹配。demo/agent.yml 只允许平铺单行标量，不支持嵌套键、行内注释、多行值。仅重建 Demo 可运行 `bash scripts/build.sh -pl demo` 并选择 Boot profile。
+2. 在项目根目录执行 `bash scripts/build.sh -DskipTests`，再执行 `bash scripts/start.sh`。已打包时只需启动，不会执行 Maven。使用 -Pboot-2.7 或 -Pboot-3.5 切换 Boot（3.5 使用 JDK 21）。启动脚本复用最后构建的 Demo JAR，刷新 demo/target 中可丢弃的 Agent 副本，要求四个扩展 JAR 及官方线程池插件版本匹配。demo/agent.yml 只允许平铺单行标量，不支持嵌套键、行内注释、多行值。仅重建 Demo 可运行 `bash scripts/build.sh -pl demo` 并选择 Boot profile。
 3. 访问 http://127.0.0.1:18080/demo 查看接口列表，默认仅绑定本机。start.sh 支持 Spring Boot 参数，例如 --server.port=18081。
 4. 调用测试接口，通过返回的 traceId 或服务名 skywalking-extension-demo 在 OAP/Horizon 查询。等待 Agent 注册及 Segment 入库；OAP 采样可能丢弃链路，必要时为测试服务设 100% 采样。
 
@@ -43,7 +43,7 @@ Demo 加载只读 ThreadPool Monitor。在 OAP/Horizon 检查原生 meter_thread
 
 ## 生成业务增强规则
 
-构建三个 Java JAR，并通过 `bash scripts/build-generator.sh` 构建或从 GitHub Actions 下载生成器二进制后执行：
+构建五个 Java JAR，并通过 `bash scripts/build-generator.sh` 构建或从 GitHub Actions 下载生成器二进制后执行：
 
 ```bash
 DEMO_ENHANCE=true bash scripts/start.sh
