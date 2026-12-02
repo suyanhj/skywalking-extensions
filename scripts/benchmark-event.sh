@@ -27,9 +27,9 @@ trap 'rm -rf "$temp"' EXIT
 mvn -B -P"boot-$profile" -pl plugins/spring-event -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
     -Dmdep.includeScope=test -Dmdep.outputFile="$temp/classpath"
-classpath="$source_agent/skywalking-agent.jar:$(tr ':' '\n' < "$temp/classpath" | grep -v '/local/skywalking/agent-distribution/' | paste -sd: -)"
+classpath="$(tr ':' '\n' < "$temp/classpath" | grep -v '/local/skywalking/agent-distribution/' | paste -sd: -)"
 mkdir "$temp/classes"
-javac -cp "$classpath" -d "$temp/classes" benchmarks/EventBenchmark.java
+javac -cp "$source_agent/skywalking-agent.jar:$classpath" -d "$temp/classes" benchmarks/EventBenchmark.java
 shopt -s nullglob
 for revision in baseline before after; do
     agent="$temp/$revision"
@@ -66,7 +66,7 @@ run_case() {
     SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=false SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE="$only" \
     SW_PLUGIN_SPRINGEVENT_LOG_EXCEPTION_DETAILS=false \
     timeout 180s java -Xms384m -Xmx384m -XX:ActiveProcessorCount=4 -Xbatch -XX:-TieredCompilation \
-        "-javaagent:$agent/skywalking-agent.jar" -cp "$temp/classes:$classpath" EventBenchmark "$mode" \
+        "-javaagent:$agent/skywalking-agent.jar" -cp "$agent/skywalking-agent.jar:$temp/classes:$classpath" EventBenchmark "$mode" \
         "${BENCH_WARMUP_MS:-1500}" "${BENCH_MEASURE_MS:-2000}" > "$log" 2>&1 || { cat "$log"; exit 1; }
     [[ $(grep -c '^BENCH,' "$log") -eq 7 ]]
     sed -n "s/^BENCH,/$fork,$revision,$mode,/p" "$log" | tee -a "$out/results.csv"
