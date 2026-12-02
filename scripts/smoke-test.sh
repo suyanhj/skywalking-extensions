@@ -44,6 +44,14 @@ timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
     exit 1
 }
 
+# Exercise the active-only fast path on every Spring version in the compatibility matrix.
+event_smoke=io.github.suyanhj.skywalking.event.EventConfigSmoke
+SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true timeout 60s java \
+    "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" active-only
+SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false \
+    SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true timeout 60s java \
+    "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-dispatch
+
 # Boot matrix only: exercise the exact HTTP endpoints used for manual OAP acceptance.
 # Framework-only jobs intentionally do not build the demo.
 if [[ -z "${SPRING_VERSION:-}" ]]; then
@@ -71,10 +79,8 @@ if [[ -z "${SPRING_VERSION:-}" ]]; then
         SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" publish
         SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL=false \
             timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" publish-only
-        SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" active-only
         SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" standalone
         SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-no-dispatch
-        SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-dispatch
         SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" disabled
         SW_PLUGIN_SPRINGTHREADPOOL_COLLECT_WORKER_COUNTS=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" lightweight
         SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS=1 SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES='Selected-' \

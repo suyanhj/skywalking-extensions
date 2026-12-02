@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: offline-event-benchmark-${{ github.ref }}
+  group: offline-event-benchmark-${{ github.ref }}-${{ github.event.action || 'manual' }}-${{ github.event.label.name || 'none' }}
   cancel-in-progress: true
 jobs:
   benchmark:

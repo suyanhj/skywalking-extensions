@@ -22,7 +22,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ inputs.agent_version || 'default' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.action || 'manual' }}-${{ github.event.label.name || 'none' }}-${{ github.ref }}-${{ inputs.agent_version || 'default' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   generator:
