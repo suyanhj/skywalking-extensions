@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.suyanhj.skywalking.event;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.Method;
 import java.util.AbstractCollection;
 import java.util.Collection;
 import java.util.HashMap;
@@ -28,6 +31,26 @@ import org.springframework.context.event.SimpleApplicationEventMulticaster;
 final class EventListenerWrapper implements ApplicationListener<ApplicationEvent> {
     private static final Map<SimpleApplicationEventMulticaster, WrapperRegistry> REGISTRIES =
         new WeakHashMap<SimpleApplicationEventMulticaster, WrapperRegistry>();
+    private static final ClassValue<MethodHandle> ASYNC_SUPPORT = new ClassValue<MethodHandle>() {
+        @Override
+        protected MethodHandle computeValue(Class<?> listenerClass) {
+            ClassLoader loader = listenerClass.getClassLoader();
+            if (loader == null) {
+                loader = ClassLoader.getSystemClassLoader();
+            }
+            try {
+                Class<?> listenerType = Class.forName(
+                    "org.springframework.context.ApplicationListener", false, loader);
+                Method method = listenerType.getMethod("supportsAsyncExecution");
+                return MethodHandles.publicLookup().unreflect(method);
+            } catch (ClassNotFoundException | NoSuchMethodException ignored) {
+                // Spring versions before 6.1 do not define this optional contract.
+                return null;
+            } catch (IllegalAccessException error) {
+                throw new IllegalStateException("Cannot access ApplicationListener.supportsAsyncExecution", error);
+            }
+        }
+    };
 
     private final WeakReference<ApplicationListener<?>> delegate;
     private final EventMetadata.Metadata metadata;
@@ -51,6 +74,28 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
             }
         }
         return new ListenerCollectionView(listeners, registry);
+    }
+
+    /**
+     * Spring 6.1+ asks listeners whether they support asynchronous execution.
+     * Keep this optional method in the Java 8-compatible common JAR and delegate
+     * through a cached interface MethodHandle when the running Spring API has it.
+     */
+    public boolean supportsAsyncExecution() {
+        ApplicationListener<?> target = delegate.get();
+        if (target == null) {
+            return true;
+        }
+        MethodHandle handle = ASYNC_SUPPORT.get(target.getClass());
+        if (handle == null) {
+            return true;
+        }
+        try {
+            return (boolean) handle.invoke(target);
+        } catch (Throwable error) {
+            EventListenerWrapper.<RuntimeException>throwUnchecked(error);
+            return true;
+        }
     }
 
     @Override

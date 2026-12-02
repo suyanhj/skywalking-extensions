@@ -150,6 +150,42 @@ public final class EventConfigSmoke {
         }
         if (ContextManager.isActive()) throw new AssertionError("active context leaked");
         activeOnlyFailure();
+        activeOnlyAsyncCapability();
+    }
+
+    private static void activeOnlyAsyncCapability() {
+        try {
+            ApplicationListener.class.getMethod("supportsAsyncExecution");
+        } catch (NoSuchMethodException olderSpring) {
+            return;
+        }
+        AtomicBoolean executorUsed = new AtomicBoolean();
+        AtomicBoolean listenerCalled = new AtomicBoolean();
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        bus.setTaskExecutor(task -> {
+            executorUsed.set(true);
+            task.run();
+        });
+        bus.addApplicationListener(new ApplicationListener<AllowedEvent>() {
+            @Override
+            public void onApplicationEvent(AllowedEvent event) {
+                listenerCalled.set(true);
+            }
+
+            // Introduced by Spring 6.1; intentionally no @Override for Spring 5.x compilation.
+            public boolean supportsAsyncExecution() {
+                return false;
+            }
+        });
+        ContextManager.createLocalSpan("config/parent-async-capability");
+        try {
+            bus.multicastEvent(new AllowedEvent());
+            if (!listenerCalled.get()) throw new AssertionError("sync-only listener was not invoked");
+            if (executorUsed.get()) throw new AssertionError("wrapper changed supportsAsyncExecution=false");
+        } finally {
+            ContextManager.stopSpan();
+        }
+        if (ContextManager.isActive()) throw new AssertionError("async capability context leaked");
     }
 
     private static void activeOnlyFailure() {
