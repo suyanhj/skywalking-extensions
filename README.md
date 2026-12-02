@@ -11,6 +11,8 @@ Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定
 
 详见[设计与验收标准](docs/design.md)。
 
+两个插件单独及同时启用时的吞吐、分配量和延迟见 [Spring 事件追踪和线程池监控压测](docs/benchmarks/2026-12/README.md)。
+
 ## 构建
 
 环境：JDK 8+、稳定版 Maven 3.9.0 或以上、Bash、curl、tar、sha512sum。脚本在下载 Agent 或依赖之前检查 Maven，版本不满足时请手动安装或升级。

@@ -1,0 +1,6 @@
+mode,trace_ok,meter_ok,segments,spans,requests,link_checks,event_spans,trace_proto_bytes,pool_points,rpc_error,decode_errors,other_error,other_pool_points
+core,1202,9,3151,5671,0,0,0,1167035,0,0,0,0,45
+publish,1208,9,3151,10081,0,0,4410,2334428,0,0,0,0,45
+pool9,1188,9,3151,5671,0,0,0,1171446,243,0,0,0,45
+full,1180,9,3151,12601,0,0,6930,2966315,0,0,0,0,45
+both9,1211,9,3151,12601,0,0,6930,2970726,243,0,0,0,45
