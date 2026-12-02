@@ -1,6 +1,7 @@
 name: Agent plugin compatibility
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
     tags: ['v*', 'generator-v*']
@@ -25,6 +26,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   generator:
+    if: github.event.action != 'labeled' || github.event.label.name == 'full-matrix'
     runs-on: ubuntu-latest
     outputs:
       java: ${{ steps.modules.outputs.java }}
@@ -80,8 +82,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Daily regression: the two production targets. Manual runs add the intermediate Boot.
-        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')) && '[{"java":8,"boot":"2.3"},{"java":8,"boot":"2.7"},{"java":21,"boot":"3.5"}]' || '[{"java":8,"boot":"2.3"},{"java":21,"boot":"3.5"}]') }}
+        # Daily regression: two production targets. Manual runs, labeled PRs and release tags add intermediate Boot.
+        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))) && '[{"java":8,"boot":"2.3"},{"java":8,"boot":"2.7"},{"java":21,"boot":"3.5"}]' || '[{"java":8,"boot":"2.3"},{"java":21,"boot":"3.5"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -145,7 +147,7 @@ jobs:
 
   framework-compatibility:
     needs: generator
-    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
+    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix')))
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false

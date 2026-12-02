@@ -11,19 +11,13 @@ source_agent="${SW_AGENT_HOME:-$PWD/.agent/$version/skywalking-agent}"
 test -f "$source_agent/skywalking-agent.jar"
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
-cp -a "$source_agent" "$temp/agent"
 agent="$temp/agent"
-bash scripts/append-config.sh "$agent/config/agent.config"
-# Use the actual version-aligned plugin and the official context propagation plugin.
-rm -f "$agent/plugins/"spring-event*-plugin-*.jar
-for event_module in spring-event spring-event-5.0-5.2 spring-event-5.3-plus; do
-    cp "$PWD/plugins/$event_module/target/$event_module-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
-done
-cp "$agent/bootstrap-plugins/"apm-jdk-threadpool-plugin-*.jar "$agent/plugins/"
+# Smoke tests and the launcher use the exact same version-aligned artifact selection.
+source scripts/prepare-demo-agent.sh
+prepare_demo_agent "$agent"
 mvn -B -P"$profile" "${framework_args[@]}" -pl plugins/spring-event -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
     -Dmdep.includeScope=test -Dmdep.outputFile="$temp/classpath"
-cp "$PWD/plugins/threadpool-monitor/target/threadpool-monitor-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
 export SW_AGENT_SAMPLE=-1
 export SW_AGENT_KEEP_TRACING=true
 export SW_AGENT_NAME=extension-smoke
