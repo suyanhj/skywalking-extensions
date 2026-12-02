@@ -17,7 +17,7 @@ chmod +x enhance-generator-linux-amd64
 
 可用产物：Linux amd64/arm64、Windows amd64、macOS amd64/arm64。Actions 产物有保留期限，正式版本通过标签自动发布到 GitHub Release，详见[发布指南](release.md)；不将二进制提交到源码目录。
 
-从源码构建仅需要 Go 1.23+（CI 使用 Go 1.25），执行 `bash scripts/build-generator.sh` 或在 tools/enhance-generator 中运行 `go test ./...` 和 `go build -o target/enhance-generator .`。独立二进制要求显式指定输入、规则和输出（Dry Run 无需输出）。可复制 config/enhance.example.yml 修改为实际业务规则。以下 Bash 包装脚本提供原有 Demo 默认路径（需要 Demo 源码及 JAR；生成器独立发布不包含 Demo）；默认生成需已构建 Demo JAR，但无需 Agent 或扩展插件。
+从源码构建仅需要 Go 1.23+（CI 使用 Go 1.25），执行 `bash scripts/build-generator.sh` 或在 tools/enhance-generator 中运行 `go test ./...` 和 `go build -o target/enhance-generator .`。独立二进制要求显式指定输入、规则和输出（Dry Run 无需输出）。项目现有的 config/enhance.yml 是 Demo 可运行示例，可复制后按实际业务修改；其中包含合成数据的参数/返回值 Tag 示例，生产使用前应关闭 capture_values 或逐项审核，并先通过 --dry-run 检查匹配结果。以下 Bash 包装脚本提供原有 Demo 默认路径（需要 Demo 源码及 JAR；生成器独立发布不包含 Demo）；默认生成需已构建 Demo JAR，但无需 Agent 或扩展插件。
 
 ```bash
 bash scripts/generate-enhance.sh             # 默认 Demo 规则和输出
