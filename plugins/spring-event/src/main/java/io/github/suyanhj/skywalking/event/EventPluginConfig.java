@@ -15,6 +15,7 @@ public final class EventPluginConfig {
             public static boolean TRACE_TRANSACTIONAL = true;
             public static boolean TRACE_TRANSACTIONAL_DISPATCH = false;
             public static boolean TRACE_ONLY_ACTIVE = false;
+            public static boolean LOG_EXCEPTION_DETAILS = false;
             public static List<String> INCLUDE_PACKAGES = Collections.emptyList();
             public static List<String> EXCLUDE_PACKAGES = Collections.singletonList("org.springframework.");
             public static List<String> LISTENER_INCLUDE_PACKAGES = Collections.emptyList();

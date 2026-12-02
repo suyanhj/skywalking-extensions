@@ -3,6 +3,8 @@ package io.github.suyanhj.skywalking.event;
 
 import java.lang.reflect.Method;
 import org.apache.skywalking.apm.network.trace.component.ComponentsDefine;
+import org.apache.skywalking.apm.agent.core.boot.ServiceManager;
+import org.apache.skywalking.apm.agent.core.context.status.StatusCheckService;
 import org.apache.skywalking.apm.agent.core.context.ContextManager;
 import org.apache.skywalking.apm.agent.core.context.trace.AbstractSpan;
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.EnhancedInstance;
@@ -18,11 +20,9 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
         boolean dispatch = "multicastEvent".equals(method.getName());
         if (dispatch && !EventPluginConfig.Plugin.Springevent.TRACE_PUBLISH) return;
         boolean transactionCallback = "processEvent".equals(method.getName());
-        if (transactionCallback && !EventMetadata.transactional(instance)) {
-            return; // Ordinary @EventListener already has a multicaster listener span.
-        }
         Object listenerObject = transactionCallback ? instance : dispatch ? null : args[0];
         boolean transactional = EventMetadata.transactional(listenerObject);
+        if (transactionCallback && !transactional) return;
         if (transactional && !EventPluginConfig.Plugin.Springevent.TRACE_TRANSACTIONAL) return;
         if (transactional && !transactionCallback && !EventPluginConfig.Plugin.Springevent.TRACE_TRANSACTIONAL_DISPATCH) return;
         if (!dispatch && !transactional && !EventPluginConfig.Plugin.Springevent.TRACE_LISTENER) return;
@@ -61,9 +61,14 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
     public void handleMethodException(EnhancedInstance instance, Method method, Object[] args,
                                       Class<?>[] types, Throwable error, MethodInvocationContext context) {
         AbstractSpan span = (AbstractSpan) context.getContext();
-        if (span != null) {
-            span.errorOccurred();
+        if (span == null) return;
+        if (EventPluginConfig.Plugin.Springevent.LOG_EXCEPTION_DETAILS) {
             span.log(error);
+        } else {
+            span.tag("error.kind", error.getClass().getName());
+            if (ServiceManager.INSTANCE.findService(StatusCheckService.class).isError(error)) {
+                span.errorOccurred();
+            }
         }
     }
 }

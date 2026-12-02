@@ -23,10 +23,12 @@ public final class PoolSmoke {
         pool.setThreadNamePrefix("SmokePool-");
         pool.setCorePoolSize(1);
         pool.setMaxPoolSize(1);
-        pool.setQueueCapacity(1);
+        pool.setQueueCapacity(7);
         pool.initialize();
         ThreadPoolExecutor first = pool.getThreadPoolExecutor();
         check(gauge("core_pool_size") == 1, "initial core size");
+        check(gauge("queue_capacity") == 7, "initial capacity");
+        pool.setQueueCapacity(1);
         pool.setMaxPoolSize(2);
         pool.setCorePoolSize(2);
         AtomicInteger decorated = new AtomicInteger();
@@ -84,8 +86,42 @@ public final class PoolSmoke {
             release.countDown();
             pool.shutdown();
         }
+        checkQueueCapacities();
         System.exit(0);
     }
+
+    private static void checkQueueCapacities() throws Exception {
+        ThreadPoolTaskExecutor standard = new ThreadPoolTaskExecutor();
+        standard.setThreadNamePrefix("SmokePool-");
+        standard.initialize();
+        try {
+            check(gauge("queue_capacity") == -1, "unbounded capacity");
+        } finally {
+            standard.shutdown();
+        }
+        standard.setQueueCapacity(0);
+        standard.initialize();
+        try {
+            check(gauge("queue_capacity") == 0, "handoff queue capacity");
+        } finally {
+            standard.shutdown();
+        }
+        ThreadPoolTaskExecutor custom = new ThreadPoolTaskExecutor() {
+            @Override protected java.util.concurrent.BlockingQueue<Runnable> createQueue(int capacity) {
+                super.createQueue(capacity);
+                return new java.util.concurrent.ArrayBlockingQueue<>(5);
+            }
+        };
+        custom.setThreadNamePrefix("SmokePool-");
+        custom.setQueueCapacity(19);
+        custom.initialize();
+        try {
+            check(gauge("queue_capacity") == -1, "unknown replacement queue capacity");
+        } finally {
+            custom.shutdown();
+        }
+    }
+
     private static Map<?, ?> meters() throws Exception {
         MeterService service = ServiceManager.INSTANCE.findService(MeterService.class);
         Field field = MeterService.class.getDeclaredField("meterMap");

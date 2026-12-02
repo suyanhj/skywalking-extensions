@@ -35,6 +35,11 @@ public class EventMetadataTest {
     public void resolvesPayloadTypeWithoutSerializingPayload() {
         assertEquals(Payload.class.getName(), EventMetadata.eventType(
             new PayloadApplicationEvent<>(this, new Payload())));
+        String array = EventMetadata.eventType(new PayloadApplicationEvent<>(this, new Payload[0][0]));
+        assertEquals(Payload.class.getName() + "[][]", array);
+        org.junit.Assert.assertFalse(EventPluginConfig.accepts(EventMetadata.eventType(
+            new PayloadApplicationEvent<>(this, new ApplicationEvent[0]))));
+        assertEquals("int[]", EventMetadata.eventType(new PayloadApplicationEvent<>(this, new int[1])));
     }
 
     public static class EnhancedAdapter extends ApplicationListenerMethodAdapter implements EnhancedInstance {

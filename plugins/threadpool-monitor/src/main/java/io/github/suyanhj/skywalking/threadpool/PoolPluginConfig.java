@@ -10,6 +10,7 @@ public final class PoolPluginConfig {
         @PluginConfig(root = PoolPluginConfig.class)
         public static class Springthreadpool {
             public static boolean ACTIVE = true;
+            public static boolean COLLECT_WORKER_COUNTS = true;
             public static int MAX_POOLS = 32;
             public static List<String> INCLUDE_NAMES = Collections.emptyList();
             public static List<String> EXCLUDE_NAMES = Collections.emptyList();

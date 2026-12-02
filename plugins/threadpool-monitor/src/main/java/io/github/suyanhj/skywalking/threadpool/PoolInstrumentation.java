@@ -27,6 +27,7 @@ public class PoolInstrumentation extends ClassInstanceMethodsEnhancePluginDefine
     @Override
     public InstanceMethodsInterceptV2Point[] getInstanceMethodsInterceptV2Points() {
         return new InstanceMethodsInterceptV2Point[] {
+            point(named("createQueue").and(takesArguments(int.class))),
             point(named("initializeExecutor").and(takesArguments(2))
                 .and(takesArgumentWithType(0, "java.util.concurrent.ThreadFactory"))
                 .and(takesArgumentWithType(1, "java.util.concurrent.RejectedExecutionHandler")))
