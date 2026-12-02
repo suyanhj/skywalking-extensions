@@ -41,12 +41,14 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
             try {
                 Class<?> listenerType = Class.forName(
                     "org.springframework.context.ApplicationListener", false, loader);
-                Method method = listenerType.getMethod("supportsAsyncExecution");
-                return MethodHandles.publicLookup().unreflect(method);
-            } catch (NoSuchMethodException ignored) {
-                // Spring versions before 6.1 do not define this optional contract.
-                return MethodHandles.dropArguments(
-                    MethodHandles.constant(boolean.class, true), 0, listenerType);
+                try {
+                    Method method = listenerType.getMethod("supportsAsyncExecution");
+                    return MethodHandles.publicLookup().unreflect(method);
+                } catch (NoSuchMethodException ignored) {
+                    // Spring versions before 6.1 do not define this optional contract.
+                    return MethodHandles.dropArguments(
+                        MethodHandles.constant(boolean.class, true), 0, listenerType);
+                }
             } catch (ClassNotFoundException error) {
                 throw new IllegalStateException("Cannot resolve ApplicationListener API", error);
             } catch (IllegalAccessException error) {
