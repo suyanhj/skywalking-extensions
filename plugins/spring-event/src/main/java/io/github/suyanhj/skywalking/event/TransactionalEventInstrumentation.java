@@ -17,7 +17,10 @@ public class TransactionalEventInstrumentation extends ClassInstanceMethodsEnhan
     @Override
     protected ClassMatch enhanceClass() {
         return MultiClassNameMatch.byMultiClassMatch(
-            "org.springframework.context.event.ApplicationListenerMethodAdapter",
+            // Match transaction-specific subclasses, not the common annotation adapter.
+            // The V2 matcher also covers inherited processEvent on these subclasses.
+            "org.springframework.transaction.event.ApplicationListenerMethodTransactionalAdapter",
+            "org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter",
             "org.springframework.transaction.event.TransactionalApplicationListenerAdapter");
     }
 

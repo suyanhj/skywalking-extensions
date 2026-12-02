@@ -7,16 +7,29 @@ import org.apache.skywalking.apm.agent.core.boot.ServiceManager;
 import org.apache.skywalking.apm.agent.core.context.status.StatusCheckService;
 import org.apache.skywalking.apm.agent.core.context.ContextManager;
 import org.apache.skywalking.apm.agent.core.context.trace.AbstractSpan;
+import org.apache.skywalking.apm.agent.core.context.trace.NoopSpan;
+import org.apache.skywalking.apm.agent.core.context.tag.AbstractTag;
+import org.apache.skywalking.apm.agent.core.context.tag.Tags;
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.EnhancedInstance;
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.v2.InstanceMethodsAroundInterceptorV2;
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.v2.MethodInvocationContext;
 
 public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
+    private static final AbstractTag<String> EVENT_TYPE = Tags.ofKey("event.type");
+    private static final AbstractTag<String> EVENT_LISTENER = Tags.ofKey("event.listener");
+    private static final AbstractTag<String> TRANSACTION_PHASE = Tags.ofKey("event.transaction_phase");
+    private static final AbstractTag<String> ERROR_KIND = Tags.ofKey("error.kind");
     @Override
     public void beforeMethod(EnhancedInstance instance, Method method, Object[] args,
                              Class<?>[] types, MethodInvocationContext context) {
         if (!EventPluginConfig.Plugin.Springevent.ACTIVE) return;
-        if (EventPluginConfig.Plugin.Springevent.TRACE_ONLY_ACTIVE && !ContextManager.isActive()) return;
+        if (ContextManager.isActive()) {
+            // IgnoredTracerContext reports -1; do not confuse a real span ID of 0
+            // (or the span-limit NoopSpan ID) with an unsampled context.
+            if (ContextManager.getSpanId() == -1) return;
+        } else if (EventPluginConfig.Plugin.Springevent.TRACE_ONLY_ACTIVE) {
+            return;
+        }
         boolean dispatch = "multicastEvent".equals(method.getName());
         if (dispatch && !EventPluginConfig.Plugin.Springevent.TRACE_PUBLISH) return;
         boolean transactionCallback = "processEvent".equals(method.getName());
@@ -37,13 +50,15 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
         AbstractSpan span = ContextManager.createLocalSpan(operation);
         // Per-invocation state: nested and concurrent callbacks cannot overwrite each other.
         context.setContext(span);
+        // A newly ignored trace or span-limit NoopSpan still needs a matching stop.
+        if (span instanceof NoopSpan) return;
         span.setComponent(transactional ? ComponentsDefine.SPRING_TX : ComponentsDefine.SPRING_ANNOTATION);
-        span.tag("event.type", event.name);
+        span.tag(EVENT_TYPE, event.name);
         if (listener != null) {
-            span.tag("event.listener", listener.listener);
+            span.tag(EVENT_LISTENER, listener.listener);
         }
         if (transactional) {
-            span.tag("event.transaction_phase", EventMetadata.transactionPhase(listenerObject));
+            span.tag(TRANSACTION_PHASE, EventMetadata.transactionPhase(listenerObject));
         }
     }
 
@@ -61,11 +76,11 @@ public class EventInterceptor implements InstanceMethodsAroundInterceptorV2 {
     public void handleMethodException(EnhancedInstance instance, Method method, Object[] args,
                                       Class<?>[] types, Throwable error, MethodInvocationContext context) {
         AbstractSpan span = (AbstractSpan) context.getContext();
-        if (span == null) return;
+        if (span == null || span instanceof NoopSpan) return;
         if (EventPluginConfig.Plugin.Springevent.LOG_EXCEPTION_DETAILS) {
             span.log(error);
         } else {
-            span.tag("error.kind", error.getClass().getName());
+            span.tag(ERROR_KIND, error.getClass().getName());
             if (ServiceManager.INSTANCE.findService(StatusCheckService.class).isError(error)) {
                 span.errorOccurred();
             }

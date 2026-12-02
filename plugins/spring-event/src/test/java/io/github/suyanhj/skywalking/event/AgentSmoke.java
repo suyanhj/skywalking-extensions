@@ -53,9 +53,13 @@ public final class AgentSmoke {
 
     public static void main(String[] args) throws Exception {
         sync();
+        ignoredContext();
         async();
         failure();
         transactional();
+        check(java.util.Arrays.stream(org.springframework.context.event.ApplicationListenerMethodAdapter.class.getDeclaredMethods())
+            .noneMatch(m -> m.getName().startsWith("$sw$original$processEvent$")),
+            "ordinary adapter must not have transaction processEvent interception");
         transactionalPayloadFactory();
         annotatedNested();
         annotatedAsync();
@@ -82,6 +86,27 @@ public final class AgentSmoke {
             ContextManager.stopSpan();
         }
         check(!ContextManager.isActive(), "sync context leaked");
+    }
+
+    private static void ignoredContext() {
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        final int[] calls = {0};
+        bus.addApplicationListener((ApplicationListener<ApplicationEvent>) event -> {
+            calls[0]++;
+            check(ContextManager.getSpanId() == -1, "ignored context replaced");
+        });
+        // An empty operation name deterministically creates an IgnoredTracerContext.
+        org.apache.skywalking.apm.agent.core.context.trace.AbstractSpan parent =
+            ContextManager.createLocalSpan("");
+        try {
+            check(ContextManager.getSpanId() == -1, "expected ignored context");
+            bus.multicastEvent(new TestEvent());
+            check(calls[0] == 1, "ignored event was not delivered");
+            check(ContextManager.activeSpan() == parent, "ignored parent changed");
+        } finally {
+            ContextManager.stopSpan(parent);
+        }
+        check(!ContextManager.isActive(), "ignored context leaked");
     }
 
     private static void async() throws Exception {

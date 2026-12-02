@@ -175,17 +175,26 @@ final class EventMetadata {
         }
     };
 
+    private static final ClassValue<Method> TRANSACTION_PHASE_GETTER = new ClassValue<Method>() {
+        @Override protected Method computeValue(Class<?> type) {
+            try {
+                Class<?> contract = Class.forName(TX_LISTENER, false, type.getClassLoader());
+                return contract.isAssignableFrom(type) ? contract.getMethod("getTransactionPhase") : null;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                return null;
+            }
+        }
+    };
+
     static String transactionPhase(Object listener) {
         Metadata metadata = metadata(listener);
         if (metadata != null && metadata.phase != null) return metadata.phase;
         try {
             // The public interface is available from Spring 5.3. Programmatic
             // listeners may change their phase after construction.
-            Class<?> contract = Class.forName(
-                TX_LISTENER,
-                false, listener.getClass().getClassLoader());
-            if (contract.isInstance(listener)) {
-                Object phase = contract.getMethod("getTransactionPhase").invoke(listener);
+            Method getter = TRANSACTION_PHASE_GETTER.get(listener.getClass());
+            if (getter != null) {
+                Object phase = getter.invoke(listener);
                 if (phase instanceof Enum) return ((Enum<?>) phase).name();
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {

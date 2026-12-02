@@ -79,7 +79,7 @@ bash scripts/append-config.sh /opt/skywalking-agent/config/agent.config
 
 事件插件不独立传播异步上下文，也不保证事件 Span 包含 @Async 方法实际业务执行耗时。
 
-性能优先部署可只启用发布追踪：保持 active / trace_publish=true，并设置 trace_listener=false、trace_transactional=false。这样不增强监听器分发、事务回调和适配器构造方法；若仍需少数业务方法耗时，可结合生成器和官方 Customize Enhance 精确匹配。所有开关重启生效，保留原有插件定义名称及默认值。启用事务回调时，继承自普通适配器的 processEvent 仍可能在普通注解监听器上进入拦截器；不需要事务追踪时应关闭该开关。
+性能优先部署可只启用发布追踪：保持 active / trace_publish=true，并设置 trace_listener=false、trace_transactional=false。这样不增强监听器分发、事务回调和适配器构造方法；若仍需少数业务方法耗时，可结合生成器和官方 Customize Enhance 精确匹配。所有开关重启生效，保留原有插件定义名称及默认值。事务回调只匹配事务专用适配器；普通注解监听器不安装事务 processEvent 拦截。不需要事务追踪时仍建议关闭该开关。已存在的忽略上下文提前跳过事件元数据和 Span 创建；新产生的 NoopSpan 保留配对停止。普通监听器 Span 表示分发调用（包括条件判断），不保证条件命中或业务方法体实际执行；Spring 未分发的监听器不会产生 Span。
 
 ## 手动测试 Demo
 
