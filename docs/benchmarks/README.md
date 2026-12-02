@@ -7,3 +7,9 @@
 模式：官方 Agent baseline（未安装扩展）、事件 JAR installed disabled、仅发布、完整、仅监听器、仅已有上下文；两版本相同设置（仅发布/仅监听关闭事务），线程池指标插件不安装，官方 JDK 线程池传播保持启用。历史报告保持不变。
 
 PR 添加 benchmark 标签按需触发 Offline event benchmark；标签保留期间后续提交也执行。普通 PR/main 不跑压测。也可手动指定旧提交 SHA。GitHub Actions Job Summary 输出三轮中位数及同比；Artifacts 保存逐轮 CSV、环境、插件哈希和每个 JVM 日志。CI 共享机器结果有波动，不设硬性吞吐门槛。
+
+## Active-only 优化路径
+
+当 `TRACE_ONLY_ACTIVE=true` 时，公共事件插件不再对每次 `doInvokeListener` 使用 V2 MethodDelegation。它改为在 `getApplicationListeners(event, eventType)` 返回时进行一次拦截：无有效父 Span 或事件过滤未命中时，原样返回 Spring 的监听器集合；存在有效父 Span 时，返回保持原顺序的轻量集合视图，由监听器包装器在回调时创建/结束 Listener Span。包装器缓存按监听器弱身份引用，包装器本身只弱引用业务监听器，避免静态缓存延长应用上下文生命周期。
+
+该路径保留 active-only 下的发布 Span、普通监听器 Span、事务分发 Span（按原开关）以及异常标记。默认 `TRACE_ONLY_ACTIVE=false` 的完整追踪路径不变。需要通过完整 Spring 矩阵、Agent Smoke 和离线基准确认不同版本的继承方法增强、异步上下文、异常处理、事务监听器及监听器过滤行为。若某个自定义 Multicaster 不匹配 SimpleApplicationEventMulticaster，则不走此优化路径。

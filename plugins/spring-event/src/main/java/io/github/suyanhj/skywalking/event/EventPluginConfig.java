@@ -36,9 +36,17 @@ public final class EventPluginConfig {
         return Plugin.Springevent.ACTIVE && Plugin.Springevent.TRACE_TRANSACTIONAL;
     }
 
+    static boolean listenerEnabled() {
+        return Plugin.Springevent.ACTIVE && Plugin.Springevent.TRACE_LISTENER;
+    }
+
+    static boolean transactionalDispatchEnabled() {
+        return Plugin.Springevent.ACTIVE && Plugin.Springevent.TRACE_TRANSACTIONAL
+            && Plugin.Springevent.TRACE_TRANSACTIONAL_DISPATCH;
+    }
+
     static boolean dispatchEnabled() {
-        return Plugin.Springevent.ACTIVE && (Plugin.Springevent.TRACE_LISTENER
-            || (Plugin.Springevent.TRACE_TRANSACTIONAL && Plugin.Springevent.TRACE_TRANSACTIONAL_DISPATCH));
+        return listenerEnabled() || transactionalDispatchEnabled();
     }
 
     static boolean metadataEnabled() {

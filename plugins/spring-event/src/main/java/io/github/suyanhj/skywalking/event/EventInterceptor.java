@@ -29,9 +29,15 @@ public abstract class EventInterceptor implements InstanceMethodsAroundIntercept
 
     static AbstractSpan start(String operation, EventMetadata.EventType event, EventMetadata.Metadata listener,
                               Component component, MethodInvocationContext context) {
-        AbstractSpan span = ContextManager.createLocalSpan(operation);
+        AbstractSpan span = startSpan(operation, event, listener, component);
         context.setContext(span);
-        if (span instanceof NoopSpan) return null;
+        return span instanceof NoopSpan ? null : span;
+    }
+
+    static AbstractSpan startSpan(String operation, EventMetadata.EventType event, EventMetadata.Metadata listener,
+                                  Component component) {
+        AbstractSpan span = ContextManager.createLocalSpan(operation);
+        if (span instanceof NoopSpan) return span;
         span.setComponent(component);
         span.tag(EVENT_TYPE, event.name);
         if (listener != null) span.tag(EVENT_LISTENER, listener.listener);
@@ -56,6 +62,11 @@ public abstract class EventInterceptor implements InstanceMethodsAroundIntercept
     public void handleMethodException(EnhancedInstance instance, Method method, Object[] args,
                                       Class<?>[] types, Throwable error, MethodInvocationContext context) {
         AbstractSpan span = (AbstractSpan) context.getContext();
+        if (span == null || span instanceof NoopSpan) return;
+        recordException(span, error);
+    }
+
+    static void recordException(AbstractSpan span, Throwable error) {
         if (span == null || span instanceof NoopSpan) return;
         if (EventPluginConfig.Plugin.Springevent.LOG_EXCEPTION_DETAILS) {
             span.log(error);
