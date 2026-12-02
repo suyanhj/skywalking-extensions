@@ -25,8 +25,9 @@ import org.springframework.context.event.SimpleApplicationEventMulticaster;
  *
  * The wrapper collection is a view over Spring's already-resolved collection:
  * it preserves ordering and keeps listener instances strongly reachable for the
- * duration of dispatch. Cached wrappers hold weak listener references, so the
- * registry does not retain application listeners or their ApplicationContext.
+ * duration of dispatch. The registry caches metadata by weak listener identity;
+ * each dispatch wrapper strongly retains its listener until its callback finishes,
+ * which is required for asynchronous prototype listeners without retaining contexts.
  */
 final class EventListenerWrapper implements ApplicationListener<ApplicationEvent> {
     private static final Map<SimpleApplicationEventMulticaster, WrapperRegistry> REGISTRIES =
@@ -57,13 +58,13 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
         }
     };
 
-    private final WeakReference<ApplicationListener<?>> delegate;
+    private final ApplicationListener<?> delegate;
     private final EventMetadata.Metadata metadata;
     private final boolean transactional;
 
     private EventListenerWrapper(ApplicationListener<?> delegate, EventMetadata.Metadata metadata,
                                  boolean transactional) {
-        this.delegate = new WeakReference<ApplicationListener<?>>(delegate);
+        this.delegate = delegate;
         this.metadata = metadata;
         this.transactional = transactional;
     }
@@ -87,10 +88,7 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
      * through a cached interface MethodHandle when the running Spring API has it.
      */
     public boolean supportsAsyncExecution() {
-        ApplicationListener<?> target = delegate.get();
-        if (target == null) {
-            return true;
-        }
+        ApplicationListener<?> target = delegate;
         MethodHandle handle = ASYNC_SUPPORT.get(target.getClass());
         try {
             return (boolean) handle.invoke(target);
@@ -104,10 +102,7 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
     @SuppressWarnings("unchecked")
     public void onApplicationEvent(ApplicationEvent event) {
         ApplicationListener<ApplicationEvent> target =
-            (ApplicationListener<ApplicationEvent>) delegate.get();
-        if (target == null) {
-            return;
-        }
+            (ApplicationListener<ApplicationEvent>) delegate;
         if (!EventInterceptor.canTrace()) {
             target.onApplicationEvent(event);
             return;
@@ -191,39 +186,53 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
 
     private static final class WrapperRegistry {
         private final ReferenceQueue<ApplicationListener<?>> collected = new ReferenceQueue<ApplicationListener<?>>();
-        private final Map<IdentityReference, EventListenerWrapper> wrappers =
-            new HashMap<IdentityReference, EventListenerWrapper>();
+        private final Map<IdentityReference, ListenerPlan> plans =
+            new HashMap<IdentityReference, ListenerPlan>();
 
         synchronized ApplicationListener<?> wrap(ApplicationListener<?> listener) {
             if (listener == null || listener instanceof EventListenerWrapper) {
                 return listener;
             }
-            boolean transactional = EventMetadata.transactional(listener);
-            if (transactional ? !EventPluginConfig.transactionalDispatchEnabled()
-                    : !EventPluginConfig.listenerEnabled()) {
-                return listener;
-            }
-            EventMetadata.Metadata metadata = EventMetadata.listenerMetadata(listener);
-            if (!metadata.accepted) {
-                return listener;
-            }
 
             expungeCollected();
             IdentityReference lookup = new IdentityReference(listener, null);
-            EventListenerWrapper wrapper = wrappers.get(lookup);
-            if (wrapper != null) {
-                return wrapper;
+            ListenerPlan plan = plans.get(lookup);
+            if (plan == null) {
+                boolean transactional = EventMetadata.transactional(listener);
+                boolean enabled = transactional
+                    ? EventPluginConfig.transactionalDispatchEnabled()
+                    : EventPluginConfig.listenerEnabled();
+                EventMetadata.Metadata metadata = enabled ? EventMetadata.listenerMetadata(listener) : null;
+                enabled = enabled && metadata.accepted;
+                plan = new ListenerPlan(metadata, transactional, enabled);
+                plans.put(new IdentityReference(listener, collected), plan);
             }
-            wrapper = new EventListenerWrapper(listener, metadata, transactional);
-            wrappers.put(new IdentityReference(listener, collected), wrapper);
-            return wrapper;
+            if (!plan.enabled) {
+                return listener;
+            }
+            // A fresh invocation wrapper keeps prototype listeners alive after
+            // Spring returns from multicastEvent and async tasks are still queued.
+            return new EventListenerWrapper(listener, plan.metadata, plan.transactional);
         }
 
         private void expungeCollected() {
             IdentityReference reference;
             while ((reference = (IdentityReference) collected.poll()) != null) {
-                wrappers.remove(reference);
+                plans.remove(reference);
             }
+        }
+
+    }
+
+    private static final class ListenerPlan {
+        private final EventMetadata.Metadata metadata;
+        private final boolean transactional;
+        private final boolean enabled;
+
+        private ListenerPlan(EventMetadata.Metadata metadata, boolean transactional, boolean enabled) {
+            this.metadata = metadata;
+            this.transactional = transactional;
+            this.enabled = enabled;
         }
     }
 
