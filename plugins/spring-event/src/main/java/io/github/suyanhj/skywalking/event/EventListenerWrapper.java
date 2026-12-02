@@ -43,9 +43,12 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
                     "org.springframework.context.ApplicationListener", false, loader);
                 Method method = listenerType.getMethod("supportsAsyncExecution");
                 return MethodHandles.publicLookup().unreflect(method);
-            } catch (ClassNotFoundException | NoSuchMethodException ignored) {
+            } catch (NoSuchMethodException ignored) {
                 // Spring versions before 6.1 do not define this optional contract.
-                return null;
+                return MethodHandles.dropArguments(
+                    MethodHandles.constant(boolean.class, true), 0, listenerType);
+            } catch (ClassNotFoundException error) {
+                throw new IllegalStateException("Cannot resolve ApplicationListener API", error);
             } catch (IllegalAccessException error) {
                 throw new IllegalStateException("Cannot access ApplicationListener.supportsAsyncExecution", error);
             }
@@ -87,9 +90,6 @@ final class EventListenerWrapper implements ApplicationListener<ApplicationEvent
             return true;
         }
         MethodHandle handle = ASYNC_SUPPORT.get(target.getClass());
-        if (handle == null) {
-            return true;
-        }
         try {
             return (boolean) handle.invoke(target);
         } catch (Throwable error) {
