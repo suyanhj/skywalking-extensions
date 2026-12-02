@@ -149,6 +149,36 @@ public final class EventConfigSmoke {
             ContextManager.stopSpan();
         }
         if (ContextManager.isActive()) throw new AssertionError("active context leaked");
+        activeOnlyFailure();
+    }
+
+    private static void activeOnlyFailure() {
+        AtomicReference<AbstractTracingSpan> listenerSpan = new AtomicReference<>();
+        AtomicReference<Throwable> caught = new AtomicReference<>();
+        IllegalStateException expected = new IllegalStateException("active-only listener failure");
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        bus.addApplicationListener((ApplicationListener<AllowedEvent>) event -> {
+            listenerSpan.set((AbstractTracingSpan) ContextManager.activeSpan());
+            throw expected;
+        });
+        bus.setErrorHandler(caught::set);
+        ContextManager.createLocalSpan("config/parent-error");
+        try {
+            bus.multicastEvent(new AllowedEvent());
+            if (caught.get() != expected) throw new AssertionError("active-only listener exception changed");
+            AbstractTracingSpan span = listenerSpan.get();
+            if (span == null) throw new AssertionError("active-only listener span missing on exception");
+            SpanObject.Builder data = span.transform();
+            if (!data.getIsError()) throw new AssertionError("active-only listener error status missing");
+            if (data.getTagsList().stream().noneMatch(tag ->
+                    "error.kind".equals(tag.getKey()) && IllegalStateException.class.getName().equals(tag.getValue()))) {
+                throw new AssertionError("active-only listener error tag missing");
+            }
+            check(ContextManager.activeSpan().getOperationName(), "config/parent-error");
+        } finally {
+            ContextManager.stopSpan();
+        }
+        if (ContextManager.isActive()) throw new AssertionError("active-only exception context leaked");
     }
 
     public static class TransactionListener {
