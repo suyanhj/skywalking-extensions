@@ -1,0 +1,67 @@
+name: Offline event benchmark
+on:
+  pull_request:
+    types: [synchronize, labeled, reopened]
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: "Baseline commit SHA (pre-refactor)"
+        required: true
+        default: "21b604c17a0897d5578182ffb858bd1a355da480"
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: offline-event-benchmark-${{ github.ref }}-${{ github.event.action || 'manual' }}-${{ github.event.label.name || 'none' }}
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    if: github.event_name == 'workflow_dispatch' || (contains(github.event.pull_request.labels.*.name, 'benchmark') && (github.event.action != 'labeled' || github.event.label.name == 'benchmark'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {java: 8, boot: '2.3'}
+          - {java: 21, boot: '3.5'}
+    env:
+      DEMO_BOOT: ${{ matrix.boot }}
+      BASELINE: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java }}
+          cache: maven
+      - name: Resolve Agent version
+        id: agent
+        run: |
+          version="$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: .agent/${{ steps.agent.outputs.version }}
+          key: skywalking-agent-v3-${{ runner.os }}-${{ steps.agent.outputs.version }}
+      - name: Build candidate and baseline against identical Agent
+        run: |
+          [[ "$BASELINE" =~ ^[a-f0-9]{40}$ ]]
+          git worktree add --detach "$RUNNER_TEMP/benchmark-before" "$BASELINE"
+          bash scripts/build.sh -Pboot-$DEMO_BOOT -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus -DskipTests
+          export SW_AGENT_HOME="$PWD/.agent/${{ steps.agent.outputs.version }}/skywalking-agent"
+          export SW_AGENT_VERSION="${{ steps.agent.outputs.version }}"
+          (cd "$RUNNER_TEMP/benchmark-before" && bash scripts/build.sh -Pboot-$DEMO_BOOT -pl plugins/spring-event -DskipTests)
+      - name: Measure before and after on the same runner (no OAP)
+        run: bash scripts/benchmark-event.sh "$RUNNER_TEMP/benchmark-before"
+      - name: Upload raw results and summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: event-benchmark-boot${{ matrix.boot }}-java${{ matrix.java }}
+          path: benchmark-results/
+          if-no-files-found: warn

@@ -17,13 +17,13 @@
             <groupId>org.springframework</groupId>
             <artifactId>spring-context</artifactId>
             <version>${spring.version}</version>
-            <scope>test</scope>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>org.springframework</groupId>
             <artifactId>spring-tx</artifactId>
             <version>${spring.version}</version>
-            <scope>test</scope>
+            <scope>provided</scope>
         </dependency>
         <dependency>
             <groupId>junit</groupId>
@@ -33,7 +33,7 @@
         </dependency>
     </dependencies>
     <build>
-        <finalName>spring-event-plugin-${project.version}-agent-${skywalking.version}</finalName>
+        <finalName>spring-event-plugin-${extension.artifact.version}-agent-${skywalking.version}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

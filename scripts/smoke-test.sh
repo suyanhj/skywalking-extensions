@@ -11,17 +11,13 @@ source_agent="${SW_AGENT_HOME:-$PWD/.agent/$version/skywalking-agent}"
 test -f "$source_agent/skywalking-agent.jar"
 temp="$(mktemp -d)"
 trap 'rm -rf "$temp"' EXIT
-cp -a "$source_agent" "$temp/agent"
 agent="$temp/agent"
-bash scripts/append-config.sh "$agent/config/agent.config"
-# Use the actual version-aligned plugin and the official context propagation plugin.
-rm -f "$agent/plugins/"spring-event-plugin-*.jar
-cp "$module/target/spring-event-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
-cp "$agent/bootstrap-plugins/"apm-jdk-threadpool-plugin-*.jar "$agent/plugins/"
+# Smoke tests and the launcher use the exact same version-aligned artifact selection.
+source scripts/prepare-demo-agent.sh
+prepare_demo_agent "$agent"
 mvn -B -P"$profile" "${framework_args[@]}" -pl plugins/spring-event -Dskywalking.version="$version" \
     org.apache.maven.plugins:maven-dependency-plugin:3.8.1:build-classpath \
     -Dmdep.includeScope=test -Dmdep.outputFile="$temp/classpath"
-cp "$PWD/plugins/threadpool-monitor/target/threadpool-monitor-plugin-0.1.0-SNAPSHOT-agent-$version.jar" "$agent/plugins/"
 export SW_AGENT_SAMPLE=-1
 export SW_AGENT_KEEP_TRACING=true
 export SW_AGENT_NAME=extension-smoke
@@ -48,6 +44,14 @@ timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
     exit 1
 }
 
+# Exercise the active-only fast path on every Spring version in the compatibility matrix.
+event_smoke=io.github.suyanhj.skywalking.event.EventConfigSmoke
+SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true timeout 60s java \
+    "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" active-only
+SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false \
+    SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true timeout 60s java \
+    "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-dispatch
+
 # Boot matrix only: exercise the exact HTTP endpoints used for manual OAP acceptance.
 # Framework-only jobs intentionally do not build the demo.
 if [[ -z "${SPRING_VERSION:-}" ]]; then
@@ -73,10 +77,10 @@ if [[ -z "${SPRING_VERSION:-}" ]]; then
             SW_PLUGIN_SPRINGEVENT_LISTENER_EXCLUDE_PACKAGES='io.github.suyanhj.skywalking.event.EventConfigSmoke$SelectedExcluded' \
             timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" listener-filters
         SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" publish
-        SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" active-only
+        SW_PLUGIN_SPRINGEVENT_TRACE_LISTENER=false SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL=false \
+            timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" publish-only
         SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" standalone
         SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-no-dispatch
-        SW_PLUGIN_SPRINGEVENT_TRACE_TRANSACTIONAL_DISPATCH=true timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$event_classpath" "$event_smoke" transaction-dispatch
         SW_PLUGIN_SPRINGTHREADPOOL_ACTIVE=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" disabled
         SW_PLUGIN_SPRINGTHREADPOOL_COLLECT_WORKER_COUNTS=false timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" lightweight
         SW_PLUGIN_SPRINGTHREADPOOL_MAX_POOLS=1 SW_PLUGIN_SPRINGTHREADPOOL_INCLUDE_NAMES='Selected-' \

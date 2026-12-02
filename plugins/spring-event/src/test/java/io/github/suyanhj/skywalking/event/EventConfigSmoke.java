@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package io.github.suyanhj.skywalking.event;
 
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.apache.skywalking.apm.agent.core.context.ContextManager;
 import org.apache.skywalking.apm.agent.core.context.trace.AbstractTracingSpan;
@@ -48,6 +49,10 @@ public final class EventConfigSmoke {
             listenerFilters();
             System.exit(0);
         }
+        if ("disabled".equals(mode) || "publish".equals(mode) || "publish-only".equals(mode)
+                || "filters".equals(mode)) {
+            checkEnhancement(mode);
+        }
         SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
         AtomicReference<String> op = new AtomicReference<>();
         bus.addApplicationListener((ApplicationListener<ApplicationEvent>) event ->
@@ -57,10 +62,10 @@ public final class EventConfigSmoke {
             try {
                 bus.multicastEvent(new AllowedEvent());
                 String expected = "filters".equals(mode) ? "SpringEvent/listener/" :
-                    "publish".equals(mode) ? "SpringEvent/publish/" : "config/parent";
+                    ("publish".equals(mode) || "publish-only".equals(mode)) ? "SpringEvent/publish/" : "config/parent";
                 check(op.get(), expected);
                 bus.multicastEvent(new BlockedEvent());
-                check(op.get(), "publish".equals(mode) ? "SpringEvent/publish/" : "config/parent");
+                check(op.get(), ("publish".equals(mode) || "publish-only".equals(mode)) ? "SpringEvent/publish/" : "config/parent");
                 bus.multicastEvent(new ContextRefreshedEvent(source));
                 // Explicit empty exclusion must override the built-in framework exclusion.
                 check(op.get(), "filters".equals(mode) ? "SpringEvent/listener/" : "config/parent");
@@ -72,6 +77,26 @@ public final class EventConfigSmoke {
         if (ContextManager.isActive()) throw new AssertionError("context leaked");
         System.out.println("Event config " + mode + " passed");
         System.exit(0);
+    }
+
+    private static void checkEnhancement(String mode) {
+        boolean publish = mode.startsWith("publish");
+        boolean listener = "filters".equals(mode);
+        checkOriginal(SimpleApplicationEventMulticaster.class, "multicastEvent", publish);
+        checkOriginal(SimpleApplicationEventMulticaster.class, "doInvokeListener", listener);
+        if ("disabled".equals(mode) || "publish-only".equals(mode)) {
+            Class<?> adapter = org.springframework.context.event.ApplicationListenerMethodAdapter.class;
+            checkOriginal(adapter, "processEvent", false);
+            if (org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.EnhancedInstance.class
+                    .isAssignableFrom(adapter)) throw new AssertionError("Disabled adapter still enhanced");
+        }
+    }
+
+    private static void checkOriginal(Class<?> type, String method, boolean expected) {
+        boolean found = java.util.Arrays.stream(type.getDeclaredMethods())
+            .anyMatch(m -> m.getName().startsWith("$sw$original$" + method + "$"));
+        if (found != expected) throw new AssertionError("Unexpected enhancement: " + type + "#" + method
+            + ", expected=" + expected + ", found=" + found);
     }
 
     private static void checkError(RuntimeException failure, boolean expectedError, boolean details) {
@@ -125,6 +150,72 @@ public final class EventConfigSmoke {
             ContextManager.stopSpan();
         }
         if (ContextManager.isActive()) throw new AssertionError("active context leaked");
+        activeOnlyFailure();
+        activeOnlyAsyncCapability();
+    }
+
+    private static void activeOnlyAsyncCapability() {
+        try {
+            ApplicationListener.class.getMethod("supportsAsyncExecution");
+        } catch (NoSuchMethodException olderSpring) {
+            return;
+        }
+        AtomicBoolean executorUsed = new AtomicBoolean();
+        AtomicBoolean listenerCalled = new AtomicBoolean();
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        bus.setTaskExecutor(task -> {
+            executorUsed.set(true);
+            task.run();
+        });
+        bus.addApplicationListener(new ApplicationListener<AllowedEvent>() {
+            @Override
+            public void onApplicationEvent(AllowedEvent event) {
+                listenerCalled.set(true);
+            }
+
+            // Introduced by Spring 6.1; intentionally no @Override for Spring 5.x compilation.
+            public boolean supportsAsyncExecution() {
+                return false;
+            }
+        });
+        ContextManager.createLocalSpan("config/parent-async-capability");
+        try {
+            bus.multicastEvent(new AllowedEvent());
+            if (!listenerCalled.get()) throw new AssertionError("sync-only listener was not invoked");
+            if (executorUsed.get()) throw new AssertionError("wrapper changed supportsAsyncExecution=false");
+        } finally {
+            ContextManager.stopSpan();
+        }
+        if (ContextManager.isActive()) throw new AssertionError("async capability context leaked");
+    }
+
+    private static void activeOnlyFailure() {
+        AtomicReference<AbstractTracingSpan> listenerSpan = new AtomicReference<>();
+        AtomicReference<Throwable> caught = new AtomicReference<>();
+        IllegalStateException expected = new IllegalStateException("active-only listener failure");
+        SimpleApplicationEventMulticaster bus = new SimpleApplicationEventMulticaster();
+        bus.addApplicationListener((ApplicationListener<AllowedEvent>) event -> {
+            listenerSpan.set((AbstractTracingSpan) ContextManager.activeSpan());
+            throw expected;
+        });
+        bus.setErrorHandler(caught::set);
+        ContextManager.createLocalSpan("config/parent-error");
+        try {
+            bus.multicastEvent(new AllowedEvent());
+            if (caught.get() != expected) throw new AssertionError("active-only listener exception changed");
+            AbstractTracingSpan span = listenerSpan.get();
+            if (span == null) throw new AssertionError("active-only listener span missing on exception");
+            SpanObject.Builder data = span.transform();
+            if (!data.getIsError()) throw new AssertionError("active-only listener error status missing");
+            if (data.getTagsList().stream().noneMatch(tag ->
+                    "error.kind".equals(tag.getKey()) && IllegalStateException.class.getName().equals(tag.getValue()))) {
+                throw new AssertionError("active-only listener error tag missing");
+            }
+            check(ContextManager.activeSpan().getOperationName(), "config/parent-error");
+        } finally {
+            ContextManager.stopSpan();
+        }
+        if (ContextManager.isActive()) throw new AssertionError("active-only exception context leaked");
     }
 
     public static class TransactionListener {

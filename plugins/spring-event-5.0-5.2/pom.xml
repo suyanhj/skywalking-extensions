@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>io.github.suyanhj.skywalking</groupId>
+        <artifactId>skywalking-extensions</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+        <relativePath>../../pom.xml</relativePath>
+    </parent>
+    <artifactId>spring-event-5.0-5.2-plugin</artifactId>
+    <dependencies>
+        <dependency>
+            <groupId>local.skywalking</groupId>
+            <artifactId>agent-distribution</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.suyanhj.skywalking</groupId>
+            <artifactId>spring-event-plugin</artifactId>
+            <version>${project.version}</version>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+    <build>
+        <finalName>spring-event-5.0-5.2-plugin-${extension.artifact.version}-agent-${skywalking.version}</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <archive><manifestEntries>
+                        <SkyWalking-Agent-Version>${skywalking.version}</SkyWalking-Agent-Version>
+                    </manifestEntries></archive>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

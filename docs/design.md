@@ -62,3 +62,16 @@ SW_AGENT_SPAN_LIMIT 限制单个 Segment 的 Span 数，而非整个分布式 Tr
 只按需增加构建设施和测试。使用合成示例，不提交私有业务代码、数据、凭据或生产标识。
 
 正式版本通过 Git 标签触发自动发布；生成器可独立发布，完整项目必须包含两个插件并通过兼容性矩阵。详见[发布指南](release.md)。
+
+
+### 性能优先的增强边界
+
+Agent 9.6.0 标准 V2 插件 SPI 以 Byte Buddy `MethodDelegation` 实现前置、后置和异常处理，并非 Byte Buddy 原生 `Advice`。参见 [ClassEnhancePluginDefineV2](https://github.com/apache/skywalking-java/blob/v9.6.0/apm-sniffer/apm-agent-core/src/main/java/org/apache/skywalking/apm/agent/core/plugin/interceptor/enhance/v2/ClassEnhancePluginDefineV2.java) 和 [InstMethodsInterV2](https://github.com/apache/skywalking-java/blob/v9.6.0/apm-sniffer/apm-agent-core/src/main/java/org/apache/skywalking/apm/agent/core/plugin/interceptor/enhance/v2/InstMethodsInterV2.java)。仅在拦截器内 return 无法消除通用参数、调用上下文及计时成本。启动阶段根据原有开关选择发布、分发、事务和构造增强点，不改插件定义名称；完整追踪缓存按类或适配器实例稳定的操作名和过滤结果，标准 PayloadApplicationEvent 使用公共 getter。事务阶段仍按现有语义读取。
+
+不修改 Agent Core，也不将未经真实 Agent 验证的原生 Advice 注入主线。若后续独立原型能验证可见性、异常安全、官方插件共存和 JDK 8/21，再考虑是否有足够收益。历史压测报告保留原始测量提交，不视为本次优化的验证结果。
+
+补充：保留标准 MethodDelegation，不在事件插件检测或去重 Customize Enhance（两者观测边界不同）。已有 IgnoredTracerContext（Agent 9.6.0 getSpanId=-1）提前退出；首次返回 NoopSpan 时仍配对 stop，不自行改变采样或 Span 限制。固定 tag key 复用官方 Tags，事务阶段通过版本专用公共 API 读取，不缓存可变阶段值。事务 processEvent 增强匹配具体事务适配器，须由完整 Spring 兼容矩阵验证继承方法及 fallback。普通事件分发先由 Spring 筛选事件类型，条件注解在适配器内判断；不重复计算 SpEL、不预枚举未命中监听器、不将分发尝试误称为实际业务执行。若需仅记录实际调用，应单独验证 doInvoke 边界及事件类型、嵌套、异步和无参监听器语义，不贸然增加每次分发的额外增强。
+
+### 版本专用增强
+
+公共 spring-event-plugin 保留普通事件、配置、元数据、Span 生命周期；旧事务适配器和 5.3+ 事务适配器各自独立 JAR。增强定义以字符串静态绑定专用 interceptor，现代版本使用 TransactionalApplicationListener Witness 与直接 getter；旧版本通过构造参数和公开合并注解获取阶段。三者同时安装，保持原插件 ID（包括跨 JAR 同名定义），不重复增强普通事件。新版编程式监听器的可变阶段通过构造时保存的公共 getter 函数读取，注解事务阶段从固定注解读取；元数据冲突时安全降级。普通插件不加载新版事务接口。所有产物编译 Java 8 字节码，现代事务模块固定编译依赖 Spring 5.3.31（provided），不向 JAR 打包 Spring。完整矩阵验证实际运行框架 API。

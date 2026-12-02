@@ -7,7 +7,7 @@ import org.apache.skywalking.apm.agent.core.plugin.interceptor.ConstructorInterc
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.v2.InstanceMethodsInterceptV2Point;
 import org.apache.skywalking.apm.agent.core.plugin.interceptor.enhance.v2.ClassInstanceMethodsEnhancePluginDefineV2;
 import org.apache.skywalking.apm.agent.core.plugin.match.ClassMatch;
-import org.apache.skywalking.apm.agent.core.plugin.match.MultiClassNameMatch;
+import org.apache.skywalking.apm.agent.core.plugin.match.NameMatch;
 
 import static org.apache.skywalking.apm.dependencies.net.bytebuddy.matcher.ElementMatchers.takesArguments;
 import static org.apache.skywalking.apm.agent.core.plugin.bytebuddy.ArgumentTypeNameMatch.takesArgumentWithType;
@@ -16,13 +16,12 @@ import static org.apache.skywalking.apm.agent.core.plugin.bytebuddy.ArgumentType
 public class ListenerMetadataInstrumentation extends ClassInstanceMethodsEnhancePluginDefineV2 {
     @Override
     protected ClassMatch enhanceClass() {
-        return MultiClassNameMatch.byMultiClassMatch(
-            "org.springframework.context.event.ApplicationListenerMethodAdapter",
-            "org.springframework.transaction.event.TransactionalApplicationListenerAdapter");
+        return NameMatch.byName("org.springframework.context.event.ApplicationListenerMethodAdapter");
     }
 
     @Override
     public ConstructorInterceptPoint[] getConstructorsInterceptPoints() {
+        if (!EventPluginConfig.metadataEnabled()) return null;
         return new ConstructorInterceptPoint[] {
             new ConstructorInterceptPoint() {
                 @Override
@@ -30,9 +29,7 @@ public class ListenerMetadataInstrumentation extends ClassInstanceMethodsEnhance
                     return takesArguments(3)
                         .and(takesArgumentWithType(0, "java.lang.String"))
                         .and(takesArgumentWithType(1, "java.lang.Class"))
-                        .and(takesArgumentWithType(2, "java.lang.reflect.Method"))
-                        .or(takesArguments(1)
-                            .and(takesArgumentWithType(0, "org.springframework.context.ApplicationListener")));
+                        .and(takesArgumentWithType(2, "java.lang.reflect.Method"));
                 }
 
                 @Override

@@ -13,12 +13,15 @@ import static org.apache.skywalking.apm.dependencies.net.bytebuddy.matcher.Eleme
 import static org.apache.skywalking.apm.dependencies.net.bytebuddy.matcher.ElementMatchers.takesArguments;
 import static org.apache.skywalking.apm.agent.core.plugin.bytebuddy.ArgumentTypeNameMatch.takesArgumentWithType;
 
-public class TransactionalEventInstrumentation extends ClassInstanceMethodsEnhancePluginDefineV2 {
+public class ModernTransactionInstrumentation extends ClassInstanceMethodsEnhancePluginDefineV2 {
     @Override
     protected ClassMatch enhanceClass() {
-        return MultiClassNameMatch.byMultiClassMatch(
-            "org.springframework.context.event.ApplicationListenerMethodAdapter",
-            "org.springframework.transaction.event.TransactionalApplicationListenerAdapter");
+        return MultiClassNameMatch.byMultiClassMatch("org.springframework.transaction.event.TransactionalApplicationListenerMethodAdapter", "org.springframework.transaction.event.TransactionalApplicationListenerAdapter");
+    }
+
+    @Override
+    protected String[] witnessClasses() {
+        return new String[] {"org.springframework.transaction.event.TransactionalApplicationListener"};
     }
 
     @Override
@@ -28,6 +31,7 @@ public class TransactionalEventInstrumentation extends ClassInstanceMethodsEnhan
 
     @Override
     public InstanceMethodsInterceptV2Point[] getInstanceMethodsInterceptV2Points() {
+        if (!EventPluginConfig.transactionalEnabled()) return null;
         return new InstanceMethodsInterceptV2Point[] {
             point(named("processEvent").and(takesArguments(1))
                 .and(takesArgumentWithType(0, "org.springframework.context.ApplicationEvent")))
@@ -43,7 +47,7 @@ public class TransactionalEventInstrumentation extends ClassInstanceMethodsEnhan
 
             @Override
             public String getMethodsInterceptorV2() {
-                return "io.github.suyanhj.skywalking.event.EventInterceptor";
+                return "io.github.suyanhj.skywalking.event.ModernTransactionInterceptor";
             }
 
             @Override
