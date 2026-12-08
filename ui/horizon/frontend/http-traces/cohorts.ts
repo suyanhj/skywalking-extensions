@@ -44,6 +44,16 @@ export function compareCohorts(rows:Entry[],keys:ReadonlySet<string>,traces:Map<
   for(const name of instances)add('实例',name,o=>o.entry.span.serviceInstanceName?o.entry.span.serviceInstanceName===name:null);
   const services=new Set(observations.flatMap(o=>o.calls.map(s=>s.serviceCode).filter(n=>n&&n!==o.entry.span.serviceCode)));
   for(const name of services)add('下游服务',name,o=>o.calls.some(s=>s.serviceCode===name)?true:o.unknown?null:false);
+  // Fixed low-cardinality HTTP status labels only. No arbitrary tag values
+  // (URLs, tokens, SQL, user IDs, etc.) enter the distribution.
+  const status=(o:Observation):string|null=>{
+    const values=(o.entry.span.tags??[]).filter(t=>t.key==='http.status_code'||t.key==='http.response.status_code').map(t=>t.value);
+    if(!values.length||values.some(v=>!(/^[1-5][0-9]{2}$/).test(v))||new Set(values).size!==1)return null;
+    return values[0]!;
+  };
+  for(const code of new Set(observations.map(status).filter((v):v is string=>v!==null))){
+    add('入口标签','HTTP '+code,o=>{const value=status(o);return value===null?null:value===code;});
+  }
   return {selected:a.length,other:b.length,selectedUncertain:a.filter(o=>o.unknown).length,otherUncertain:b.filter(o=>o.unknown).length,
     rows:results.sort((x,y)=>Math.abs(y.delta??0)-Math.abs(x.delta??0)||x.label.localeCompare(y.label))};
 }

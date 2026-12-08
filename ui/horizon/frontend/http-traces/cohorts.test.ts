@@ -39,3 +39,15 @@ describe('presets',()=>{
     expect(presetKey('a','x')).not.toBe(presetKey('b','x'));
   });
 });
+
+describe('allowlisted HTTP status distribution',()=>{
+  it('does not disclose arbitrary values or count conflicting codes as success',()=>{
+    const data=[span({traceId:'a',tags:[{key:'http.status_code',value:'200'},{key:'token',value:'secret'}]}),
+      span({traceId:'b',tags:[{key:'http.response.status_code',value:'500'}]}),
+      span({traceId:'c',tags:[{key:'http.status_code',value:'200'},{key:'http.response.status_code',value:'500'}]})];
+    const rows=entries(data,scope);
+    const report=compareCohorts(rows,new Set(rows.filter(e=>e.span.traceId==='a').map(e=>e.key)),new Map(data.map(s=>[s.traceId,[s]])));
+    expect(report.rows.find(r=>r.kind==='入口标签'&&r.label==='HTTP 200')).toMatchObject({selected:1,selectedKnown:1,other:0,otherKnown:1,delta:100});
+    expect(JSON.stringify(report)).not.toContain('secret');
+  });
+});

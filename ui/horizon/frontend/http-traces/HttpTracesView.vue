@@ -13,6 +13,7 @@ import NativeTraceWaterfall from '@/layer/traces/NativeTraceWaterfall.vue';
 import SpanDetailModal from '@/render/widgets/SpanDetailModal.vue';
 import EntryTimeline from './EntryTimeline.vue';
 import EntryMetrics from './EntryMetrics.vue';
+import EntryEvents from './EntryEvents.vue';
 import EntryAnalysis from './EntryAnalysis.vue';
 import InstanceComparison from './InstanceComparison.vue';
 import CohortComparison from './CohortComparison.vue';
@@ -291,6 +292,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
         <NativeTraceWaterfall :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
       </details>
       <EntryAnalysis v-if="query" :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="query.startMs" :end-ms="query.endMs" :instance="instance.trim()" @select="s=>detail=s" />
+      <EntryEvents v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
       <EntryMetrics v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
       <InstanceComparison v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
     </section>
