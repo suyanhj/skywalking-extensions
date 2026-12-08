@@ -7,7 +7,7 @@ root="$(cd "${1:?usage: install.sh HORIZON_SOURCE}" && pwd)"
 [[ "$(git -C "$root" rev-parse HEAD)" == "$HORIZON_COMMIT" ]] || { echo "Unsupported Horizon commit (expected $HORIZON_COMMIT)" >&2; exit 1; }
 patch="$here/patches/$HORIZON_VERSION.patch"
 dest="apps/ui/src/features/http-traces"
-targets=(apps/ui/src/shell/router/index.ts apps/ui/src/shell/useSidebarMenu.ts)
+targets=(apps/ui/src/shell/router/index.ts apps/ui/src/shell/SidebarLayerChildren.vue)
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # Construct expected output from the pinned commit in an isolated directory.

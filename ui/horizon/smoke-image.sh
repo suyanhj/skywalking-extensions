@@ -24,7 +24,7 @@ $ready
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"; cleanup' EXIT
 curl -fsS "$base/" > "$tmp/root"
-curl -fsS "$base/operate/http-traces?trace=fixture" > "$tmp/http-traces"
+curl -fsS "$base/layer/general/http-traces?trace=fixture" > "$tmp/http-traces"
 curl -fsS "$base/operate/trace-inspect" > "$tmp/original-traces"
 cmp "$tmp/root" "$tmp/http-traces"
 cmp "$tmp/root" "$tmp/original-traces"

@@ -25,7 +25,7 @@ jobs:
         run: |
           bash ui/horizon/build.sh --prepare-only
           bash ui/horizon/install.sh ui/horizon/target/horizon
-          path=ui/horizon/target/horizon/apps/ui/src/shell/useSidebarMenu.ts
+          path=ui/horizon/target/horizon/apps/ui/src/shell/SidebarLayerChildren.vue
           cp "$path" /tmp/horizon-menu
           echo '// simulated local edit' >> "$path"
           if bash ui/horizon/install.sh ui/horizon/target/horizon; then exit 1; fi

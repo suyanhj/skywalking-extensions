@@ -1,6 +1,6 @@
 # Horizon HTTP 慢请求扩展
 
-首阶段实现，以 Horizon v1.1.0 固定提交为基线。前端通过原 BFF 的 native Trace API 和现有 traces:read 权限读取数据，不连接 ES/BanyanDB、不修改 OAP、Agent 或业务代码，不增加认证旁路。独立菜单路由 /operate/http-traces。
+首阶段实现，以 Horizon v1.1.0 固定提交为基线。前端通过原 BFF 的 native Trace API 和现有 traces:read 权限读取数据，不连接 ES/BanyanDB、不修改 OAP、Agent 或业务代码，不增加认证旁路。普通应用 Native Trace 下方菜单 `/layer/general/http-traces`（分组时保留分组路径）；复用 LayerShell 服务选择和缓存目录，旧 `/operate/http-traces` 重定向到普通应用。
 
 ## Docker 构建（推荐，无宿主机 Node.js/npm/pnpm）
 
@@ -73,3 +73,7 @@ docker run -d --name horizon-http -p 8081:8081 \\
 ```
 
 实际配置文件需包含已配置的认证（不要复用无用户的 CI 配置）；挂载配置时以其中的有效配置为准，OAP 10.x 需 readonly。OAP 11.x 可按实际模板管理能力选 live。使用现有 OAP 验证授权账号菜单/刷新、受限账号拒绝、同入口过滤、事件/指标可用性及原 Trace 页面。保留旧镜像作为回滚。当前 CI 只针对 linux/amd64，不代表 arm64 或生产 OAP 已验收。
+
+### UI 布局与按需加载
+
+使用官方 LayerShell、共享服务选择/缓存目录、TraceListPanel 折叠侧栏与官方散点/Span 弹窗。筛选工具条和明细采用原 Trace 页的紧凑布局、主题变量及按钮尺寸。进入页面不查询 Trace；Run query 后才读取有限候选详情（入口识别必需）。选择请求仅展示已读取的响应时间线，不自动查询同接口样本。散点、调用分析、指标、实例、事件、完整链路分标签按需挂载；散点需要再次点击加载，指标和事件各自确认。分享链接只恢复条件，手动确认查询。高级条件、常用查询默认收起。现有算法与候选限制不变。真实浏览器视觉与 OAP 数据仍需复测。

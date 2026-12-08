@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: Apache-2.0
+import {describe,it,expect} from 'vitest';
+import type {LayerMenuRow} from '@skywalking-horizon-ui/api-client';
+import {httpTraceMenuRows} from './navigation';
+const rows:LayerMenuRow[]=[{path:'service',icon:'svc'},{path:'trace',icon:'trace'},{path:'logs',icon:'log'}];
+describe('layer navigation',()=>{
+  it('inserts immediately below native trace for GENERAL only',()=>{
+    expect(httpTraceMenuRows({key:'general'},rows,true).map(r=>r.path)).toEqual(['service','trace','http-traces','logs']);
+    expect(httpTraceMenuRows({key:'general/payments'},rows,true)).toHaveLength(4);
+    expect(httpTraceMenuRows({key:'mesh'},rows,true)).toBe(rows);
+    expect(httpTraceMenuRows({key:'general'},rows,false)).toBe(rows);
+    expect(httpTraceMenuRows({key:'general'},rows.slice(0,1),true)).toHaveLength(1);
+  });
+});

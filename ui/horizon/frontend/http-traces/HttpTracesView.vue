@@ -1,22 +1,28 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch, onBeforeUnmount, nextTick } from 'vue';
+import { computed, ref, shallowRef, watch, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useAuthStore } from '@/state/auth';
 import { copyText } from '@/utils/clipboard';
 import { bffClient } from '@/api/client';
 import type { NativeSpan, TraceListRow } from '@/api/client';
-import { useLayers } from '@/shell/useLayers';
-import TypeaheadSelect from '@/components/primitives/TypeaheadSelect.vue';
+import { useLayerEntryKey } from '@/shell/useLayerEntry';
+import { useSelectedService } from '@/layer/useSelectedService';
+import { useLayerServices } from '@/layer/useLayerServices';
+import { useLayers, layerMenuRows } from '@/shell/useLayers';
+import { entryOf, layerPath } from '@/utils/layerRoute';
+import { httpTraceMenuRows } from './navigation';
+import TraceListPanel from '@/render/widgets/TraceListPanel.vue';
+import { useI18n } from 'vue-i18n';
 import TraceDistribution from '@/render/widgets/TraceDistribution.vue';
-import NativeTraceWaterfall from '@/layer/traces/NativeTraceWaterfall.vue';
-import SpanDetailModal from '@/render/widgets/SpanDetailModal.vue';
-import EntryTimeline from './EntryTimeline.vue';
-import EntryMetrics from './EntryMetrics.vue';
-import EntryEvents from './EntryEvents.vue';
-import EntryAnalysis from './EntryAnalysis.vue';
-import InstanceComparison from './InstanceComparison.vue';
-import CohortComparison from './CohortComparison.vue';
+const NativeTraceWaterfall=defineAsyncComponent(()=>import('@/layer/traces/NativeTraceWaterfall.vue'));
+const SpanDetailModal=defineAsyncComponent(()=>import('@/render/widgets/SpanDetailModal.vue'));
+const EntryTimeline=defineAsyncComponent(()=>import('./EntryTimeline.vue'));
+const EntryMetrics=defineAsyncComponent(()=>import('./EntryMetrics.vue'));
+const EntryEvents=defineAsyncComponent(()=>import('./EntryEvents.vue'));
+const EntryAnalysis=defineAsyncComponent(()=>import('./EntryAnalysis.vue'));
+const InstanceComparison=defineAsyncComponent(()=>import('./InstanceComparison.vue'));
+const CohortComparison=defineAsyncComponent(()=>import('./CohortComparison.vue'));
 import {childMatch,childFilterActive,emptyChildFilter,linkedCalls} from './cohorts';
 import {parsePreset,readPresets,presetKey,type Preset} from './presets';
 import { sameRoute } from './analysis';
@@ -24,19 +30,27 @@ import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
 import { coverage, filterEntries, spanKey, type Entry } from './entry';
 import { readSample, type Query, type Sample } from './query';
-const { availableLayers } = useLayers();
+const { layers } = useLayers();
+const {t}=useI18n({useScope:'global'});
 const auth=useAuthStore();
 const currentRoute=useRoute(),router=useRouter();
-const shared=shallowRef<SharedEntry|null>(parseShare(currentRoute.query));
+const shared=shallowRef<SharedEntry|null>(parseShare({...currentRoute.query,service:currentRoute.query.httpService??currentRoute.query.service}));
 const shareNotice=ref('');
 const metricTarget=shallowRef<NativeSpan|null>(null);
 const page=ref(1);
 const pageSize=20;
-const layer = ref('');
-const serviceId = ref('');
-const services = ref<{id:string;name:string;normal:boolean|null}[]>([]);
-const layerOptions=computed(()=>availableLayers.value.filter(l=>auth.hasVerbOnLayer('traces:read',l.key)).map(l=>({value:l.key,label:l.name||l.key})));
-const serviceOptions=computed(()=>services.value.map(s=>({value:s.id,label:s.name})));
+const layer=useLayerEntryKey();
+const {selectedId,setSelected}=useSelectedService();
+const serviceId=computed(()=>selectedId.value??'');
+const currentLayer=computed(()=>layers.value.find(l=>l.key===layer.value));
+const supported=computed(()=>!!currentLayer.value&&httpTraceMenuRows(currentLayer.value,layerMenuRows(currentLayer.value),auth.hasVerbOnLayer('traces:read',layer.value)).some(r=>r.path==='http-traces'));
+const rosterKey=computed(()=>supported.value?layer.value:'');
+const {services,isLoading:rosterLoading,error:rosterError}=useLayerServices(rosterKey,{rideTicker:false});
+const serviceReady=computed(()=>supported.value&&services.value.some(s=>s.id===serviceId.value&&!!s.name));
+const advanced=ref(false),showPresets=ref(false),railOpen=ref(true);
+type DetailTab='timeline'|'scatter'|'analysis'|'metrics'|'instances'|'events'|'raw';
+const detailTab=ref<DetailTab>('timeline');
+const tabs:{key:DetailTab;label:string}[]=[{key:'timeline',label:'响应时间线'},{key:'scatter',label:'同接口分布'},{key:'analysis',label:'调用分析'},{key:'metrics',label:'指标'},{key:'instances',label:'实例对比'},{key:'events',label:'事件'},{key:'raw',label:'完整 Trace'}];
 const minutes=ref(15);
 const candidateLimit=ref<20|60|100>(20);
 const candidateOrder=ref<'BY_START_TIME'|'BY_DURATION'>('BY_START_TIME');
@@ -59,51 +73,32 @@ const busy=ref(false);
 const scatterBusy=ref(false);
 const error=ref('');
 const scatterError=ref('');
-const servicesError=ref('');
+const servicesError=computed(()=>rosterError.value?String(rosterError.value):'');
 const child=ref(emptyChildFilter());
 const brushKeys=ref<string[]>([]);
 const presets=ref<Preset[]>([]),presetName=ref(''),chosenPreset=ref(''),presetNotice=ref('');
-const pendingPreset=shallowRef<Preset|null>(null);
+
 const storageKey=computed(()=>auth.user?.username?presetKey(auth.user.username,auth.user.provider??''):'');
 watch(storageKey,key=>{
-  presets.value=[];chosenPreset.value='';pendingPreset.value=null;presetName.value='';presetNotice.value='';
+  presets.value=[];chosenPreset.value='';presetName.value='';presetNotice.value='';
   if(key)try{presets.value=readPresets(localStorage.getItem(key));}catch{presetNotice.value='浏览器存储不可用';}
 },{immediate:true});
-let generation=0, serviceGeneration=0, selectionGeneration=0;
+let generation=0, selectionGeneration=0;
 function reset() {
   generation++; selectionGeneration++; brushKeys.value=[];
   sample.value=null; scatter.value=null; selected.value=null; detail.value=null; metricTarget.value=null; page.value=1;
   query.value=null; error.value=''; scatterError.value=''; scatterBasis.value=''; busy.value=false; scatterBusy.value=false;
 }
-watch(layer,async key=>{
-  const token=++serviceGeneration;
-  if(pendingPreset.value?.layer!==key)pendingPreset.value=null;
-  reset(); serviceId.value=''; services.value=[]; servicesError.value='';
-  if(!key)return;
-  try{
-    const res=await bffClient.layer.services(key);
-    if(token!==serviceGeneration)return;
-    if(!res.reachable)throw new Error(res.error||'Service list unavailable');
-    services.value=res.services;
-    const preset=pendingPreset.value;
-    if(preset&&preset.layer===key){pendingPreset.value=null;applyPresetFields(preset);return;}
-    const link=shared.value;
-    if(link&&link.layer===key){
-      if(!res.services.some(s=>s.id===link.serviceId)){shared.value=null;servicesError.value='分享的服务不可用或无权限。';return;}
-      serviceId.value=link.serviceId;traceId.value=link.traceId;
-      method.value=link.filters.method??'';state.value=link.filters.state??'ALL';
-      minimum.value=link.filters.minMs??null;maximum.value=link.filters.maxMs??null;
-      await nextTick();
-      if(token===serviceGeneration&&shared.value===link)await run(link);
-    }
-  }catch(e){if(token===serviceGeneration)servicesError.value=String(e);}
-});
-watch([serviceId,minutes,traceId,candidateLimit,candidateOrder],reset);
-watch(layerOptions,options=>{
+watch([layer,serviceId,minutes,traceId,candidateLimit,candidateOrder],reset,{flush:'sync'});
+// A share link restores conditions, but never queries until Run query.
+watch([services,layer],()=>{
   const link=shared.value;
-  if(link&&options.some(o=>o.value===link.layer)&&layer.value!==link.layer)layer.value=link.layer;
+  if(!link||link.layer!==layer.value||!services.value.some(s=>s.id===link.serviceId))return;
+  if(serviceId.value!==link.serviceId)setSelected(link.serviceId);
+  traceId.value=link.traceId;method.value=link.filters.method??'';state.value=link.filters.state??'ALL';
+  minimum.value=link.filters.minMs??null;maximum.value=link.filters.maxMs??null;
 },{immediate:true});
-onBeforeUnmount(()=>{generation++;serviceGeneration++;selectionGeneration++;});
+onBeforeUnmount(()=>{generation++;selectionGeneration++;});
 const filters=computed(()=>({
   method:method.value,route:route.value.trim(),instance:instance.value.trim(),state:state.value,
   minMs:minimum.value===null||minimum.value===''?undefined:Number(minimum.value),
@@ -119,9 +114,10 @@ const pages=computed(()=>Math.max(1,Math.ceil(rows.value.length/pageSize)));
 const pageRows=computed(()=>rows.value.slice((page.value-1)*pageSize,page.value*pageSize));
 watch(filters,()=>{page.value=1;});
 async function run(link?:SharedEntry){
-  reset(); shared.value=null; pendingPreset.value=null; shareNotice.value='';
+  if(!serviceReady.value)return;
+  reset(); shared.value=null; shareNotice.value='';
   const picked=services.value.find(s=>s.id===serviceId.value);
-  if(!picked||!layer.value)return;
+  if(!picked||!layer.value||!supported.value)return;
   const endMs=link?.endMs??Date.now();
   const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs:link?.startMs??endMs-Number(minutes.value)*60_000,endMs,traceId:traceId.value.trim(),limit:candidateLimit.value,order:candidateOrder.value};
   const token=generation;
@@ -132,7 +128,7 @@ async function run(link?:SharedEntry){
       sample.value=result;query.value=q;
       if(link){
         const entry=result.rows.find(e=>e.span.traceId===link.traceId&&e.span.segmentId===link.segmentId&&e.span.spanId===link.spanId);
-        if(entry)void pick(entry);else error.value='分享的入口未返回（可能已过期、未采集或无权限）。';
+        if(entry)pick(entry);else error.value='分享的入口未返回（可能已过期、未采集或无权限）。';
       }
     }
   }catch(e){if(token===generation)error.value=String(e);}
@@ -157,10 +153,15 @@ const points=computed<TraceListRow[]>(()=>{
   return [...unique.values()].map(x=>({key:x.key,endpointNames:[x.span.endpointName],duration:x.duration,
     start:String(x.span.startTime),isError:x.span.isError,traceIds:[x.span.traceId]}));
 });
-async function pick(row:Entry){
-  const q=query.value;
-  if(!q)return;
+function pick(row:Entry){
+  if(!query.value)return;
+  selectionGeneration++;detailTab.value='timeline';
   brushKeys.value=[]; selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value=''; scatterBasis.value=''; scatterBusy.value=false;
+}
+function closeDetail(){selectionGeneration++;selected.value=null;detail.value=null;metricTarget.value=null;scatter.value=null;scatterBusy.value=false;brushKeys.value=[];}
+async function loadScatter(){
+  const q=query.value,row=selected.value;
+  if(!q||!row||scatterBusy.value||scatter.value)return;
   const token=++selectionGeneration;
   if(!row.method||!row.route){scatterError.value='Method or route is unknown; comparison unavailable.';return;}
   scatterBusy.value=true;
@@ -194,7 +195,9 @@ function pickSpan(s:{segmentId:string;spanId:number}){
 }
 async function share(){
   if(!query.value||!selected.value)return;
-  const href=router.resolve({name:'http-traces',query:shareParams(query.value,selected.value,filters.value)}).href;
+  if(!currentLayer.value)return;
+  const params=shareParams(query.value,selected.value,filters.value);
+  const href=router.resolve({path:layerPath(entryOf(currentLayer.value),'http-traces'),query:{...params,httpService:params.service}}).href;
   try{shareNotice.value=await copyText(new URL(href,window.location.origin).toString())?'已复制入口链接（不含 Tag、路径及实例名）':'复制失败';}
   catch{shareNotice.value='复制失败';}
 }
@@ -212,93 +215,116 @@ function savePreset(){
 }
 function applyPresetFields(p:Preset){
   if(!services.value.some(s=>s.id===p.serviceId)){presetNotice.value='服务不存在或无权限';return;}
-  reset();serviceId.value=p.serviceId;minutes.value=p.minutes;candidateLimit.value=p.limit;candidateOrder.value=p.order;method.value=p.method;state.value=p.state;minimum.value=p.min;maximum.value=p.max;
+  reset();setSelected(p.serviceId);minutes.value=p.minutes;candidateLimit.value=p.limit;candidateOrder.value=p.order;method.value=p.method;state.value=p.state;minimum.value=p.min;maximum.value=p.max;
   traceId.value='';route.value='';instance.value='';tagKey.value='';tagValue.value='';child.value=emptyChildFilter();presetNotice.value='已恢复相对时间和常用条件，请手动查询';
 }
 function applyPreset(){const p=presets.value.find(x=>x.name===chosenPreset.value);if(!p)return;
-  if(!layerOptions.value.some(l=>l.value===p.layer)){presetNotice.value='Layer 无权限或不可用';return;}
-  shared.value=null;
-  if(layer.value===p.layer)applyPresetFields(p);else{pendingPreset.value=p;layer.value=p.layer;}
+  if(p.layer!==layer.value){presetNotice.value='请先切换到该常用查询所属应用分组';return;}
+  shared.value=null;applyPresetFields(p);
 }
+function runConfirmed(){const link=shared.value;void run(link&&link.layer===layer.value&&link.serviceId===serviceId.value&&link.traceId===traceId.value?link:undefined);}
+function listRow(e:Entry):TraceListRow{return {key:e.key,endpointNames:[e.span.endpointName],duration:e.duration,start:String(e.span.startTime),isError:e.span.isError===true,errorUnknown:typeof e.span.isError!=='boolean',traceIds:[e.span.traceId]};}
+const listRows=computed(()=>pageRows.value.map(listRow));
+const maxDuration=computed(()=>Math.max(1,...rows.value.map(e=>e.duration)));
+function pickList(row:TraceListRow){const e=rows.value.find(x=>x.key===row.key);if(e)pick(e);}
 function removePreset(){persistPresets(presets.value.filter(p=>p.name!==chosenPreset.value));chosenPreset.value='';}
 const clock=(ms:number)=>new Date(ms).toLocaleString();
 </script>
 <template>
-  <section class="http-page">
-    <header><h2>HTTP 慢请求 / HTTP requests</h2>
-      <p class="notice">精确全局排行暂未支持。按选定策略获取有限 OAP 候选 Trace，再按其中 HTTP 入口自身耗时排序；不是全量排行。</p>
+  <section v-if="supported" class="http-page">
+    <header class="tr-toolbar sw-card">
+      <div class="tr-toolbar-head">
+        <span class="kicker">HTTP 慢请求</span>
+        <span class="hint">有限候选 · 按入口耗时排序</span>
+        <span v-if="busy" class="hint">{{t('refreshing…')}}</span>
+        <button class="sw-btn small ghost" type="button" @click="advanced=!advanced">{{advanced?'收起条件':'更多条件'}}</button>
+        <button v-if="storageKey" class="sw-btn small ghost" type="button" @click="showPresets=!showPresets">常用查询</button>
+        <button class="sw-btn primary tr-run-btn" type="button" :disabled="!serviceReady||busy" @click="runConfirmed">{{t('Run query')}}</button>
+        <button v-if="busy" class="sw-btn small ghost" type="button" @click="reset">取消</button>
+      </div>
+      <div class="tr-conditions">
+        <label class="cf"><span>{{t('Time range')}}</span><select v-model.number="minutes" class="cf-input"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
+        <label class="cf"><span>HTTP Method</span><select v-model="method" class="cf-input"><option value="">{{t('All')}}</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
+        <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><input v-model.trim="route" class="cf-input mono" :placeholder="t('All')" /></label>
+        <label class="cf"><span>{{t('Status')}}</span><select v-model="state" class="cf-input"><option value="ALL">{{t('All')}}</option><option value="SUCCESS">{{t('Success')}}</option><option value="ERROR">{{t('Error')}}</option></select></label>
+        <label class="cf"><span>{{t('Duration range (ms)')}}</span><div class="cf-range"><input v-model.number="minimum" class="cf-input" type="number" min="0" :placeholder="t('min')" /><span>–</span><input v-model.number="maximum" class="cf-input" type="number" min="0" :placeholder="t('max')" /></div></label>
+        <label class="cf"><span>{{t('Limit')}}</span><select v-model.number="candidateLimit" class="cf-input"><option :value="20">20</option><option :value="60">60</option><option :value="100">100</option></select></label>
+        <label class="cf"><span>候选获取顺序</span><select v-model="candidateOrder" class="cf-input"><option value="BY_START_TIME">{{t('Newest')}}</option><option value="BY_DURATION">Trace/Segment {{t('Slowest')}}</option></select></label>
+      </div>
+      <div v-if="advanced" class="tr-conditions extra">
+        <label class="cf cf-wide"><span>Trace ID</span><input v-model.trim="traceId" class="cf-input mono" /></label>
+        <label class="cf"><span>{{t('Instance')}}（精确）</span><input v-model.trim="instance" class="cf-input" /></label>
+        <label class="cf"><span>Tag key / value</span><div class="cf-range"><input v-model="tagKey" class="cf-input" placeholder="key" /><input v-model="tagValue" class="cf-input" placeholder="value" /></div></label>
+        <label class="cf"><span>子调用组件</span><input v-model.trim="child.component" class="cf-input" /></label>
+        <label class="cf"><span>下游服务</span><input v-model.trim="child.service" class="cf-input" /></label>
+        <label class="cf"><span>子调用最小耗时 ms</span><input type="number" min="0" :value="child.minMs??''" class="cf-input" @input="childMinimum" /></label>
+        <div class="cf"><label><input type="checkbox" v-model="child.error" /> 子调用错误</label><label><input type="checkbox" v-model="child.entrySuccess" /> 入口成功且内部错误</label><button class="sw-btn small ghost" type="button" @click="child=emptyChildFilter()">清除子条件</button></div>
+      </div>
+      <div v-if="showPresets&&storageKey" class="preset-row extra">
+        <select v-model="chosenPreset" class="cf-input"><option value="">常用查询</option><option v-for="p in presets" :key="p.name" :value="p.name">{{p.name}}</option></select>
+        <button class="sw-btn small ghost" type="button" :disabled="!chosenPreset" @click="applyPreset">恢复</button><button class="sw-btn small ghost" type="button" :disabled="!chosenPreset" @click="removePreset">删除</button>
+        <input v-model="presetName" class="cf-input" placeholder="名称" maxlength="80" /><button class="sw-btn small ghost" type="button" :disabled="!serviceId||!presetName.trim()" @click="savePreset">保存</button><span class="hint">{{presetNotice}}</span>
+      </div>
+      <div v-if="shared" class="hint">分享入口：确认服务及条件后运行查询，使用链接的绝对时间窗。</div>
+      <div v-if="candidateLimit>20" class="hint">最多 {{candidateLimit}} 次顺序详情读取；不是全量排行。</div>
     </header>
-    <form class="filters" @submit.prevent="run()">
-      <label>Layer<TypeaheadSelect v-model="layer" :options="layerOptions" block /></label>
-      <label>服务<TypeaheadSelect v-model="serviceId" :options="serviceOptions" :disabled="!layer" block /></label>
-      <label>时间窗<select v-model.number="minutes"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
-      <label>Trace ID<input v-model="traceId" placeholder="Optional" /></label>
-      <label>候选上限<select v-model.number="candidateLimit"><option :value="20">20（默认）</option><option :value="60">60</option><option :value="100">100</option></select></label>
-      <label>候选获取顺序<select v-model="candidateOrder"><option value="BY_START_TIME">最近开始</option><option value="BY_DURATION">OAP Trace/Segment 耗时</option></select></label>
-      <button class="sw-btn" type="submit" :disabled="!serviceId||busy">{{busy?'查询中…':'查询候选样本'}}</button>
-    </form>
-    <div v-if="storageKey" class="filters">
-      <label>常用查询<select v-model="chosenPreset"><option value="">请选择</option><option v-for="p in presets" :key="p.name" :value="p.name">{{p.name}}</option></select></label>
-      <button type="button" class="sw-btn" :disabled="!chosenPreset" @click="applyPreset">恢复</button><button type="button" class="sw-btn" :disabled="!chosenPreset" @click="removePreset">删除</button>
-      <label>名称<input v-model="presetName" maxlength="80" /></label><button type="button" class="sw-btn" :disabled="!serviceId||!presetName.trim()" @click="savePreset">保存</button><span role="status">{{presetNotice}}</span>
-    </div>
-    <p v-if="storageKey" class="notice">常用查询按账号区分并保存在当前浏览器，最多 20 项。不保存路径、实例、Tag、Trace ID 或子调用条件。</p>
-    <p v-if="candidateLimit>20" class="notice">扩大候选会增加 OAP 查询次数；每次顺序读取，最多 {{candidateLimit}} 次详情查询，不自动刷新。散点仍最多 20 条。</p>
-    <p v-if="servicesError||error" role="alert">{{servicesError||error}}</p>
-    <p v-if="shared&&!layerOptions.some(o=>o.value===shared?.layer)" role="status">等待共享服务目录；若目录不包含此服务，可能无权限。</p>
-    <div class="filters" v-if="sample">
-      <label>方法<select v-model="method"><option value="">All</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
-      <label>路由（精确）<input v-model="route" /></label>
-      <label>实例（精确）<input v-model="instance" /></label>
-      <label>入口状态<select v-model="state"><option value="ALL">All</option><option value="SUCCESS">Success</option><option value="ERROR">Error</option></select></label>
-      <label>最小耗时 ms<input type="number" min="0" v-model.number="minimum" /></label>
-      <label>最大耗时 ms<input type="number" min="0" v-model.number="maximum" /></label>
-      <label>Tag key<input v-model="tagKey" /></label><label>Tag value<input v-model="tagValue" /></label>
-    </div>
-    <div v-if="sample" class="filters">
-      <strong>链路包含（同一子 Span）</strong><label>组件<input v-model.trim="child.component" /></label><label>下游服务<input v-model.trim="child.service" /></label>
-      <label>最小子调用耗时 ms<input type="number" min="0" :value="child.minMs??''" @input="childMinimum" /></label>
-      <label><input type="checkbox" v-model="child.error" /> 子调用错误</label><label><input type="checkbox" v-model="child.entrySuccess" /> 入口成功且内部错误</label>
-      <button type="button" class="sw-btn" @click="child=emptyChildFilter()">清除</button>
-    </div>
-    <p v-if="sample&&childFilterActive(child)" class="notice">仅筛选已采集且可确认归属的子 Span，所有子条件必须命中同一 Span。无匹配不代表实际没有此调用。</p>
-    <p v-if="sample&&query" class="notice">{{clock(query.startMs)}} – {{clock(query.endMs)}} · OAP 候选页 {{sample.pages}} · 候选 {{sample.candidates}} · 详情失败 {{sample.failed}} · HTTP 入口 {{sample.rows.length}} · 命中 {{rows.length}} · {{sample.capped?'查询已截断':'候选页未报告更多'}}（浏览器本地时区）</p>
-    <p v-if="sample&&!rows.length">候选样本无匹配入口，不代表整个时间窗没有 HTTP 请求。</p>
-    <div class="table-wrap" v-if="rows.length"><table>
-      <thead><tr><th>Method</th><th>Route</th><th>Start</th><th>Duration</th><th>Status</th><th>Instance</th><th>Trace ID</th></tr></thead>
-      <tbody><tr v-for="row in pageRows" :key="row.key" :class="{chosen:selected?.key===row.key}">
-        <td>{{row.method||'—'}}</td><td><button class="link" type="button" @click="pick(row)">{{row.route||'—'}}</button></td>
-        <td>{{clock(row.span.startTime)}}</td><td>{{row.duration}} ms</td><td>{{row.span.isError?'Error':'OK'}}</td>
-        <td>{{row.span.serviceInstanceName}}</td><td class="mono">{{row.span.traceId}}</td>
-      </tr></tbody></table></div>
-    <div v-if="rows.length" class="filters"><button class="sw-btn" type="button" :disabled="page===1" @click="page--">上一页</button><span>候选结果 {{page}} / {{pages}} 页</span><button class="sw-btn" type="button" :disabled="page>=pages" @click="page++">下一页</button></div>
-    <section v-if="selected" class="sw-card detail">
-      <h3>{{selected.method}} {{selected.route}} · {{selected.duration}} ms</h3>
-      <p class="mono">Trace {{selected.span.traceId}} / Segment {{selected.span.segmentId}} / Span {{selected.span.spanId}}</p>
-      <button class="sw-btn" type="button" @click="share">复制入口分享链接</button><span role="status">{{shareNotice}}</span>
-      <p>响应区间：{{clock(selected.span.startTime)}} – {{clock(selected.span.endTime)}}</p>
-      <p v-if="metrics">同 Segment 已观测覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 跨 Segment / 无效时间排除 {{metrics.excluded}} · 不确定引用 {{metrics.uncertain}}。未覆盖时间不等于 CPU、锁或 GC。</p>
-      <h4>同路由延迟散点（有限候选，不是随机样本）</h4>
-      <p v-if="scatterBusy">查询对照样本中…</p><p v-if="scatterError" role="alert">{{scatterError}}</p>
-      <p v-if="scatterBasis" class="notice">{{scatterBasis}}</p>
-      <p v-if="scatter">独立查询 {{scatter.candidates}} 条候选 Trace，详情失败 {{scatter.failed}}，{{scatter.capped?'已截断':'未报告更多'}}，含当前点 {{points.length}} 个入口。</p>
-      <TraceDistribution v-if="scatter&&points.length" :rows="points" :max-duration="Math.max(...points.map(p=>p.duration),1)" :selected-key="selected.key" :highlight-keys="brushKeys" @select="pickPoint" @brush="brush" />
-      <p v-if="scatter" class="notice">拖动框选散点，与独立查询的其余点对照。<button v-if="brushKeys.length" class="sw-btn" type="button" @click="brushKeys=[]">清除框选</button></p>
-      <CohortComparison v-if="scatter" :rows="independentComparison" :keys="brushKeys" :traces="availableTraces" />
-      <div v-if="selectedMatches.length"><strong>命中子调用 {{selectedMatches.length}} 个</strong><div v-for="s in selectedMatches" :key="s.segmentId+':'+s.spanId"><button class="link" type="button" @click="openSpan(s)">{{s.component}} · {{s.serviceCode}} · {{s.endpointName}}</button></div></div>
-      <h4>HTTP 入口响应时间线</h4>
-      <EntryTimeline :spans="selectedSpans" :entry="selected" :match-keys="selectedMatches.map(spanKey)" @select="openSpan" />
-      <details><summary>原生完整 Trace 瀑布图</summary>
-        <NativeTraceWaterfall :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
-      </details>
-      <EntryAnalysis v-if="query" :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="query.startMs" :end-ms="query.endMs" :instance="instance.trim()" @select="s=>detail=s" />
-      <EntryEvents v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
-      <EntryMetrics v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
-      <InstanceComparison v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
+    <div v-if="servicesError||error" class="banner err" role="alert">{{servicesError||error}}</div>
+    <div v-if="sample&&query" class="tr-api-banner">{{clock(query.startMs)}} – {{clock(query.endMs)}} · 候选 {{sample.candidates}} · 详情失败 {{sample.failed}} · HTTP 入口 {{sample.rows.length}} · 命中 {{rows.length}} · {{sample.capped?'已截断':'候选页未报告更多'}}。入口条件在候选内筛选；非全量排行。</div>
+    <article v-if="!selected" class="sw-card tr-list-card">
+      <header class="tr-list-head"><h4>HTTP 请求</h4><span v-if="sample" class="hint">{{rows.length}} 条</span></header>
+      <div v-if="!serviceReady" class="tr-empty">{{rosterLoading?t('Resolving service…'):t('Pick a service to run this query.')}}</div>
+      <div v-else-if="busy" class="tr-empty">{{t('Reading data…')}}</div>
+      <div v-else-if="!sample" class="tr-empty">{{t('Pick your conditions, then click Run query.')}}</div>
+      <div v-else-if="!rows.length" class="tr-empty">候选样本无匹配入口，不代表整个时间窗无请求。</div>
+      <div v-else class="table-wrap">
+        <table><thead><tr><th>Method / {{t('Endpoint')}}</th><th>{{t('Status')}}</th><th>{{t('Duration range (ms)')}}</th><th>{{t('Instance')}}</th><th>Start</th><th>Trace ID</th></tr></thead>
+        <tbody><tr v-for="row in pageRows" :key="row.key" @click="pick(row)">
+          <td><button class="link mono" type="button" @click.stop="pick(row)">{{row.method||'—'}} {{row.route||'—'}}</button></td>
+          <td><span :class="row.span.isError===true?'status-err':row.span.isError===false?'status-ok':'hint'">{{row.span.isError===true?'ERR':row.span.isError===false?'OK':'—'}}</span></td>
+          <td class="mono">{{row.duration}} ms<div class="duration-track"><i :style="{width:100*row.duration/maxDuration+'%'}" /></div></td>
+          <td>{{row.span.serviceInstanceName}}</td><td class="mono">{{clock(row.span.startTime)}}</td><td class="mono">{{row.span.traceId}}</td>
+        </tr></tbody></table>
+      </div>
+      <footer v-if="rows.length" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1" @click="page--">«</button><span class="hint">{{page}} / {{pages}}</span><button class="sw-btn small ghost" type="button" :disabled="page>=pages" @click="page++">»</button></footer>
+    </article>
+    <section v-else class="tr-detail-split" :class="{'rail-collapsed':!railOpen}">
+      <aside class="rail">
+        <TraceListPanel foldable :rail-open="railOpen" :rows="listRows" :selected-key="selected.key" :max-duration="maxDuration" title="HTTP 请求" :count-hint="rows.length" @select="pickList" @toggle-rail="railOpen=!railOpen" />
+        <div v-if="railOpen" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1" @click="page--">«</button><span class="hint">{{page}} / {{pages}}</span><button class="sw-btn small ghost" type="button" :disabled="page>=pages" @click="page++">»</button></div>
+      </aside>
+      <article class="sw-card detail">
+        <header class="tr-list-head"><h4 class="mono">{{selected.method}} {{selected.route}}</h4><span class="kicker">{{selected.duration}} ms</span><span class="hint grow">{{shareNotice}}</span><button class="sw-btn small ghost" type="button" @click="share">分享</button><button class="sw-btn small ghost" type="button" @click="closeDetail">{{t('Close')}}</button></header>
+        <div class="detail-meta mono">{{selected.span.traceId}} / {{selected.span.segmentId}} / {{selected.span.spanId}}<br />{{clock(selected.span.startTime)}} – {{clock(selected.span.endTime)}} · {{selected.span.serviceInstanceName}}</div>
+        <nav class="detail-tabs" role="tablist"><button v-for="tab in tabs" :key="tab.key" type="button" role="tab" :aria-selected="detailTab===tab.key" :class="{on:detailTab===tab.key}" @click="detailTab=tab.key">{{tab.label}}</button></nav>
+        <div class="detail-body">
+          <template v-if="detailTab==='timeline'">
+            <p v-if="metrics" class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p>
+            <EntryTimeline :spans="selectedSpans" :entry="selected" :match-keys="selectedMatches.map(spanKey)" @select="openSpan" />
+            <div v-if="selectedMatches.length" class="hint">命中子调用 {{selectedMatches.length}} 个 <div v-for="s in selectedMatches" :key="spanKey(s)"><button class="link" type="button" @click="openSpan(s)">{{s.component}} · {{s.serviceCode}} · {{s.endpointName}}</button></div></div>
+          </template>
+          <template v-else-if="detailTab==='scatter'">
+            <div class="tr-toolbar-head"><span class="kicker">同接口分布</span><button class="sw-btn primary tr-run-btn" type="button" :disabled="scatterBusy||!!scatter" @click="loadScatter">{{scatterBusy?t('Reading data…'):'加载同接口样本'}}</button></div>
+            <p v-if="!scatter" class="hint">按需读取最多 20 条独立近期候选。未加载不发起查询。</p>
+            <p v-if="scatterError" class="banner err">{{scatterError}}</p><p v-if="scatterBasis" class="hint">{{scatterBasis}}</p>
+            <template v-if="scatter"><p class="hint">候选 {{scatter.candidates}} · 详情失败 {{scatter.failed}} · {{scatter.capped?'已截断':'未报告更多'}} · {{points.length}} 个入口</p>
+              <TraceDistribution :rows="points" :max-duration="Math.max(...points.map(p=>p.duration),1)" :selected-key="selected.key" :highlight-keys="brushKeys" @select="pickPoint" @brush="brush" />
+              <button v-if="brushKeys.length" class="sw-btn small ghost" type="button" @click="brushKeys=[]">清除框选</button>
+              <CohortComparison v-if="brushKeys.length" :rows="independentComparison" :keys="brushKeys" :traces="availableTraces" />
+            </template>
+          </template>
+          <EntryAnalysis v-else-if="detailTab==='analysis'&&query" :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="query.startMs" :end-ms="query.endMs" :instance="instance.trim()" @select="s=>detail=s" />
+          <EntryMetrics v-else-if="detailTab==='metrics'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
+          <InstanceComparison v-else-if="detailTab==='instances'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
+          <EntryEvents v-else-if="detailTab==='events'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
+          <NativeTraceWaterfall v-else-if="detailTab==='raw'" :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
+        </div>
+      </article>
     </section>
     <SpanDetailModal v-if="detail" :span="detail" :trace-id="detail.traceId" :service-colors="colors" @close="detail=null" />
   </section>
+  <div v-else class="sw-card tr-empty">此应用未提供 Native Trace 或当前账号无 Trace 读取权限。</div>
 </template>
 <style scoped>
-.http-page{padding:16px;display:grid;gap:12px;min-width:0}.http-page h2,.http-page h3,.http-page h4{margin:0}.notice{color:var(--sw-fg-2);margin:4px 0;line-height:1.5}.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.filters label{display:grid;gap:4px;min-width:130px}.filters input,.filters select{background:var(--sw-bg-1);color:inherit;border:1px solid var(--sw-line-2);border-radius:4px;padding:7px;max-width:240px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:8px;text-align:left;border-bottom:1px solid var(--sw-line-2)}.chosen{background:var(--sw-bg-2)}.link{color:var(--sw-accent);background:none;border:0;cursor:pointer;text-align:left}.detail{padding:12px;min-width:0;overflow:auto}.mono{overflow-wrap:anywhere}.detail p{margin:8px 0}
+.http-page{display:flex;flex-direction:column;gap:12px;padding:4px 0 0;min-width:0;min-height:0;font-size:11.5px;color:var(--sw-fg-1)}
+.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.preset-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.preset-row .cf-input{width:160px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;max-height:calc(100vh - 220px);overflow:auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.grow{flex:1}.detail-body .hint{margin:6px 0}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
 </style>

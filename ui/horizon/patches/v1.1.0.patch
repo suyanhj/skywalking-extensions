@@ -1,26 +1,53 @@
 diff --git a/apps/ui/src/shell/router/index.ts b/apps/ui/src/shell/router/index.ts
 --- a/apps/ui/src/shell/router/index.ts
 +++ b/apps/ui/src/shell/router/index.ts
-@@ -231,6 +231,12 @@
+@@ -77,7 +77,8 @@
+     // trace view or the Zipkin one. Both views read the shell-level
+     // service selection via `useSelectedService`, so `ownsServiceSelector`
+     // stays OFF and the LayerShell Switch picker stays visible.
+-    tab('trace', traces),
++    tab('trace', traces),
++    tab('http-traces', () => import('@/features/http-traces/HttpTracesView.vue'), { verb: 'traces:read' }),
+     // Second trace tab — only surfaced when the layer's `traces.source`
+     // is `both`. Native + Zipkin spans differ in format and query
+     // conditions, so they get separate tabs rather than an in-tab toggle.
+@@ -231,8 +232,13 @@
      component: () => import('@/features/operate/explore/ExploreView.vue'),
      meta: { verb: 'inspect:read' },
    },
+-  {
+-    path: 'operate/log-inspect',
++  // Legacy extension link; actual page lives inside the native layer shell.
 +  {
 +    path: 'operate/http-traces',
-+    name: 'http-traces',
-+    component: () => import('@/features/http-traces/HttpTracesView.vue'),
-+    meta: { verb: 'traces:read' },
++    redirect: (to) => ({ path: '/layer/general/http-traces', query: { ...to.query, httpService: to.query.service } }),
 +  },
-   {
-     path: 'operate/log-inspect',
++  {
++    path: 'operate/log-inspect',
      name: 'log-inspect',
-diff --git a/apps/ui/src/shell/useSidebarMenu.ts b/apps/ui/src/shell/useSidebarMenu.ts
---- a/apps/ui/src/shell/useSidebarMenu.ts
-+++ b/apps/ui/src/shell/useSidebarMenu.ts
-@@ -119,5 +119,6 @@
-         { icon: 'event', label: t('Capture history'), to: '/operate/live-debug/history', verb: 'live-debug:read' },
-         { icon: 'metric', label: t('Metrics inspect'), to: '/operate/inspect', verb: 'inspect:read' },
-         { icon: 'trace', label: t('Trace inspect'), to: '/operate/trace-inspect', verb: 'inspect:read' },
-+        { icon: 'trace', label: 'HTTP requests', to: '/operate/http-traces', verb: 'traces:read' },
-         { icon: 'log', label: t('Log inspect'), to: '/operate/log-inspect', verb: 'inspect:read' },
-       ],
+     component: () => import('@/features/operate/explore/ExploreLogView.vue'),
+     meta: { verb: 'inspect:read' },
+diff --git a/apps/ui/src/shell/SidebarLayerChildren.vue b/apps/ui/src/shell/SidebarLayerChildren.vue
+--- a/apps/ui/src/shell/SidebarLayerChildren.vue
++++ b/apps/ui/src/shell/SidebarLayerChildren.vue
+@@ -34,7 +34,8 @@
+ import { layerMenuRows } from '@/shell/useLayers';
+ import { useActiveEntry } from '@/shell/useLayerEntry';
+ import { useAuthStore } from '@/state/auth';
+-import { entryOf, layerPath } from '@/utils/layerRoute';
++import { entryOf, layerPath } from '@/utils/layerRoute';
++import { httpTraceMenuRows } from '@/features/http-traces/navigation';
+ 
+ const props = defineProps<{ layer: LayerDef; inGroup?: boolean }>();
+ 
+@@ -76,8 +77,8 @@
+ }
+ 
+ const rows = computed(() =>
+-  layerMenuRows(L.value)
+-    .filter
++  httpTraceMenuRows(L.value, layerMenuRows(L.value), auth.hasVerbOnLayer('traces:read', L.value.key))
++    .filter
+     .map((r) => ({
+     ...r,
+     to: layerPath(entryOf(L.value), r.path),
