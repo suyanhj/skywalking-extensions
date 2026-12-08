@@ -40,3 +40,29 @@ jobs:
       - name: Compile integrated Horizon
         working-directory: ui/horizon/target/horizon
         run: pnpm build
+
+  docker:
+    needs: integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      HORIZON_IMAGE: skywalking-horizon-http:ci
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned upstream Dockerfile
+        run: bash ui/horizon/build.sh
+      - name: Verify image and offline runtime smoke
+        run: bash ui/horizon/smoke-image.sh "$HORIZON_IMAGE"
+      - name: Export tested image
+        run: |
+          mkdir -p ui/horizon/target/image
+          docker image inspect "$HORIZON_IMAGE" > ui/horizon/target/image/inspect.json
+          docker save "$HORIZON_IMAGE" | gzip -1 > ui/horizon/target/image/horizon-http.tar.gz
+          cd ui/horizon/target/image
+          sha256sum horizon-http.tar.gz > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: horizon-http-amd64-${{ github.sha }}
+          path: ui/horizon/target/image/
+          retention-days: 7
+          compression-level: 0

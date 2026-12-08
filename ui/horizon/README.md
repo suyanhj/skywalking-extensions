@@ -41,3 +41,21 @@ OAP 10.4.0/11.1.0 的 native TraceQueryCondition 均没有针对 Entry+Http 的�
 ### P2：事件与标签分布
 
 按需使用官方 events.query，限定当前授权服务和原始绝对时间窗，最多一页 100 条候选。为避免分组权限未经实机验证时扩大范围，目前要求全局 events:read；在本地严格核对 layer、服务、实例/接口及时间重叠，标记截断。展示 OAP 已报告事件名称、类型和起止时间与请求区间，不显示消息或参数，不推断缺失的发布/重启/GC/告警事件，也不读取独立告警记录库。框选对比新增 HTTP status code 标签分布（仅 http.status_code/http.response.status_code，合法三位 1xx–5xx，冲突或缺失不纳入可判定分母）；不读取任意标签值。
+
+## Docker CI 与联调
+
+独立 Horizon CI 在集成测试通过后构建官方 Dockerfile，检查镜像的两个提交标签；使用 readonly 模式和不可达 OAP 启动真实容器，验证健康接口、HTTP 页面深链接与原 Trace 页面 SPA fallback、打包 JS 中扩展存在、未登录事件 API 拒绝。通过后上传 amd64 Docker tar.gz、inspect.json 及 SHA256SUMS（保留 7 天，不发布仓库镜像）。此项不是浏览器登录或真实 OAP 联调。
+
+下载 CI artifact 解压外层 ZIP 后：
+
+```bash
+sha256sum -c SHA256SUMS
+docker load -i horizon-http.tar.gz
+docker run -d --name horizon-http -p 8081:8081 \\
+  -e HORIZON_TEMPLATES_MODE=readonly \\
+  -e HORIZON_OAP_QUERY_URL=http://YOUR_OAP:12800 \\
+  -v /path/to/horizon.yaml:/app/horizon.yaml:ro \\
+  skywalking-horizon-http:ci
+```
+
+实际配置文件需包含已配置的认证（不要复用无用户的 CI 配置）；挂载配置时以其中的有效配置为准，OAP 10.x 需 readonly。OAP 11.x 可按实际模板管理能力选 live。使用现有 OAP 验证授权账号菜单/刷新、受限账号拒绝、同入口过滤、事件/指标可用性及原 Trace 页面。保留旧镜像作为回滚。当前 CI 只针对 linux/amd64，不代表 arm64 或生产 OAP 已验收。
