@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NativeSpan } from '@/api/client';
 import { coverage, entries, filterEntries, descendants } from './entry';
+import { forest, timelineRows, maxDuration } from './timeline';
 function span(overrides: Partial<NativeSpan> = {}): NativeSpan {
   return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',
     serviceInstanceName:'i',startTime:0,endTime:1000,endpointName:'POST:/orders',
@@ -41,5 +42,35 @@ describe('HTTP entry analysis', () => {
   });
   it('does not infer a method from conflicting evidence', () => {
     expect(entries([span({tags:[{key:'http.method',value:'GET'}]})],scope)[0]!.method).toBe('');
+  });
+});
+
+describe('response timeline',()=>{
+  it('folds adjacent siblings but preserves errors and the complete response-after branch',()=>{
+    const a=span();
+    const first=span({spanId:1,parentSpanId:0,type:'Exit',endpointName:'SQL',startTime:10,endTime:20});
+    const second=span({spanId:2,parentSpanId:0,type:'Exit',endpointName:'SQL',startTime:30,endTime:60});
+    const bad=span({spanId:3,parentSpanId:0,type:'Exit',endpointName:'SQL',startTime:70,endTime:90});
+    const error=span({spanId:4,parentSpanId:3,type:'Local',isError:true,startTime:75,endTime:80});
+    const after=span({spanId:5,parentSpanId:0,type:'Local',startTime:1001,endTime:300000});
+    const root=forest([a,first,second,bad,error,after]);
+    const entry=entries([a],scope)[0]!;
+    const rows=timelineRows(root,entry,false,true,new Set());
+    const group=rows.find(r=>r.group)!;
+    expect(group.members).toHaveLength(2);
+    expect(maxDuration(group)).toBe(30);
+    expect(rows.some(r=>r.members.some(n=>n.span.spanId===4))).toBe(true);
+    expect(rows.some(r=>r.members.some(n=>n.span.spanId===5))).toBe(false);
+    expect(timelineRows(root,entry,true,true,new Set()).some(r=>r.members.some(n=>n.span.spanId===5))).toBe(true);
+    expect(timelineRows(root,entry,false,true,new Set([group.key])).filter(r=>r.key.endsWith('/member'))).toHaveLength(2);
+  });
+  it('keeps invalid and ambiguous references in full view',()=>{
+    const a=span();
+    const missing=span({spanId:1,parentSpanId:999,type:'Local'});
+    const cycle=span({spanId:2,parentSpanId:2,type:'Local'});
+    const entry=entries([a],scope)[0]!;
+    const rows=timelineRows(forest([a,missing,cycle]),entry,true,true,new Set());
+    expect(rows).toHaveLength(3);
+    expect(rows.filter(r=>r.members[0]!.warning)).toHaveLength(2);
   });
 });

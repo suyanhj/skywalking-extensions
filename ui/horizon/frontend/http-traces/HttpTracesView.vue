@@ -8,6 +8,7 @@ import TypeaheadSelect from '@/components/primitives/TypeaheadSelect.vue';
 import TraceDistribution from '@/render/widgets/TraceDistribution.vue';
 import NativeTraceWaterfall from '@/layer/traces/NativeTraceWaterfall.vue';
 import SpanDetailModal from '@/render/widgets/SpanDetailModal.vue';
+import EntryTimeline from './EntryTimeline.vue';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
 import { coverage, filterEntries, type Entry } from './entry';
 import { readSample, type Query, type Sample } from './query';
@@ -152,8 +153,11 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <p v-if="scatterBusy">查询对照样本中…</p><p v-if="scatterError" role="alert">{{scatterError}}</p>
       <p v-if="scatter">独立查询 {{scatter.candidates}} 条候选 Trace，详情失败 {{scatter.failed}}，{{scatter.capped?'已截断':'未报告更多'}}，含当前点 {{points.length}} 个入口。</p>
       <TraceDistribution v-if="scatter&&points.length" :rows="points" :max-duration="Math.max(...points.map(p=>p.duration),1)" :selected-key="selected.key" @select="pickPoint" />
-      <h4>完整已采集链路（点击 Span 查看详情）</h4>
-      <NativeTraceWaterfall :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
+      <h4>HTTP 入口响应时间线</h4>
+      <EntryTimeline :spans="selectedSpans" :entry="selected" @select="s=>detail=s" />
+      <details><summary>原生完整 Trace 瀑布图</summary>
+        <NativeTraceWaterfall :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
+      </details>
     </section>
     <SpanDetailModal v-if="detail" :span="detail" :trace-id="detail.traceId" :service-colors="colors" @close="detail=null" />
   </section>
