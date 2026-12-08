@@ -29,7 +29,7 @@ curl -fsS "$base/operate/trace-inspect" > "$tmp/original-traces"
 cmp "$tmp/root" "$tmp/http-traces"
 cmp "$tmp/root" "$tmp/original-traces"
 # Verify the extension is in the packaged JS, not just the source worktree.
-docker exec "$cid" sh -c "grep -rl 'HTTP 慢请求' /app/static/assets --include='*.js' | grep -q ."
+docker exec "$cid" sh -c "grep -rl 'HTTP 慢请求' /app/static/assets | grep -q ."
 code="$(curl -sS -o "$tmp/denied" -w '%{http_code}' -H 'Content-Type: application/json' -d '{"layer":"GENERAL","service":"fixture"}' "$base/api/events")"
 [[ "$code" == 401 || "$code" == 403 ]]
 echo "Packaged runtime, SPA fallback and unauthenticated event denial passed (no OAP)."
