@@ -78,6 +78,7 @@ const brushKeys=ref<string[]>([]);
 const applied=shallowRef<Filters>({});
 const appliedChild=shallowRef(emptyChildFilter());
 const pendingLink=shallowRef<SharedEntry|null>(null);
+const appliedMinutes=ref(15);
 let generation=0, selectionGeneration=0;
 function reset() {
   generation++; selectionGeneration++; brushKeys.value=[];
@@ -109,7 +110,7 @@ const rows=computed(()=>filterEntries(sample.value?.rows??[],applied.value).filt
 const pageRows=rows;
 const canNext=computed(()=>!!sample.value?.hasNext&&!busy.value);
 const dirty=computed(()=>!!query.value&&(JSON.stringify(filters.value)!==JSON.stringify(applied.value)||JSON.stringify(child.value)!==JSON.stringify(appliedChild.value)||
-  candidateOrder.value!==query.value.order||traceId.value.trim()!==(query.value.traceId??'')||(!pendingLink.value&&minutes.value*60000!==query.value.endMs-query.value.startMs)));
+  candidateOrder.value!==query.value.order||traceId.value.trim()!==(query.value.traceId??'')||minutes.value!==appliedMinutes.value));
 const validFilters=computed(()=>{
   const f=filters.value;
   return (f.minMs===undefined||Number.isFinite(f.minMs)&&f.minMs>=0)&&(f.maxMs===undefined||Number.isFinite(f.maxMs)&&f.maxMs>=0)&&
@@ -125,7 +126,7 @@ async function fetchPage(q:Query,n:number,link?:SharedEntry){
     query.value=q;sample.value=result;page.value=n;
     if(link){
       const entry=result.rows.find(e=>e.span.traceId===link.traceId&&e.span.segmentId===link.segmentId&&e.span.spanId===link.spanId);
-      if(entry){pendingLink.value=null;pick(entry);}
+      if(entry){pendingLink.value=null;pick(entry,true);}
       else if(!result.hasNext){pendingLink.value=null;error.value='分享的入口未返回（可能过期、未采集或无权限）。';}
       else error.value='本页未找到分享入口，可继续下一页。';
     }
@@ -137,7 +138,7 @@ async function run(link?:SharedEntry){
   const picked=services.value.find(s=>s.id===serviceId.value);
   if(!picked||!supported.value)return;
   reset();shared.value=null;shareNotice.value='';
-  applied.value={...filters.value};appliedChild.value={...child.value};pendingLink.value=link??null;
+  applied.value={...filters.value};appliedChild.value={...child.value};appliedMinutes.value=minutes.value;pendingLink.value=link??null;
   const endMs=link?.endMs??Date.now();
   const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs:link?.startMs??endMs-minutes.value*60000,endMs,traceId:traceId.value.trim(),order:candidateOrder.value};
   await fetchPage(q,1,link);
@@ -164,8 +165,8 @@ const points=computed<TraceListRow[]>(()=>{
   unique.set(e.key,e);
   return [...unique.values()].map(listRow);
 });
-function pick(row:Entry){
-  if(!query.value)return;
+function pick(row:Entry,internal=false){
+  if(!query.value||(busy.value&&!internal))return;
   selectionGeneration++;detailTab.value='timeline';
   brushKeys.value=[]; selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value=''; scatterBasis.value=''; scatterBusy.value=false;
 }
@@ -173,6 +174,7 @@ function closeDetail(){selectionGeneration++;selected.value=null;detail.value=nu
 async function loadScatter(){
   const q=query.value,row=selected.value;
   if(!q||!row||!['scatter','analysis'].includes(detailTab.value)||scatterBusy.value)return;
+  scatterError.value='';brushKeys.value=[];
   const token=++selectionGeneration;
   if(!row.method||!row.route){scatterError.value='Method or route is unknown; comparison unavailable.';return;}
   scatterBusy.value=true;
@@ -226,7 +228,7 @@ const tabs=computed(()=>allTabs.filter(tab=>{
 }));
 watch(tabs,next=>{if(!next.some(t=>t.key===detailTab.value))detailTab.value='timeline';});
 const maxDuration=computed(()=>Math.max(1,...rows.value.map(e=>e.duration)));
-function pickList(row:TraceListRow){const e=rows.value.find(x=>x.key===row.key);if(e)pick(e);}
+function pickList(row:TraceListRow){if(busy.value)return;const e=rows.value.find(x=>x.key===row.key);if(e)pick(e);}
 
 const clock=(ms:number)=>new Date(ms).toLocaleString();
 </script>
@@ -244,7 +246,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       </div>
       <div class="tr-conditions">
         <label class="cf"><span>{{t('Time range')}}</span><select v-model.number="minutes" class="cf-input"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
-        <label class="cf"><span>HTTP Method</span><select v-model="method" class="cf-input"><option value="">{{t('All')}}</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
+        <label class="cf"><span>HTTP Method</span><select v-model="method" data-testid="http-method" class="cf-input"><option value="">{{t('All')}}</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
         <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><input v-model.trim="route" class="cf-input mono" :placeholder="t('All')" /></label>
         <label class="cf"><span>{{t('Status')}}</span><select v-model="state" class="cf-input"><option value="ALL">{{t('All')}}</option><option value="SUCCESS">{{t('Success')}}</option><option value="ERROR">{{t('Error')}}</option></select></label>
         <label class="cf"><span>{{t('Duration range (ms)')}}</span><div class="cf-range"><input v-model.number="minimum" class="cf-input" type="number" min="0" :placeholder="t('min')" /><span>–</span><input v-model.number="maximum" class="cf-input" type="number" min="0" :placeholder="t('max')" /></div></label>
@@ -280,17 +282,17 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
           <td>{{row.span.serviceInstanceName}}</td><td class="mono">{{clock(row.span.startTime)}}</td><td class="mono">{{row.span.traceId}}</td>
         </tr></tbody></table>
       </div>
-      <footer v-if="sample" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" @click="movePage(page-1)">上一页</button><span class="hint">第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" @click="movePage(page+1)">下一页</button></footer>
+      <footer v-if="sample" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" data-testid="prev-page" @click="movePage(page-1)">上一页</button><span class="hint">第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" data-testid="next-page" @click="movePage(page+1)">下一页</button></footer>
     </article>
     <section v-else class="tr-detail-split" :class="{'rail-collapsed':!railOpen}">
       <aside class="rail">
         <TraceListPanel foldable :rail-open="railOpen" :rows="listRows" :selected-key="selected.key" :max-duration="maxDuration" title="HTTP 请求" :count-hint="rows.length" @select="pickList" @toggle-rail="railOpen=!railOpen" />
-        <div v-if="railOpen" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" @click="movePage(page-1)">上一页</button><span class="hint">第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" @click="movePage(page+1)">下一页</button></div>
+        <div v-if="railOpen" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" @click="movePage(page-1)">上一页</button><span class="hint">第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" data-testid="next-page" @click="movePage(page+1)">下一页</button></div>
       </aside>
       <article class="sw-card detail">
         <header class="tr-list-head"><h4 class="mono">{{selected.method}} {{selected.route}}</h4><span class="kicker">{{selected.duration}} ms</span><span class="hint grow">{{shareNotice}}</span><button class="sw-btn small ghost" type="button" @click="share">分享</button><button class="sw-btn small ghost" type="button" @click="closeDetail">{{t('Close')}}</button></header>
         <div class="detail-meta mono">{{selected.span.traceId}} / {{selected.span.segmentId}} / {{selected.span.spanId}}<br />{{clock(selected.span.startTime)}} – {{clock(selected.span.endTime)}} · {{selected.span.serviceInstanceName}}</div>
-        <nav class="detail-tabs" role="tablist"><button v-for="tab in tabs" :key="tab.key" type="button" role="tab" :aria-selected="detailTab===tab.key" :class="{on:detailTab===tab.key}" @click="detailTab=tab.key">{{tab.label}}</button></nav>
+        <nav class="detail-tabs" role="tablist"><button v-for="tab in tabs" :key="tab.key" type="button" role="tab" :data-testid="'tab-'+tab.key" :aria-selected="detailTab===tab.key" :class="{on:detailTab===tab.key}" @click="detailTab=tab.key">{{tab.label}}</button></nav>
         <div class="detail-body">
           <template v-if="detailTab==='timeline'">
             <p v-if="metrics" class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p>
@@ -298,7 +300,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
             <div v-if="selectedMatches.length" class="hint">命中子调用 {{selectedMatches.length}} 个 <div v-for="s in selectedMatches" :key="spanKey(s)"><button class="link" type="button" @click="openSpan(s)">{{s.component}} · {{s.serviceCode}} · {{s.endpointName}}</button></div></div>
           </template>
           <template v-else-if="detailTab==='scatter'">
-            <div class="tr-toolbar-head"><span class="kicker">同接口分布</span><button class="sw-btn primary tr-run-btn" type="button"  :disabled="scatterBusy" @click="loadScatter">{{scatterBusy?t('Reading data…'):scatter?'重新加载':'加载同接口样本'}}</button></div>
+            <div class="tr-toolbar-head"><span class="kicker">同接口分布</span><button class="sw-btn primary tr-run-btn" type="button"  :disabled="scatterBusy" data-testid="load-scatter" @click="loadScatter">{{scatterBusy?t('Reading data…'):scatter?'重新加载':'加载同接口样本'}}</button></div>
             <p v-if="!scatter" class="hint">按需读取最多 20 条独立近期候选。未加载不发起查询。</p>
             <p v-if="scatterError" class="banner err">{{scatterError}}</p><p v-if="scatterBasis" class="hint">{{scatterBasis}}</p>
             <template v-if="scatter"><p class="hint">候选 {{scatter.candidates}} · 详情失败 {{scatter.failed}} · {{scatter.hasNext?'还有其他样本':'未报告更多'}} · {{points.length}} 个入口</p>

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: Apache-2.0
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {flushPromises,mount,type VueWrapper} from '@vue/test-utils';
+import {ref} from 'vue';
+import type {NativeSpan} from '@/api/client';
+const mocks=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),endpoints:vi.fn(),permission:vi.fn()}));
+vi.mock('@/api/client',()=>({bffClient:{trace:{list:mocks.list,detail:mocks.detail},layer:{endpoints:mocks.endpoints}}}));
+vi.mock('vue-router',()=>({useRoute:()=>({query:{}}),useRouter:()=>({resolve:()=>({href:'/layer/general/http-traces'})})}));
+vi.mock('vue-i18n',()=>({useI18n:()=>({t:(s:string)=>s})}));
+vi.mock('@/state/auth',()=>({useAuthStore:()=>({hasVerbOnLayer:mocks.permission,hasVerb:()=>false})}));
+vi.mock('@/shell/useLayerEntry',()=>({useLayerEntryKey:()=>ref('general')}));
+vi.mock('@/layer/useSelectedService',()=>({useSelectedService:()=>({selectedId:ref('app.1'),setSelected:vi.fn()})}));
+vi.mock('@/layer/useLayerServices',()=>({useLayerServices:()=>({services:ref([{id:'app.1',name:'app',normal:true}]),isLoading:ref(false),error:ref(null)})}));
+vi.mock('@/shell/useLayers',()=>({useLayers:()=>({layers:ref([{key:'general'}])}),layerMenuRows:()=>[{path:'trace',icon:'trace'}]}));
+vi.mock('@/utils/clipboard',()=>({copyText:async()=>true}));
+vi.mock('@/render/widgets/TraceListPanel.vue',()=>({default:{template:'<div />'}}));
+vi.mock('@/render/widgets/traceDetailShared',()=>({buildServiceColors:()=>new Map()}));
+vi.mock('./EntryTimeline.vue',()=>({default:{template:'<div>timeline fixture</div>'}}));
+vi.mock('./EntryAnalysis.vue',()=>({default:{template:'<div>analysis fixture</div>'}}));
+vi.mock('@/render/widgets/TraceDistribution.vue',()=>({default:{template:'<div>scatter fixture</div>'}}));
+import HttpTracesView from './HttpTracesView.vue';
+let w:VueWrapper;
+function span(id:string,method='GET'):NativeSpan{
+ const now=Date.now()-1000;
+ return {traceId:id,segmentId:'s'+id,spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:now,endTime:now+100,endpointName:method+':/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]};
+}
+beforeEach(()=>{
+  mocks.list.mockReset();mocks.detail.mockReset();mocks.endpoints.mockReset();
+  mocks.permission.mockImplementation((verb:string)=>verb==='traces:read');
+  mocks.list.mockImplementation(async(_layer:string,q:{pageNum:number;endpointId?:string})=>{
+    const id=q.endpointId?'scatter':'p'+q.pageNum;
+    return {native:{api:'queryBasicTraces',reachable:true,hasNext:!q.endpointId&&q.pageNum<3,traces:[{traceIds:[id],segmentId:'s'+id}]}};
+  });
+  mocks.detail.mockImplementation(async(id:string)=>({native:{reachable:true,spans:[span(id,id==='p2'?'POST':'GET')]}}));
+  mocks.endpoints.mockResolvedValue({reachable:true,endpoints:[{id:'ep',name:'GET:/a'}]});
+  w=mount(HttpTracesView);
+});
+afterEach(()=>w.unmount());
+describe('HTTP request page interactions',()=>{
+  it('does not query on mount, has no obsolete controls, queries next/previous OAP page even when filtered empty',async()=>{
+    expect(mocks.list).not.toHaveBeenCalled();
+    expect(w.text()).not.toContain('常用查询');expect(w.text()).not.toContain('候选上限');
+    await w.get('[data-testid="http-method"]').setValue('GET');
+    await w.get('.tr-run-btn').trigger('click');await flushPromises();
+    expect(w.text()).toContain('p1');
+    const first=mocks.list.mock.calls[0]![1];
+    await w.get('[data-testid="next-page"]').trigger('click');await flushPromises();
+    expect(w.text()).toContain('本页无匹配 HTTP 请求');
+    expect(mocks.list.mock.calls[1]![1]).toMatchObject({pageNum:2,startMs:first.startMs,endMs:first.endMs});
+    await w.get('[data-testid="next-page"]').trigger('click');await flushPromises();
+    expect(w.text()).toContain('p3');
+    expect(w.get('[data-testid="next-page"]').attributes('disabled')).toBeDefined();
+    await w.get('[data-testid="prev-page"]').trigger('click');await flushPromises();
+    expect(mocks.list.mock.calls[3]![1].pageNum).toBe(2);
+  });
+  it('opens detail without hidden network reads; permits explicit comparison load and hides unauthorized tabs',async()=>{
+    await w.get('.tr-run-btn').trigger('click');await flushPromises();
+    await w.get('tbody button.link').trigger('click');await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(1);expect(mocks.endpoints).not.toHaveBeenCalled();
+    expect(w.find('[data-testid="tab-metrics"]').exists()).toBe(false);
+    expect(w.find('[data-testid="tab-events"]').exists()).toBe(false);
+    await w.get('[data-testid="tab-analysis"]').trigger('click');await flushPromises();
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+    await w.get('[data-testid="load-scatter"]').trigger('click');await flushPromises();
+    expect(mocks.endpoints).toHaveBeenCalledTimes(1);
+    expect(mocks.list.mock.calls[1]![1]).toMatchObject({pageNum:1,endpointId:'ep'});
+  });
+});
