@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: Apache-2.0
+import {describe,it,expect} from 'vitest';
+import type {NativeSpan} from '@/api/client';
+import {entries} from './entry';
+import {childMatch,emptyChildFilter,linkedCalls,compareCohorts} from './cohorts';
+import {parsePreset,readPresets,presetKey} from './presets';
+const scope={service:'app',startMs:0,endMs:100000};
+function span(p:Partial<NativeSpan>={}):NativeSpan{return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:1000,endTime:2000,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[],...p};}
+describe('child query',()=>{
+  it('requires service and duration on the same confirmed call',()=>{
+    const root=span(),e=entries([root],scope)[0]!;
+    const payment=span({spanId:1,parentSpanId:0,serviceCode:'payment',endTime:1080,isError:true});
+    const stock=span({spanId:2,parentSpanId:0,serviceCode:'stock',endTime:1900});
+    const orphan=span({spanId:3,parentSpanId:99,serviceCode:'payment',endTime:1990});
+    const linked=linkedCalls([root,payment,stock,orphan],e);
+    expect(linked.uncertain).toBe(true);
+    expect(childMatch(linked.calls,e,{...emptyChildFilter(),service:'payment',minMs:500})).toEqual([]);
+    expect(childMatch(linked.calls,e,{...emptyChildFilter(),entrySuccess:true,service:'payment'})).toEqual([payment]);
+  });
+});
+describe('cohorts',()=>{
+  it('computes 65 percentage point difference on independent entries only',()=>{
+    const data=Array.from({length:200},(_,i)=>span({traceId:'t'+i,serviceInstanceName:i<15||(i>=20&&i<38)?'a':'b'}));
+    const rows=entries(data,scope);
+    const keys=new Set(rows.filter(e=>Number(e.span.traceId.slice(1))<20).map(e=>e.key));
+    const traces=new Map(data.map(s=>[s.traceId,[s]]));
+    const report=compareCohorts([...rows,rows[0]!],keys,traces);
+    expect(report.selected).toBe(20);expect(report.other).toBe(180);
+    expect(report.rows.find(r=>r.kind==='实例'&&r.label==='a')).toMatchObject({selected:15,other:18,selectedKnown:20,otherKnown:180,delta:65});
+  });
+});
+describe('presets',()=>{
+  it('validates relative window and strips sensitive fields',()=>{
+    const raw={name:'test',layer:'general',serviceId:'app.1',minutes:15,limit:20,order:'BY_START_TIME',method:'GET',state:'ALL',min:100,max:null,tagValue:'secret',route:'/secret',traceId:'private'};
+    const p=parsePreset(raw);
+    expect(p).not.toBeNull();expect(JSON.stringify(p)).not.toMatch(/secret|private/);
+    expect(parsePreset({...raw,minutes:1000})).toBeNull();
+    expect(readPresets('not json')).toEqual([]);
+    expect(presetKey('a','x')).not.toBe(presetKey('b','x'));
+  });
+});
