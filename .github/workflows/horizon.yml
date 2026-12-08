@@ -49,8 +49,16 @@ jobs:
       HORIZON_IMAGE: skywalking-horizon-http:ci
     steps:
       - uses: actions/checkout@v4
+      - name: Check build script options
+        run: |
+          bash -n ui/horizon/build.sh
+          bash ui/horizon/build.sh --help
+          if bash ui/horizon/build.sh --invalid; then exit 1; fi
       - name: Build pinned upstream Dockerfile
-        run: bash ui/horizon/build.sh
+        run: bash ui/horizon/build.sh --docker
+      - name: Check temporary build workspace cleaned
+        run: |
+          if compgen -G 'ui/horizon/target/docker-build.*' > /dev/null; then exit 1; fi
       - name: Verify image and offline runtime smoke
         run: bash ui/horizon/smoke-image.sh "$HORIZON_IMAGE"
       - name: Export tested image

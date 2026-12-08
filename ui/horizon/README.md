@@ -2,7 +2,21 @@
 
 首阶段实现，以 Horizon v1.1.0 固定提交为基线。前端通过原 BFF 的 native Trace API 和现有 traces:read 权限读取数据，不连接 ES/BanyanDB、不修改 OAP、Agent 或业务代码，不增加认证旁路。独立菜单路由 /operate/http-traces。
 
-## 本地开发
+## Docker 构建（推荐，无宿主机 Node.js/npm/pnpm）
+
+宿主机只需 Git、Bash、Docker 及常用系统命令，能访问 GitHub、基础镜像仓库和构建容器内的 npm registry。
+
+```bash
+bash ui/horizon/build.sh
+# 或明确指定 Docker 构建模式
+bash ui/horizon/build.sh --docker
+# 自定义镜像标签
+HORIZON_IMAGE=skywalking-horizon-http:dev bash ui/horizon/build.sh --docker
+```
+
+默认使用临时工作目录，复用官方多阶段 Dockerfile，所有 Node.js/pnpm 依赖安装及编译均在镜像构建阶段进行。成功或失败退出时清理临时源码，不删除已存在的开发工作区，支持直接重复执行；Docker 自身构建缓存保留。若显式设置 `HORIZON_WORKDIR`，必须指定新目录且构建后保留源码。默认镜像标签包含 Horizon 版本及扩展提交号。`--help` 查看用法。
+
+## 本地开发（需要 Node.js/pnpm，仅用于源码热更新）
 
 ```bash
 bash ui/horizon/build.sh --prepare-only
@@ -11,7 +25,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证。默认构建命令 `bash ui/horizon/build.sh` 采用官方 Dockerfile，使用版本+扩展提交的镜像标签，并附官方提交及扩展提交标签；可设置 HORIZON_WORKDIR 或 HORIZON_IMAGE。工作目录必须是新目录。已有固定提交源码可以运行 `bash ui/horizon/install.sh /path/to/horizon`，重复安装仅在目标文件完全匹配时成功，发现修改停止。部署仍需验证实际 OAP、权限及旧 Trace 页面；镜像构建尚未在生产验证。回滚使用上一个镜像，不迁移 OAP 数据。
+Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证。`--prepare-only` 默认准备 `target/horizon`，若已存在则拒绝覆盖，保留开发修改。镜像带官方提交及扩展提交标签。已有固定提交源码可以运行 `bash ui/horizon/install.sh /path/to/horizon`，重复安装仅在目标文件完全匹配时成功，发现修改停止。部署仍需验证实际 OAP、权限及旧 Trace 页面；镜像构建尚未在生产验证。回滚使用上一个镜像，不迁移 OAP 数据。
 
 ## 功能边界（首阶段）
 
