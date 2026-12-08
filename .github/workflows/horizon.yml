@@ -34,9 +34,9 @@ jobs:
       - name: Install upstream locked dependencies
         working-directory: ui/horizon/target/horizon
         run: pnpm install --frozen-lockfile
-      - name: Entry filtering and coverage tests
+      - name: HTTP entry, timeline, metric and sharing tests
         working-directory: ui/horizon/target/horizon
-        run: pnpm --filter @skywalking-horizon-ui/ui test:unit features/http-traces/entry.test.ts
+        run: pnpm --filter @skywalking-horizon-ui/ui test:unit features/http-traces
       - name: Compile integrated Horizon
         working-directory: ui/horizon/target/horizon
         run: pnpm build
