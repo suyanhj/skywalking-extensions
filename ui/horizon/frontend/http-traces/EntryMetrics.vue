@@ -14,7 +14,7 @@ const error=ref('');
 const notice=ref('');
 const busy=ref(false);
 let generation=0,controller:AbortController|null=null;
-const eligible=computed(()=>auth.hasVerbOnLayer('metrics:read',props.query.layer));
+const eligible=computed(()=>auth.hasVerbOnLayer('metrics:read',props.query.layer)&&props.span.type?.toUpperCase()==='ENTRY'&&props.services.filter(s=>s.name===props.span.serviceCode&&s.normal===true).length===1);
 function clear(){generation++;controller?.abort();controller=null;cards.value=[];error.value='';notice.value='';busy.value=false;}
 watch(()=>[props.query,props.span,props.response],clear);
 onBeforeUnmount(clear);
@@ -63,11 +63,11 @@ async function load(){
   <section class="entry-metrics">
     <div class="metric-heading">
       <h4>请求发生时的指标</h4>
-      <button type="button" class="sw-btn" :disabled="busy||!eligible" @click="load">{{busy?'加载中…':'加载指标'}}</button>
+      <button v-if="eligible" type="button" class="sw-btn" :disabled="busy" @click="load">{{busy?'加载中…':'加载指标'}}</button>
     </div>
     <p>{{span.serviceCode}} / {{span.serviceInstanceName||'未知实例'}} / {{span.endpointName||'未知接口'}}</p>
     <p class="hint">原查询时间窗，MINUTE 粒度，浏览器本地时区。竖线和阴影表示选中 HTTP 请求响应区间，不证明因果关系。切换 Span 后需重新加载。</p>
-    <p v-if="!eligible" class="hint">当前账号无指标读取权限。</p>
+    <p v-if="!eligible" class="hint">服务无法确认或当前账号无指标读取权限。</p>
     <p v-if="error" role="alert">{{error}}</p><p v-if="notice" class="hint">{{notice}}</p>
     <div v-if="cards.length" class="metrics-grid">
       <MetricSeries v-for="card in cards" :key="card.spec.expression+card.spec.title" :card="card" :start-ms="query.startMs" :end-ms="query.endMs" :response-start="response.startTime" :response-end="response.endTime" />

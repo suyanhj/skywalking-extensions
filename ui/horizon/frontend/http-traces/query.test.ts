@@ -1,48 +1,57 @@
 // SPDX-License-Identifier: Apache-2.0
-import { describe,it,expect,vi,beforeEach } from 'vitest';
-import type { NativeSpan } from '@/api/client';
-const { list,detail }=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn()}));
+import {describe,it,expect,vi,beforeEach} from 'vitest';
+import type {NativeSpan} from '@/api/client';
+const {list,detail}=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn()}));
 vi.mock('@/api/client',()=>({bffClient:{trace:{list,detail}}}));
-import { readSample } from './query';
+import {readPage} from './query';
 const q={layer:'general',serviceId:'app.1',service:'app',startMs:1000,endMs:5000};
-const span=(id:string):NativeSpan=>({traceId:id,segmentId:'s'+id,spanId:0,parentSpanId:-1,refs:[],
-  serviceCode:'app',serviceInstanceName:'i',startTime:2000,endTime:2400,endpointName:'GET:/a',type:'Entry',
-  layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]});
-const page=(ids:string[],hasNext:boolean)=>({native:{reachable:true,traces:ids.map(id=>({traceIds:[id]})),hasNext}});
+const span=(id:string,segment='s'+id,start=2000,end=2400):NativeSpan=>({traceId:id,segmentId:segment,spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:start,endTime:end,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]});
+const page=(ids:string[],hasNext:boolean)=>({native:{api:'queryBasicTraces',reachable:true,traces:ids.map(id=>({traceIds:[id],segmentId:'s'+id})),hasNext}});
 beforeEach(()=>{list.mockReset();detail.mockReset();detail.mockImplementation(async(id:string)=>({native:{reachable:true,spans:[span(id)]}}));});
-describe('bounded OAP candidate reads',()=>{
-  it('never runs an unscoped query',async()=>{
-    await expect(readSample({...q,serviceId:''},()=>true)).rejects.toThrow();
+describe('actual OAP paging',()=>{
+  it('rejects missing scope and invalid page',async()=>{
+    await expect(readPage({...q,serviceId:''},1,()=>true)).rejects.toThrow();
+    await expect(readPage(q,0,()=>true)).rejects.toThrow();
     expect(list).not.toHaveBeenCalled();
   });
-  it('defaults to one page and no entry-level predicates at OAP',async()=>{
+  it('fetches only requested page, even far beyond old limit',async()=>{
     list.mockResolvedValue(page(['t'],true));
-    const result=await readSample(q,()=>true);
+    const result=await readPage({...q,order:'BY_DURATION'},23,()=>true);
     expect(list).toHaveBeenCalledTimes(1);
-    expect(list.mock.calls[0]?.[1]).toMatchObject({serviceId:'app.1',pageNum:1,pageSize:20,queryOrder:'BY_START_TIME'});
-    expect(list.mock.calls[0]?.[1]).not.toHaveProperty('minTraceDuration');
-    expect(list.mock.calls[0]?.[1]).not.toHaveProperty('traceState');
-    expect(result).toMatchObject({candidates:1,capped:true,pages:1,failed:0});
-  });
-  it('bounds paging and deduplicates IDs even when pages repeat',async()=>{
-    list.mockResolvedValue(page(['t'],true));
-    const result=await readSample({...q,limit:60,order:'BY_DURATION'},()=>true);
-    expect(list).toHaveBeenCalledTimes(3);
+    expect(list.mock.calls[0]?.[1]).toMatchObject({pageNum:23,pageSize:20,queryOrder:'BY_DURATION'});
     expect(detail).toHaveBeenCalledTimes(1);
-    expect(result).toMatchObject({candidates:1,capped:true,pages:3});
+    expect(result).toMatchObject({page:23,hasNext:true,candidates:1,failed:0});
+    expect(result).not.toHaveProperty('total');
   });
-  it('pins trace identity and reports unavailable detail',async()=>{
+  it('only displays V1 entries belonging to segments on this page',async()=>{
+    list.mockResolvedValue(page(['t','t'],false));
+    detail.mockResolvedValue({native:{reachable:true,spans:[span('t'),span('t','other')]}});
+    const result=await readPage(q,2,()=>true);
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(result.rows.map(e=>e.span.segmentId)).toEqual(['st']);
+    expect(result.hasNext).toBe(false);
+  });
+  it('uses inline V2 spans without another detail request',async()=>{
+    list.mockResolvedValue({native:{api:'queryTraces',reachable:true,hasNext:false,traces:[{traceIds:['a'],segmentId:'sa',spans:[span('a')]}]}});
+    expect((await readPage(q,1,()=>true)).rows).toHaveLength(1);
+    expect(detail).not.toHaveBeenCalled();
+  });
+  it('sorts entry rows newest or slowest within each OAP page',async()=>{
+    list.mockResolvedValue(page(['a','b'],false));
+    detail.mockImplementation(async(id:string)=>({native:{reachable:true,spans:[id==='a'?span('a','sa',1000,4000):span('b','sb',2000,2300)]}}));
+    expect((await readPage(q,1,()=>true)).rows.map(e=>e.span.traceId)).toEqual(['b','a']);
+    expect((await readPage({...q,order:'BY_DURATION'},1,()=>true)).rows.map(e=>e.span.traceId)).toEqual(['a','b']);
+  });
+  it('pins trace identity and reports failed detail',async()=>{
     list.mockResolvedValue(page(['other','t'],true));
     detail.mockResolvedValue({native:{reachable:false,spans:[]}});
-    const result=await readSample({...q,traceId:'t',limit:100},()=>true);
+    const result=await readPage({...q,traceId:'t'},1,()=>true);
     expect(detail).toHaveBeenCalledTimes(1);
     expect(detail.mock.calls[0]?.[0]).toBe('t');
-    expect(result).toMatchObject({candidates:1,failed:1,rows:[]});
+    expect(result).toMatchObject({failed:1,rows:[]});
   });
-  it('cancels after a superseded response before detail fanout',async()=>{
-    let current=true;
-    list.mockImplementation(async()=>{current=false;return page(['t'],true);});
-    await readSample(q,()=>current);
-    expect(detail).not.toHaveBeenCalled();
+  it('stops before detail fanout if query superseded',async()=>{
+    let current=true;list.mockImplementation(async()=>{current=false;return page(['t'],true);});
+    await readPage(q,1,()=>current);expect(detail).not.toHaveBeenCalled();
   });
 });

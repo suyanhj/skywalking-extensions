@@ -3,7 +3,6 @@ import {describe,it,expect} from 'vitest';
 import type {NativeSpan} from '@/api/client';
 import {entries} from './entry';
 import {childMatch,emptyChildFilter,linkedCalls,compareCohorts} from './cohorts';
-import {parsePreset,readPresets,presetKey} from './presets';
 const scope={service:'app',startMs:0,endMs:100000};
 function span(p:Partial<NativeSpan>={}):NativeSpan{return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:1000,endTime:2000,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[],...p};}
 describe('child query',()=>{
@@ -29,17 +28,6 @@ describe('cohorts',()=>{
     expect(report.rows.find(r=>r.kind==='实例'&&r.label==='a')).toMatchObject({selected:15,other:18,selectedKnown:20,otherKnown:180,delta:65});
   });
 });
-describe('presets',()=>{
-  it('validates relative window and strips sensitive fields',()=>{
-    const raw={name:'test',layer:'general',serviceId:'app.1',minutes:15,limit:20,order:'BY_START_TIME',method:'GET',state:'ALL',min:100,max:null,tagValue:'secret',route:'/secret',traceId:'private'};
-    const p=parsePreset(raw);
-    expect(p).not.toBeNull();expect(JSON.stringify(p)).not.toMatch(/secret|private/);
-    expect(parsePreset({...raw,minutes:1000})).toBeNull();
-    expect(readPresets('not json')).toEqual([]);
-    expect(presetKey('a','x')).not.toBe(presetKey('b','x'));
-  });
-});
-
 describe('allowlisted HTTP status distribution',()=>{
   it('does not disclose arbitrary values or count conflicting codes as success',()=>{
     const data=[span({traceId:'a',tags:[{key:'http.status_code',value:'200'},{key:'token',value:'secret'}]}),

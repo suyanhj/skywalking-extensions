@@ -76,7 +76,7 @@ async function compare(){
         <option value="">选择其他实例</option>
         <option v-for="name in roster.filter(n=>n!==span.serviceInstanceName)" :key="name" :value="name">{{name}}</option>
       </select>
-      <button type="button" class="sw-btn" :disabled="!eligible||busy||!peer" @click="compare">加载对照指标</button>
+      <button v-if="peer&&eligible" type="button" class="sw-btn" :disabled="busy" @click="compare">加载对照指标</button>
       <button v-if="busy" type="button" class="sw-btn" @click="cancel">取消</button>
     </div>
     <p v-if="status" role="status">{{status}}</p>

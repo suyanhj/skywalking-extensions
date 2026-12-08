@@ -38,7 +38,7 @@ function width(e:EventRow){return e.startTime>0&&e.endTime!==null?Math.max(0,pct
 </script>
 <template>
   <section class="events">
-    <div class="head"><h4>请求时间窗内的 OAP 事件</h4><button type="button" class="sw-btn" :disabled="!eligible||busy" @click="load">{{busy?'读取中…':'加载事件'}}</button></div>
+    <div class="head"><h4>请求时间窗内的 OAP 事件</h4><button v-if="eligible" type="button" class="sw-btn" :disabled="busy" @click="load">{{busy?'读取中…':'加载事件'}}</button></div>
     <p>{{span.serviceCode}} / {{span.serviceInstanceName||'未知实例'}} · {{clock(query.startMs)}} – {{clock(query.endMs)}}</p>
     <p class="hint">来源：OAP queryEvents。只展示已报告的事件名称、类型、所属对象及时间，不根据指标波动推断发布、重启或告警。开放事件只显示已知时间点；告警记录库和未上报的 GC 事件不在此查询内。</p>
     <p v-if="!eligible" class="hint">需要全局 events:read 权限及已确认的服务。暂不对仅有分组事件权限的账号开放此查询。</p>

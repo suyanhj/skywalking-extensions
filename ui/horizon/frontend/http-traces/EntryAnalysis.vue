@@ -43,17 +43,18 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
           <button type="button" class="link" @click="emit('select',s)">{{s.endpointName}} · {{clock(s.startTime)}} · {{Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime?fmt(s.endTime-s.startTime):'未知'}} ms {{s.isError?'· Error':''}}</button>
         </div>
       </details>
-      <button class="sw-btn" type="button" :disabled="g.max===null" @click="emit('select',g.members[0]!)">定位最慢</button>
+      <button v-if="g.max!==null" class="sw-btn" type="button" @click="emit('select',g.members[0]!)">定位最慢</button>
     </div>
     <button v-if="repeated.length>repeatedLimit" type="button" class="sw-btn" @click="repeatedLimit+=20">更多重复调用</button>
     <h4>当前请求与基线对比</h4>
     <p class="hint">从已加载的同服务、同方法、同路由入口手动选择；自动推荐仅使用独立散点查询中的成功样本（另见下方说明）。新增/仅基线表示已观测路径差异，不代表真实调用一定增减。</p>
-    <div class="actions">
+    <p v-if="!choices.length" class="hint">当前没有其他同接口请求，可先加载对照样本。</p>
+    <div v-if="choices.length" class="actions">
       <select v-model="baselineKey" aria-label="对照请求">
         <option value="">选择对照请求</option>
         <option v-for="e in choices" :key="e.key" :value="e.key">{{clock(e.span.startTime)}} · {{e.duration}} ms · {{e.span.serviceInstanceName||'未知'}} · {{e.span.isError===true?'Error':e.span.isError===false?'OK':'Unknown'}} · {{e.span.traceId}}/{{e.span.spanId}}</option>
       </select>
-      <button type="button" class="sw-btn" :disabled="!recommend.entry" @click="baselineKey=recommend.entry?.key??''">推荐中位数基线</button>
+      <button v-if="recommend.entry" type="button" class="sw-btn" @click="baselineKey=recommend.entry?.key??''">推荐中位数基线</button>
     </div>
     <p class="hint">推荐条件：当前请求前后 5 分钟内、同接口及实例范围、至少 3 条其他成功候选。当前候选 {{recommend.count}} 条，{{recommend.median===null?'样本不足': '样本中位数 '+fmt(recommend.median)+' ms'}}；不代表正常 SLA。</p>
     <p v-if="baseline">当前 {{entry.duration}} ms · 基线 {{baseline.duration}} ms · 差值 {{fmt(entry.duration-baseline.duration)}} ms</p>
