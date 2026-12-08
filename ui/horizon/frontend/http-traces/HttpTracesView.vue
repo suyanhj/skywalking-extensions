@@ -13,6 +13,8 @@ import NativeTraceWaterfall from '@/layer/traces/NativeTraceWaterfall.vue';
 import SpanDetailModal from '@/render/widgets/SpanDetailModal.vue';
 import EntryTimeline from './EntryTimeline.vue';
 import EntryMetrics from './EntryMetrics.vue';
+import EntryAnalysis from './EntryAnalysis.vue';
+import { sameRoute } from './analysis';
 import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
 import { coverage, filterEntries, type Entry } from './entry';
@@ -121,7 +123,10 @@ const selectedSpans=computed(()=>{
   return scatter.value?.traces.get(id)??sample.value?.traces.get(id)??[];
 });
 const metrics=computed(()=>selected.value?coverage(selectedSpans.value,selected.value):null);
-const colors=computed(()=>buildServiceColors(selectedSpans.value));
+const availableTraces=computed(()=>new Map([...(sample.value?.traces??new Map<string,NativeSpan[]>()),...(scatter.value?.traces??new Map<string,NativeSpan[]>())]));
+const analysisCandidates=computed(()=>[...(sample.value?.rows??[]),...(scatter.value?.rows??[])]);
+const independentComparison=computed(()=>selected.value?(scatter.value?.rows??[]).filter(e=>sameRoute(selected.value!,e)&&(!instance.value.trim()||e.span.serviceInstanceName===instance.value.trim())):[]);
+const colors=computed(()=>buildServiceColors(detail.value?availableTraces.value.get(detail.value.traceId)??selectedSpans.value:selectedSpans.value));
 const points=computed<TraceListRow[]>(()=>{
   const e=selected.value;
   if(!e)return [];
@@ -226,6 +231,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <details><summary>原生完整 Trace 瀑布图</summary>
         <NativeTraceWaterfall :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
       </details>
+      <EntryAnalysis v-if="query" :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="query.startMs" :end-ms="query.endMs" :instance="instance.trim()" @select="s=>detail=s" />
       <EntryMetrics v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
     </section>
     <SpanDetailModal v-if="detail" :span="detail" :trace-id="detail.traceId" :service-colors="colors" @close="detail=null" />
