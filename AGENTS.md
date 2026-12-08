@@ -1,9 +1,9 @@
 # 仓库开发规范
 
-- 当前范围：Spring Event、只读 Spring ThreadPoolTaskExecutor 指标及离线增强配置生成器。Span Grouping 暂缓，不开发其他中间件监听器或自研运行时业务追踪器。
+- 当前范围：Spring Event、只读 Spring ThreadPoolTaskExecutor 指标及离线增强配置生成器。Span Grouping 独立原型保留；Horizon HTTP 分析按 docs/horizon-http-traces.md 分阶段实施，复用官方 BFF 权限和现有 OAP，不开发其他中间件监听器或自研运行时业务追踪器。
 - 遵循 [官方 Java Agent 插件开发 Skill](https://skywalking.apache.org/docs/skywalking-java/latest/en/setup/service-agent/java-agent/claude-skills/)，具体 API 和匹配规则以目标 Agent、框架版本源码为准。
 - 使用 V2 增强及拦截 API、字符串类名和参数类型匹配，必要时使用原生构造方法拦截。禁止反射访问私有字段或非公开成员，使用构造参数、公开 API 或安全降级；实例元数据使用 EnhancedInstance，不使用实例键 Map。Span 同线程创建和结束，异步生命周期复用官方 API；依赖使用 provided，保留插件定义。
-- 复用官方 Agent API 和插件，不 Fork Agent，不修改 OAP/UI、业务代码，不增强 JDK、不包装任务、不重复传播上下文。
+- 复用官方 Agent API 和插件，不 Fork Agent，不修改 OAP 或业务代码；Horizon 扩展仅在独立 ui/horizon 模块及固定版本接入补丁中维护，不增强 JDK、不包装任务、不重复传播上下文。
 - 每个 Agent 版本交付一套 Java 8 兼容插件 JAR。按实际 API/增强语义不兼容边界拆分实现，Spring Event 公共模块与 5.0–5.2、5.3+ 事务模块共存，使用互斥类匹配与必要 Witness；优先公开 API 直接调用。
 - 部署环境固定，按实际需求保持设计简洁，不为不存在的部署场景增加额外机制。
 - 生成器采用独立纯 Go CLI，二进制由 CI 构建及上传，不提交源码仓库，不依赖 Java/Maven。仅负责官方 Spring Annotation 和 Customize Enhance 的离线配置转换、匹配与生成；不承担全局插件冲突检查、配置漂移检测或运行时管理，也不扩展官方插件的运行时能力。官方原生配置可独立使用。

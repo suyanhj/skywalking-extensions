@@ -1,0 +1,26 @@
+diff --git a/apps/ui/src/shell/router/index.ts b/apps/ui/src/shell/router/index.ts
+--- a/apps/ui/src/shell/router/index.ts
++++ b/apps/ui/src/shell/router/index.ts
+@@ -231,6 +231,12 @@
+     component: () => import('@/features/operate/explore/ExploreView.vue'),
+     meta: { verb: 'inspect:read' },
+   },
++  {
++    path: 'operate/http-traces',
++    name: 'http-traces',
++    component: () => import('@/features/http-traces/HttpTracesView.vue'),
++    meta: { verb: 'traces:read' },
++  },
+   {
+     path: 'operate/log-inspect',
+     name: 'log-inspect',
+diff --git a/apps/ui/src/shell/useSidebarMenu.ts b/apps/ui/src/shell/useSidebarMenu.ts
+--- a/apps/ui/src/shell/useSidebarMenu.ts
++++ b/apps/ui/src/shell/useSidebarMenu.ts
+@@ -119,5 +119,6 @@
+         { icon: 'event', label: t('Capture history'), to: '/operate/live-debug/history', verb: 'live-debug:read' },
+         { icon: 'metric', label: t('Metrics inspect'), to: '/operate/inspect', verb: 'inspect:read' },
+         { icon: 'trace', label: t('Trace inspect'), to: '/operate/trace-inspect', verb: 'inspect:read' },
++        { icon: 'trace', label: 'HTTP requests', to: '/operate/http-traces', verb: 'traces:read' },
+         { icon: 'log', label: t('Log inspect'), to: '/operate/log-inspect', verb: 'inspect:read' },
+       ],

@@ -1,0 +1,163 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<script setup lang="ts">
+import { computed, ref, shallowRef, watch, onBeforeUnmount } from 'vue';
+import { bffClient } from '@/api/client';
+import type { NativeSpan, TraceListRow } from '@/api/client';
+import { useLayers } from '@/shell/useLayers';
+import TypeaheadSelect from '@/components/primitives/TypeaheadSelect.vue';
+import TraceDistribution from '@/render/widgets/TraceDistribution.vue';
+import NativeTraceWaterfall from '@/layer/traces/NativeTraceWaterfall.vue';
+import SpanDetailModal from '@/render/widgets/SpanDetailModal.vue';
+import { buildServiceColors } from '@/render/widgets/traceDetailShared';
+import { coverage, filterEntries, type Entry } from './entry';
+import { readSample, type Query, type Sample } from './query';
+const { availableLayers } = useLayers();
+const layer = ref('');
+const serviceId = ref('');
+const services = ref<{id:string;name:string;normal:boolean|null}[]>([]);
+const layerOptions=computed(()=>availableLayers.value.map(l=>({value:l.key,label:l.name||l.key})));
+const serviceOptions=computed(()=>services.value.map(s=>({value:s.id,label:s.name})));
+const minutes=ref(15);
+const traceId=ref('');
+const method=ref('');
+const route=ref('');
+const instance=ref('');
+const state=ref<'ALL'|'ERROR'|'SUCCESS'>('ALL');
+const minimum=ref<number|string|null>(null);
+const tagKey=ref('');
+const tagValue=ref('');
+const sample=shallowRef<Sample|null>(null);
+const query=shallowRef<Query|null>(null);
+const scatter=shallowRef<Sample|null>(null);
+const selected=shallowRef<Entry|null>(null);
+const detail=shallowRef<NativeSpan|null>(null);
+const busy=ref(false);
+const scatterBusy=ref(false);
+const error=ref('');
+const scatterError=ref('');
+const servicesError=ref('');
+let generation=0, serviceGeneration=0, selectionGeneration=0;
+function reset() {
+  generation++; selectionGeneration++;
+  sample.value=null; scatter.value=null; selected.value=null; detail.value=null;
+  query.value=null; error.value=''; scatterError.value=''; busy.value=false; scatterBusy.value=false;
+}
+watch(layer,async key=>{
+  const token=++serviceGeneration;
+  reset(); serviceId.value=''; services.value=[]; servicesError.value='';
+  if(!key)return;
+  try{
+    const res=await bffClient.layer.services(key);
+    if(token!==serviceGeneration)return;
+    if(!res.reachable)throw new Error(res.error||'Service list unavailable');
+    services.value=res.services;
+  }catch(e){if(token===serviceGeneration)servicesError.value=String(e);}
+});
+watch([serviceId,minutes,traceId],reset);
+onBeforeUnmount(()=>{generation++;serviceGeneration++;selectionGeneration++;});
+const rows=computed(()=>filterEntries(sample.value?.rows??[],{
+  method:method.value,route:route.value.trim(),instance:instance.value.trim(),state:state.value,
+  minMs:minimum.value===null||minimum.value===''?undefined:Number(minimum.value),
+  tagKey:tagKey.value.trim(),tagValue:tagValue.value,
+}));
+async function run(){
+  reset();
+  const picked=services.value.find(s=>s.id===serviceId.value);
+  if(!picked||!layer.value)return;
+  const endMs=Date.now();
+  const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs:endMs-Number(minutes.value)*60_000,endMs,traceId:traceId.value.trim()};
+  const token=generation;
+  busy.value=true;
+  try{
+    const result=await readSample(q,()=>token===generation);
+    if(token===generation){sample.value=result;query.value=q;}
+  }catch(e){if(token===generation)error.value=String(e);}
+  finally{if(token===generation)busy.value=false;}
+}
+const selectedSpans=computed(()=>{
+  if(!selected.value)return [];
+  const id=selected.value.span.traceId;
+  return scatter.value?.traces.get(id)??sample.value?.traces.get(id)??[];
+});
+const metrics=computed(()=>selected.value?coverage(selectedSpans.value,selected.value):null);
+const colors=computed(()=>buildServiceColors(selectedSpans.value));
+const points=computed<TraceListRow[]>(()=>{
+  const e=selected.value;
+  if(!e)return [];
+  const others=filterEntries(scatter.value?.rows??[],{method:e.method,route:e.route,instance:instance.value.trim()});
+  const unique=new Map(others.filter(x=>x.method===e.method&&x.route===e.route).map(x=>[x.key,x]));
+  unique.set(e.key,e);
+  return [...unique.values()].map(x=>({key:x.key,endpointNames:[x.span.endpointName],duration:x.duration,
+    start:String(x.span.startTime),isError:x.span.isError,traceIds:[x.span.traceId]}));
+});
+async function pick(row:Entry){
+  const q=query.value;
+  if(!q)return;
+  selected.value=row; detail.value=null; scatter.value=null; scatterError.value=''; scatterBusy.value=false;
+  const token=++selectionGeneration;
+  if(!row.method||!row.route){scatterError.value='Method or route is unknown; comparison unavailable.';return;}
+  scatterBusy.value=true;
+  try{
+    // Independent candidate read, never inherit a trace ID or slow threshold.
+    const result=await readSample({...q,traceId:undefined},()=>token===selectionGeneration);
+    if(token===selectionGeneration)scatter.value=result;
+  }catch(e){if(token===selectionGeneration)scatterError.value=String(e);}
+  finally{if(token===selectionGeneration)scatterBusy.value=false;}
+}
+function pickPoint(row:TraceListRow){
+  const e=scatter.value?.rows.find(x=>x.key===row.key)??sample.value?.rows.find(x=>x.key===row.key);
+  if(e){selected.value=e;detail.value=null;}
+}
+function pickSpan(s:{segmentId:string;spanId:number}){
+  detail.value=selectedSpans.value.find(x=>x.segmentId===s.segmentId&&x.spanId===s.spanId)??null;
+}
+const clock=(ms:number)=>new Date(ms).toLocaleString();
+</script>
+<template>
+  <section class="http-page">
+    <header><h2>HTTP 慢请求 / HTTP requests</h2>
+      <p class="notice">精确全局排行暂未支持。当前只分析 OAP 最近返回的最多 20 条候选 Trace，按其中 HTTP 入口自身耗时排序；不是全量排行。</p>
+    </header>
+    <form class="filters" @submit.prevent="run">
+      <label>Layer<TypeaheadSelect v-model="layer" :options="layerOptions" block /></label>
+      <label>服务<TypeaheadSelect v-model="serviceId" :options="serviceOptions" :disabled="!layer" block /></label>
+      <label>时间窗<select v-model.number="minutes"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
+      <label>Trace ID<input v-model="traceId" placeholder="Optional" /></label>
+      <button class="sw-btn" type="submit" :disabled="!serviceId||busy">{{busy?'查询中…':'查询候选样本'}}</button>
+    </form>
+    <p v-if="servicesError||error" role="alert">{{servicesError||error}}</p>
+    <div class="filters" v-if="sample">
+      <label>方法<select v-model="method"><option value="">All</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
+      <label>路由（精确）<input v-model="route" /></label>
+      <label>实例（精确）<input v-model="instance" /></label>
+      <label>入口状态<select v-model="state"><option value="ALL">All</option><option value="SUCCESS">Success</option><option value="ERROR">Error</option></select></label>
+      <label>最小耗时 ms<input type="number" min="0" v-model.number="minimum" /></label>
+      <label>Tag key<input v-model="tagKey" /></label><label>Tag value<input v-model="tagValue" /></label>
+    </div>
+    <p v-if="sample&&query" class="notice">{{clock(query.startMs)}} – {{clock(query.endMs)}} · 候选 {{sample.candidates}} · 详情失败 {{sample.failed}} · HTTP 入口 {{sample.rows.length}} · 命中 {{rows.length}} · {{sample.capped?'查询已截断':'候选页未报告更多'}}（浏览器本地时区）</p>
+    <p v-if="sample&&!rows.length">候选样本无匹配入口，不代表整个时间窗没有 HTTP 请求。</p>
+    <div class="table-wrap" v-if="rows.length"><table>
+      <thead><tr><th>Method</th><th>Route</th><th>Start</th><th>Duration</th><th>Status</th><th>Instance</th><th>Trace ID</th></tr></thead>
+      <tbody><tr v-for="row in rows" :key="row.key" :class="{chosen:selected?.key===row.key}">
+        <td>{{row.method||'—'}}</td><td><button class="link" type="button" @click="pick(row)">{{row.route||'—'}}</button></td>
+        <td>{{clock(row.span.startTime)}}</td><td>{{row.duration}} ms</td><td>{{row.span.isError?'Error':'OK'}}</td>
+        <td>{{row.span.serviceInstanceName}}</td><td class="mono">{{row.span.traceId}}</td>
+      </tr></tbody></table></div>
+    <section v-if="selected" class="sw-card detail">
+      <h3>{{selected.method}} {{selected.route}} · {{selected.duration}} ms</h3>
+      <p class="mono">Trace {{selected.span.traceId}} / Segment {{selected.span.segmentId}} / Span {{selected.span.spanId}}</p>
+      <p>响应区间：{{clock(selected.span.startTime)}} – {{clock(selected.span.endTime)}}</p>
+      <p v-if="metrics">同 Segment 已观测覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 跨 Segment / 无效时间排除 {{metrics.excluded}} · 不确定引用 {{metrics.uncertain}}。未覆盖时间不等于 CPU、锁或 GC。</p>
+      <h4>同路由延迟散点（有限候选，不是随机样本）</h4>
+      <p v-if="scatterBusy">查询对照样本中…</p><p v-if="scatterError" role="alert">{{scatterError}}</p>
+      <p v-if="scatter">独立查询 {{scatter.candidates}} 条候选 Trace，详情失败 {{scatter.failed}}，{{scatter.capped?'已截断':'未报告更多'}}，含当前点 {{points.length}} 个入口。</p>
+      <TraceDistribution v-if="scatter&&points.length" :rows="points" :max-duration="Math.max(...points.map(p=>p.duration),1)" :selected-key="selected.key" @select="pickPoint" />
+      <h4>完整已采集链路（点击 Span 查看详情）</h4>
+      <NativeTraceWaterfall :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
+    </section>
+    <SpanDetailModal v-if="detail" :span="detail" :trace-id="detail.traceId" :service-colors="colors" @close="detail=null" />
+  </section>
+</template>
+<style scoped>
+.http-page{padding:16px;display:grid;gap:12px;min-width:0}.http-page h2,.http-page h3,.http-page h4{margin:0}.notice{color:var(--sw-fg-2);margin:4px 0;line-height:1.5}.filters{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.filters label{display:grid;gap:4px;min-width:130px}.filters input,.filters select{background:var(--sw-bg-1);color:inherit;border:1px solid var(--sw-line-2);border-radius:4px;padding:7px;max-width:240px}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;white-space:nowrap}td,th{padding:8px;text-align:left;border-bottom:1px solid var(--sw-line-2)}.chosen{background:var(--sw-bg-2)}.link{color:var(--sw-accent);background:none;border:0;cursor:pointer;text-align:left}.detail{padding:12px;min-width:0;overflow:auto}.mono{overflow-wrap:anywhere}.detail p{margin:8px 0}
+</style>

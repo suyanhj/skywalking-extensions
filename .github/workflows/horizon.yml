@@ -1,0 +1,42 @@
+name: Horizon extension
+on:
+  pull_request:
+    paths: ['ui/horizon/**', '.github/workflows/horizon.yml']
+  push:
+    branches: [main]
+    paths: ['ui/horizon/**', '.github/workflows/horizon.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: '10.33.2'
+          run_install: false
+      - name: Install pinned Horizon and verify repeatability
+        run: |
+          bash ui/horizon/build.sh --prepare-only
+          bash ui/horizon/install.sh ui/horizon/target/horizon
+          path=ui/horizon/target/horizon/apps/ui/src/shell/useSidebarMenu.ts
+          cp "$path" /tmp/horizon-menu
+          echo '// simulated local edit' >> "$path"
+          if bash ui/horizon/install.sh ui/horizon/target/horizon; then exit 1; fi
+          cp /tmp/horizon-menu "$path"
+          bash ui/horizon/install.sh ui/horizon/target/horizon
+      - name: Install upstream locked dependencies
+        working-directory: ui/horizon/target/horizon
+        run: pnpm install --frozen-lockfile
+      - name: Entry filtering and coverage tests
+        working-directory: ui/horizon/target/horizon
+        run: pnpm --filter @skywalking-horizon-ui/ui test:unit features/http-traces/entry.test.ts
+      - name: Compile integrated Horizon
+        working-directory: ui/horizon/target/horizon
+        run: pnpm build

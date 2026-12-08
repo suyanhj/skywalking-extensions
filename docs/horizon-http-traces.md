@@ -111,3 +111,7 @@
 | 指标和事件 | OAP 提供可对应服务、实例或资源的同时间窗数据 | 缺失的指标或事件单独提示，避免将空值画成零 |
 
 可复用的[折叠原型](../ui/span-grouping/README.md)用于验证同父节点分组和异常保留规则。
+
+## 首阶段实施记录
+
+固定适配 Horizon v1.1.0（063434e06c37859fc781f50f0285db95fefbfb23）。原生 TraceQueryCondition 在 OAP 10.4.0/11.1.0 未提供 HTTP Entry Span 精确全局排序字段，现阶段仅交付明确标注的有限候选分析，不承诺完整 P0。代码、操作方法及已支持/未支持能力见 [Horizon 扩展说明](../ui/horizon/README.md)。

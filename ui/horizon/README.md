@@ -1,0 +1,22 @@
+# Horizon HTTP 慢请求扩展
+
+首阶段实现，以 Horizon v1.1.0 固定提交为基线。前端通过原 BFF 的 native Trace API 和现有 traces:read 权限读取数据，不连接 ES/BanyanDB、不修改 OAP、Agent 或业务代码，不增加认证旁路。独立菜单路由 /operate/http-traces。
+
+## 本地开发
+
+```bash
+bash ui/horizon/build.sh --prepare-only
+cd ui/horizon/target/horizon
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证。默认构建命令 `bash ui/horizon/build.sh` 采用官方 Dockerfile，使用版本+扩展提交的镜像标签，并附官方提交及扩展提交标签；可设置 HORIZON_WORKDIR 或 HORIZON_IMAGE。工作目录必须是新目录。已有固定提交源码可以运行 `bash ui/horizon/install.sh /path/to/horizon`，重复安装仅在目标文件完全匹配时成功，发现修改停止。部署仍需验证实际 OAP、权限及旧 Trace 页面；镜像构建尚未在生产验证。回滚使用上一个镜像，不迁移 OAP 数据。
+
+## 功能边界（首阶段）
+
+OAP 10.4.0/11.1.0 的 native TraceQueryCondition 均没有针对 Entry+Http 的独立 Span 查询及排序字段，Horizon 原生列表按 Trace/Segment 分页。不能把先取 Top N 再过滤的结果称为全局排行。本页明确标为有限候选：每次最多 20 条近期 Trace，逐一调用原 BFF detail，客户端按所选服务、起始时间及 Entry+Http 筛选，按入口自身耗时排序；不发送会误过滤入口的 Segment 级耗时、状态或 Tag 条件。无匹配、详情失败、截断分别展示。选择入口后独立获取同一时间窗候选用于散点，去除慢请求限制及 Trace ID，仍是有限候选，不是随机或全量样本。接口方法未知或冲突时不猜测。
+
+已实现：入口身份（Trace/Segment/Span）、方法/路由/实例/状态/最低耗时/单 Tag 同入口过滤、有限样本散点及切换、原生瀑布与 Span 详情、响应起止和保守同 Segment 区间并集；不同 Segment 时钟未确认时排除，明确未覆盖耗时不能解释为 CPU/GC 等。没有自动刷新或并发批量全库扫描。
+
+未完成：精确全量排序分页、独立同路由全量散点、响应结束线/缩放、重复调用折叠、指标联动、深链接、P1/P2、实际 OAP 集成和权限回归。上述边界不以候选结果冒充验收通过。CI 验证固定源码安装与编译、入口和覆盖算法，生产联调另行进行。
