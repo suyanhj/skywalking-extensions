@@ -13,11 +13,11 @@ vi.mock('@/layer/useSelectedService',()=>({useSelectedService:()=>({selectedId:r
 vi.mock('@/layer/useLayerServices',()=>({useLayerServices:()=>({services:ref([{id:'app.1',name:'app',normal:true}]),isLoading:ref(false),error:ref(null)})}));
 vi.mock('@/shell/useLayers',()=>({useLayers:()=>({layers:ref([{key:'general'}])}),layerMenuRows:()=>[{path:'trace',icon:'trace'}]}));
 vi.mock('@/utils/clipboard',()=>({copyText:async()=>true}));
-vi.mock('@/render/widgets/TraceListPanel.vue',()=>({default:{template:'<div />'}}));
+vi.mock('@/render/widgets/TraceListPanel.vue',()=>({__esModule:true,default:{template:'<div />'}}));
 vi.mock('@/render/widgets/traceDetailShared',()=>({buildServiceColors:()=>new Map()}));
-vi.mock('./EntryTimeline.vue',()=>({default:{template:'<div>timeline fixture</div>'}}));
-vi.mock('./EntryAnalysis.vue',()=>({default:{template:'<div>analysis fixture</div>'}}));
-vi.mock('@/render/widgets/TraceDistribution.vue',()=>({default:{template:'<div>scatter fixture</div>'}}));
+vi.mock('./EntryTimeline.vue',()=>({__esModule:true,default:{template:'<div>timeline fixture</div>'}}));
+vi.mock('./EntryAnalysis.vue',()=>({__esModule:true,default:{template:'<div>analysis fixture</div>'}}));
+vi.mock('@/render/widgets/TraceDistribution.vue',()=>({__esModule:true,default:{template:'<div>scatter fixture</div>'}}));
 import HttpTracesView from './HttpTracesView.vue';
 let w:VueWrapper;
 function span(id:string,method='GET'):NativeSpan{
