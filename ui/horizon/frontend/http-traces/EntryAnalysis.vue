@@ -15,6 +15,7 @@ const recommend=computed(()=>recommendBaseline(props.entry,baselineChoices(props
 const baselineKey=ref('');
 const repeatedLimit=ref(20),diffLimit=ref(30);
 watch(()=>props.entry.key,()=>{baselineKey.value='';repeatedLimit.value=20;diffLimit.value=30;});
+watch(choices,rows=>{if(baselineKey.value&&!rows.some(e=>e.key===baselineKey.value))baselineKey.value='';});
 const baseline=computed(()=>choices.value.find(e=>e.key===baselineKey.value));
 const baselineAnalysis=computed(()=>baseline.value?analyzeCalls(props.traces.get(baseline.value.span.traceId)??[],baseline.value):null);
 const diff=computed(()=>baselineAnalysis.value?.entryResolved&&analysis.value.entryResolved?compareCalls(analysis.value,baselineAnalysis.value):[]);
@@ -39,7 +40,7 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
         <p>均值 {{fmt(g.mean)}} ms · 累计 {{fmt(g.total)}} ms · 同 Segment 覆盖 {{fmt(g.covered)}} ms（{{g.comparable}}/{{g.count}} 可比） · 超出响应结束 {{g.after}} · 有效耗时 {{g.timed}}/{{g.count}}</p>
         <p v-if="g.serial||g.retryHint" class="hint">{{g.serial?'同父节点连续非重叠重复，可能是循环或 N+1；':''}} {{g.retryHint?'同父节点失败后成功，可能重试；':''}}仅供排查。</p>
         <div class="members" v-for="(s,i) in g.members" :key="i">
-          <button type="button" class="link" @click="emit('select',s)">{{s.endpointName}} · {{clock(s.startTime)}} · {{s.endTime>=s.startTime?fmt(s.endTime-s.startTime):'未知'}} ms {{s.isError?'· Error':''}}</button>
+          <button type="button" class="link" @click="emit('select',s)">{{s.endpointName}} · {{clock(s.startTime)}} · {{Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime?fmt(s.endTime-s.startTime):'未知'}} ms {{s.isError?'· Error':''}}</button>
         </div>
       </details>
       <button class="sw-btn" type="button" :disabled="g.max===null" @click="emit('select',g.members[0]!)">定位最慢</button>
@@ -50,7 +51,7 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
     <div class="actions">
       <select v-model="baselineKey" aria-label="对照请求">
         <option value="">选择对照请求</option>
-        <option v-for="e in choices" :key="e.key" :value="e.key">{{clock(e.span.startTime)}} · {{e.duration}} ms · {{e.span.serviceInstanceName||'未知'}} · {{e.span.isError?'Error':'OK'}} · {{e.span.traceId}}/{{e.span.spanId}}</option>
+        <option v-for="e in choices" :key="e.key" :value="e.key">{{clock(e.span.startTime)}} · {{e.duration}} ms · {{e.span.serviceInstanceName||'未知'}} · {{e.span.isError===true?'Error':e.span.isError===false?'OK':'Unknown'}} · {{e.span.traceId}}/{{e.span.spanId}}</option>
       </select>
       <button type="button" class="sw-btn" :disabled="!recommend.entry" @click="baselineKey=recommend.entry?.key??''">推荐中位数基线</button>
     </div>

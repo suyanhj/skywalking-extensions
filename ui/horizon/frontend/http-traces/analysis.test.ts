@@ -28,6 +28,18 @@ describe('call analysis',()=>{
     expect(diff.find(d=>d.state==='matched')).toMatchObject({delta:200,now:{count:2,errors:1},before:{count:1}});
     expect(diff.some(d=>d.state==='current-only')).toBe(true);
   });
+  it('shows 30 additional SQL calls including a failure and the slowest member',()=>{
+    const a=span(),b=span({traceId:'b',segmentId:'b'});
+    const before=analyzeCalls([b,sql(1,1100,1110,false,{traceId:'b',segmentId:'b'})],entries([b],scope)[0]!);
+    const calls=Array.from({length:31},(_,i)=>sql(i+1,1100+i*10,1110+i*10,i===29));
+    calls[30]=sql(31,1400,1600);
+    const now=analyzeCalls([a,...calls],entries([a],scope)[0]!);
+    const d=compareCalls(now,before).find(d=>d.state==='matched')!;
+    expect(d.now!.count-d.before!.count).toBe(30);
+    expect(d.now!.errors).toBe(1);
+    expect(d.now!.max).toBe(200);
+    expect(d.now!.members[0]!.spanId).toBe(31);
+  });
   it('never attributes ambiguous or orphan spans to an entry',()=>{
     const root=span(),entry=entries([root],scope)[0]!;
     expect(analyzeCalls([root,root,sql(1,1100,1200)],entry).entryResolved).toBe(false);

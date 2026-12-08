@@ -23,7 +23,8 @@ let version=0,controller:AbortController|null=null;
 function cancel(){version++;controller?.abort();controller=null;busy.value=false;cards.value=[];status.value='';}
 function reset(){cancel();roster.value=[];peer.value='';}
 watch(()=>[props.query,props.span,props.response,eligible.value],reset);
-watch(peer,cancel);
+// Clear prior results before a new operation captures its generation.
+watch(peer,cancel,{flush:'sync'});
 onBeforeUnmount(reset);
 async function loadRoster(){
   reset();const svc=service.value,q=props.query;
