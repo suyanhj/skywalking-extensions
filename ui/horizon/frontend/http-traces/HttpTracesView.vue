@@ -14,6 +14,7 @@ import SpanDetailModal from '@/render/widgets/SpanDetailModal.vue';
 import EntryTimeline from './EntryTimeline.vue';
 import EntryMetrics from './EntryMetrics.vue';
 import EntryAnalysis from './EntryAnalysis.vue';
+import InstanceComparison from './InstanceComparison.vue';
 import { sameRoute } from './analysis';
 import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
@@ -233,6 +234,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       </details>
       <EntryAnalysis v-if="query" :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="query.startMs" :end-ms="query.endMs" :instance="instance.trim()" @select="s=>detail=s" />
       <EntryMetrics v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
+      <InstanceComparison v-if="query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
     </section>
     <SpanDetailModal v-if="detail" :span="detail" :trace-id="detail.traceId" :service-colors="colors" @close="detail=null" />
   </section>

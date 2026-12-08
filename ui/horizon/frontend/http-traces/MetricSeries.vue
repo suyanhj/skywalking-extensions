@@ -37,7 +37,7 @@ onBeforeUnmount(()=>{observer?.disconnect();chart?.dispose();});
     <strong>{{card.spec.title}}</strong>
     <small>{{card.spec.expression}} · {{card.spec.unit}}</small>
     <p v-if="card.error" role="status">{{card.error}}</p>
-    <p v-else-if="!hasData">未返回有效指标样本（不代表 0）</p>
+    <p v-if="!hasData&&!card.error">未返回有效指标样本（不代表 0）</p>
     <div v-show="hasData" ref="host" class="metric-chart" />
   </article>
 </template>

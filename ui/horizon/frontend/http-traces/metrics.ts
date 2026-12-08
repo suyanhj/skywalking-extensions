@@ -77,3 +77,28 @@ export async function readMetrics(spec:MetricSpec,q:Query,signal:AbortSignal):Pr
     return {spec,series:metricSeries(response.result,q.startMs,q.endMs)};
   }catch(e){return {spec,series:[],error:String(e)};}
 }
+
+/** Only two explicitly chosen, catalog-confirmed instances, same service.
+ * Each expression is fixed; no user-provided MQE is evaluated. */
+export function instanceComparisonSpecs(service:{name:string;normal:boolean},current:string,peer:string,
+  knownInstances:readonly string[]):MetricSpec[][]{
+  if(!service.name||!service.normal||!current||!peer||current===peer||
+    !knownInstances.includes(current)||!knownInstances.includes(peer))return [];
+  const metrics=[['JVM CPU','instance_jvm_cpu','%'],['JVM Heap','instance_jvm_memory_heap/1048576','MiB'],
+    ['Young GC 耗时','instance_jvm_young_gc_time','ms'],['Old GC 耗时','instance_jvm_old_gc_time','ms']] as const;
+  return metrics.map(([title,expression,unit])=>[current,peer].map(name=>({
+    title,expression,unit,entity:{serviceName:service.name,normal:service.normal,serviceInstanceName:name},
+  })));
+}
+export function combineInstanceMetrics(cards:MetricCard[]):MetricCard|null{
+  const first=cards[0];if(!first||cards.length!==2)return null;
+  if(cards.some(c=>c.spec.expression!==first.spec.expression||c.spec.entity.serviceName!==first.spec.entity.serviceName))return null;
+  const errors:string[]=[];
+  const series:MetricSeries[]=[];
+  for(const card of cards){
+    const name=card.spec.entity.serviceInstanceName??'未知实例';
+    if(card.error||!card.series.length){errors.push(name+': '+(card.error||'无有效数据'));continue;}
+    for(const s of card.series)series.push({...s,name:name+(card.series.length>1?' · '+s.name:'')});
+  }
+  return {spec:first.spec,series,error:errors.length?errors.join('；'):undefined};
+}

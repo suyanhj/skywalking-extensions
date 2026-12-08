@@ -3,7 +3,7 @@ import { describe,expect,it,vi } from 'vitest';
 import type { NativeSpan } from '@/api/client';
 import type { ExpressionResult } from '@skywalking-horizon-ui/api-client';
 vi.mock('@/api/client',()=>({bffClient:{}}));
-import { metricSpecs,metricSeries } from './metrics';
+import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics } from './metrics';
 import { parseShare,shareParams } from './share';
 import type { Entry } from './entry';
 const span={traceId:'t',segmentId:'s',spanId:0,serviceCode:'app',serviceInstanceName:'i',
@@ -36,5 +36,22 @@ describe('safe entry sharing',()=>{
     expect(parseShare({...params,span:'-1'})).toBeNull();
     expect(parseShare({...params,to:'999999999'})).toBeNull();
     expect(parseShare({...params,service:['a','b']})).toBeNull();
+  });
+});
+
+describe('instance metric comparison',()=>{
+  it('only queries catalog-confirmed peers in the same service',()=>{
+    const svc={name:'app',normal:true};
+    expect(instanceComparisonSpecs(svc,'a','b',['a'])).toEqual([]);
+    expect(instanceComparisonSpecs(svc,'a','a',['a'])).toEqual([]);
+    const pairs=instanceComparisonSpecs(svc,'a','b',['a','b','c']);
+    expect(pairs).toHaveLength(4);
+    expect(pairs.flat()).toHaveLength(8);
+    expect(pairs.every(pair=>pair.map(s=>s.entity.serviceInstanceName).join(',')==='a,b')).toBe(true);
+    expect(pairs.flat().every(s=>s.entity.serviceName==='app')).toBe(true);
+    const pair=pairs[0]!;
+    const combined=combineInstanceMetrics([{spec:pair[0]!,series:[{name:'1',points:[[120000,0]]}]},
+      {spec:pair[1]!,series:[],error:'unavailable'}]);
+    expect(combined).toMatchObject({series:[{name:'a',points:[[120000,0]]}],error:'b: unavailable'});
   });
 });
