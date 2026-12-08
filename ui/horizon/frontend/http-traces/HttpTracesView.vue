@@ -31,6 +31,9 @@ const services = ref<{id:string;name:string;normal:boolean|null}[]>([]);
 const layerOptions=computed(()=>availableLayers.value.filter(l=>auth.hasVerbOnLayer('traces:read',l.key)).map(l=>({value:l.key,label:l.name||l.key})));
 const serviceOptions=computed(()=>services.value.map(s=>({value:s.id,label:s.name})));
 const minutes=ref(15);
+const candidateLimit=ref<20|60|100>(20);
+const candidateOrder=ref<'BY_START_TIME'|'BY_DURATION'>('BY_START_TIME');
+const scatterBasis=ref('');
 const traceId=ref('');
 const method=ref('');
 const route=ref('');
@@ -54,7 +57,7 @@ let generation=0, serviceGeneration=0, selectionGeneration=0;
 function reset() {
   generation++; selectionGeneration++;
   sample.value=null; scatter.value=null; selected.value=null; detail.value=null; metricTarget.value=null; page.value=1;
-  query.value=null; error.value=''; scatterError.value=''; busy.value=false; scatterBusy.value=false;
+  query.value=null; error.value=''; scatterError.value=''; scatterBasis.value=''; busy.value=false; scatterBusy.value=false;
 }
 watch(layer,async key=>{
   const token=++serviceGeneration;
@@ -76,7 +79,7 @@ watch(layer,async key=>{
     }
   }catch(e){if(token===serviceGeneration)servicesError.value=String(e);}
 });
-watch([serviceId,minutes,traceId],reset);
+watch([serviceId,minutes,traceId,candidateLimit,candidateOrder],reset);
 watch(layerOptions,options=>{
   const link=shared.value;
   if(link&&options.some(o=>o.value===link.layer)&&layer.value!==link.layer)layer.value=link.layer;
@@ -97,7 +100,7 @@ async function run(link?:SharedEntry){
   const picked=services.value.find(s=>s.id===serviceId.value);
   if(!picked||!layer.value)return;
   const endMs=link?.endMs??Date.now();
-  const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs:link?.startMs??endMs-Number(minutes.value)*60_000,endMs,traceId:traceId.value.trim()};
+  const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs:link?.startMs??endMs-Number(minutes.value)*60_000,endMs,traceId:traceId.value.trim(),limit:candidateLimit.value,order:candidateOrder.value};
   const token=generation;
   busy.value=true;
   try{
@@ -131,13 +134,25 @@ const points=computed<TraceListRow[]>(()=>{
 async function pick(row:Entry){
   const q=query.value;
   if(!q)return;
-  selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value=''; scatterBusy.value=false;
+  selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value=''; scatterBasis.value=''; scatterBusy.value=false;
   const token=++selectionGeneration;
   if(!row.method||!row.route){scatterError.value='Method or route is unknown; comparison unavailable.';return;}
   scatterBusy.value=true;
   try{
-    // Independent candidate read, never inherit a trace ID or slow threshold.
-    const result=await readSample({...q,traceId:undefined},()=>token===selectionGeneration);
+    // Resolve the exact endpoint through the official scoped roster. This
+    // narrows candidates only; HTTP method and entry identity still match locally.
+    let endpointId:string|undefined;
+    const service=services.value.find(s=>s.id===q.serviceId);
+    if(service){
+      try{
+        const res=await bffClient.layer.endpoints(q.layer,service,row.span.endpointName,20);
+        const exact=res.reachable?res.endpoints.filter(e=>e.name===row.span.endpointName):[];
+        if(exact.length===1)endpointId=exact[0]!.id;
+      }catch{/* Fallback is explicitly labelled below. */}
+    }
+    if(token!==selectionGeneration)return;
+    scatterBasis.value=endpointId?'按 OAP 接口 ID 独立查询近期候选，再严格匹配入口。':'接口目录未确认，按服务近期候选过滤；覆盖可能较低。';
+    const result=await readSample({...q,traceId:undefined,endpointId,limit:20,order:'BY_START_TIME'},()=>token===selectionGeneration);
     if(token===selectionGeneration)scatter.value=result;
   }catch(e){if(token===selectionGeneration)scatterError.value=String(e);}
   finally{if(token===selectionGeneration)scatterBusy.value=false;}
@@ -162,15 +177,18 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
 <template>
   <section class="http-page">
     <header><h2>HTTP 慢请求 / HTTP requests</h2>
-      <p class="notice">精确全局排行暂未支持。当前只分析 OAP 最近返回的最多 20 条候选 Trace，按其中 HTTP 入口自身耗时排序；不是全量排行。</p>
+      <p class="notice">精确全局排行暂未支持。按选定策略获取有限 OAP 候选 Trace，再按其中 HTTP 入口自身耗时排序；不是全量排行。</p>
     </header>
     <form class="filters" @submit.prevent="run()">
       <label>Layer<TypeaheadSelect v-model="layer" :options="layerOptions" block /></label>
       <label>服务<TypeaheadSelect v-model="serviceId" :options="serviceOptions" :disabled="!layer" block /></label>
       <label>时间窗<select v-model.number="minutes"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
       <label>Trace ID<input v-model="traceId" placeholder="Optional" /></label>
+      <label>候选上限<select v-model.number="candidateLimit"><option :value="20">20（默认）</option><option :value="60">60</option><option :value="100">100</option></select></label>
+      <label>候选获取顺序<select v-model="candidateOrder"><option value="BY_START_TIME">最近开始</option><option value="BY_DURATION">OAP Trace/Segment 耗时</option></select></label>
       <button class="sw-btn" type="submit" :disabled="!serviceId||busy">{{busy?'查询中…':'查询候选样本'}}</button>
     </form>
+    <p v-if="candidateLimit>20" class="notice">扩大候选会增加 OAP 查询次数；每次顺序读取，最多 {{candidateLimit}} 次详情查询，不自动刷新。散点仍最多 20 条。</p>
     <p v-if="servicesError||error" role="alert">{{servicesError||error}}</p>
     <p v-if="shared&&!layerOptions.some(o=>o.value===shared?.layer)" role="status">等待共享服务目录；若目录不包含此服务，可能无权限。</p>
     <div class="filters" v-if="sample">
@@ -182,7 +200,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <label>最大耗时 ms<input type="number" min="0" v-model.number="maximum" /></label>
       <label>Tag key<input v-model="tagKey" /></label><label>Tag value<input v-model="tagValue" /></label>
     </div>
-    <p v-if="sample&&query" class="notice">{{clock(query.startMs)}} – {{clock(query.endMs)}} · 候选 {{sample.candidates}} · 详情失败 {{sample.failed}} · HTTP 入口 {{sample.rows.length}} · 命中 {{rows.length}} · {{sample.capped?'查询已截断':'候选页未报告更多'}}（浏览器本地时区）</p>
+    <p v-if="sample&&query" class="notice">{{clock(query.startMs)}} – {{clock(query.endMs)}} · OAP 候选页 {{sample.pages}} · 候选 {{sample.candidates}} · 详情失败 {{sample.failed}} · HTTP 入口 {{sample.rows.length}} · 命中 {{rows.length}} · {{sample.capped?'查询已截断':'候选页未报告更多'}}（浏览器本地时区）</p>
     <p v-if="sample&&!rows.length">候选样本无匹配入口，不代表整个时间窗没有 HTTP 请求。</p>
     <div class="table-wrap" v-if="rows.length"><table>
       <thead><tr><th>Method</th><th>Route</th><th>Start</th><th>Duration</th><th>Status</th><th>Instance</th><th>Trace ID</th></tr></thead>
@@ -200,6 +218,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <p v-if="metrics">同 Segment 已观测覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 跨 Segment / 无效时间排除 {{metrics.excluded}} · 不确定引用 {{metrics.uncertain}}。未覆盖时间不等于 CPU、锁或 GC。</p>
       <h4>同路由延迟散点（有限候选，不是随机样本）</h4>
       <p v-if="scatterBusy">查询对照样本中…</p><p v-if="scatterError" role="alert">{{scatterError}}</p>
+      <p v-if="scatterBasis" class="notice">{{scatterBasis}}</p>
       <p v-if="scatter">独立查询 {{scatter.candidates}} 条候选 Trace，详情失败 {{scatter.failed}}，{{scatter.capped?'已截断':'未报告更多'}}，含当前点 {{points.length}} 个入口。</p>
       <TraceDistribution v-if="scatter&&points.length" :rows="points" :max-duration="Math.max(...points.map(p=>p.duration),1)" :selected-key="selected.key" @select="pickPoint" />
       <h4>HTTP 入口响应时间线</h4>

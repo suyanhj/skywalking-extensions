@@ -15,10 +15,15 @@ Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证�
 
 ## 功能边界（首阶段）
 
-OAP 10.4.0/11.1.0 的 native TraceQueryCondition 均没有针对 Entry+Http 的独立 Span 查询及排序字段，Horizon 原生列表按 Trace/Segment 分页。不能把先取 Top N 再过滤的结果称为全局排行。本页明确标为有限候选：每次最多 20 条近期 Trace，逐一调用原 BFF detail，客户端按所选服务、起始时间及 Entry+Http 筛选，按入口自身耗时排序；不发送会误过滤入口的 Segment 级耗时、状态或 Tag 条件。无匹配、详情失败、截断分别展示。选择入口后独立获取同一时间窗候选用于散点，去除慢请求限制及 Trace ID，仍是有限候选，不是随机或全量样本。接口方法未知或冲突时不猜测。
+OAP 10.4.0/11.1.0 的 native TraceQueryCondition 均没有针对 Entry+Http 的独立 Span 查询及排序字段，Horizon 原生列表按 Trace/Segment 分页。不能把先取 Top N 再过滤的结果称为全局排行。本页明确标为有限候选：默认最多 20 条近期 Trace，可显式选择 60/100 条与 OAP 候选获取顺序（开始时间或 Trace/Segment 耗时），最多 1/3/5 页、逐一调用原 BFF detail，客户端按所选服务、起始时间及 Entry+Http 筛选，按入口自身耗时排序；不发送会误过滤入口的 Segment 级耗时、状态或 Tag 条件。无匹配、详情失败、截断分别展示。选择入口后独立获取同一时间窗最多 20 条近期候选用于散点，若官方接口目录唯一匹配则按 endpointId 缩小候选范围，否则回退到服务级候选并标记，去除慢请求限制及 Trace ID，仍是有限候选，不是随机或全量样本。接口方法未知或冲突时不猜测。
 
 已实现：入口身份（Trace/Segment/Span）、方法/路由/实例/状态/最小/最大耗时/单 Tag 同入口过滤、有限样本散点及切换、候选结果本地分页、入口响应时间线/结束线、完整链路切换、连续同父同类调用折叠（异常子树不折叠）、原生瀑布与 Span 详情、保守同 Segment 区间并集；不同 Segment 时钟未确认时排除，明确未覆盖耗时不能解释为 CPU/GC 等。没有自动刷新或并发批量全库扫描。
 
 新增：按需调用官方 MQE，展示服务/已确认接口 RPM、P50/P95/P99、错误率，已确认实例 JVM CPU、Heap、Young/Old GC 次数/耗时。图表使用原查询时间窗和分钟粒度，标出选中入口的响应区间；缺失值不补零。点击其他入口可切换指标目标，仅当当前授权服务目录唯一匹配时查询，未知接口或实例跳过。分享使用绝对窗口与 Trace/Segment/Span ID，重新通过授权目录及原 BFF 查询；只保存方法、状态、耗时等允许字段，不分享路径、实例名、Tag 或凭据，不能恢复这些敏感过滤条件。
 
 未完成：精确全量排序分页、独立同路由全量散点、跨服务/跨层目录完整解析、实例横向对比、正常/慢请求对比、P2、实际 OAP 集成和权限回归。上述边界不以候选结果冒充验收通过。CI 验证固定源码安装与编译、入口、覆盖与折叠算法，生产联调另行进行。
+
+### 查询能力核对
+
+- [OAP 10.4.0 TraceQL 官方文档](https://github.com/apache/skywalking/blob/v10.4.0/docs/en/api/traceql-service.md)、[OAP 11.1.0 TraceQL 官方文档](https://github.com/apache/skywalking/blob/v11.1.0/docs/en/api/traceql-service.md) 均明确：原生 SkyWalking TraceQL 依赖 Query Traces V2，仅 BanyanDB 实现，ES/JDBC 不支持。11.1.0 的 `kind` 过滤也仅适用于 OTLP datasource，不能据此宣称原生 HTTP Entry 排行可用。
+- 保持现有 OAP 唯一数据源，不引入直连 ES 或新增 Agent 数据。原生 TraceQueryCondition 没有 HTTP Entry 自身耗时的排序字段；多页候选和 endpointId 不是精确全量入口查询。生产全量排行仍是未解决能力，不以遍历整个时间窗给 OAP 增加无限压力。
