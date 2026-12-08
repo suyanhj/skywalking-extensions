@@ -45,9 +45,9 @@ diff --git a/apps/ui/src/shell/SidebarLayerChildren.vue b/apps/ui/src/shell/Side
  
  const rows = computed(() =>
 -  layerMenuRows(L.value)
--    .filter
+-    .filter((r) => r.path !== 'evaluation-record' || canReadLogs.value)
 +  httpTraceMenuRows(L.value, layerMenuRows(L.value), auth.hasVerbOnLayer('traces:read', L.value.key))
-+    .filter
++    .filter((r) => r.path !== 'evaluation-record' || canReadLogs.value)
      .map((r) => ({
      ...r,
      to: layerPath(entryOf(L.value), r.path),

@@ -14,7 +14,7 @@ import { entryOf, layerPath } from '@/utils/layerRoute';
 import { httpTraceMenuRows } from './navigation';
 import TraceListPanel from '@/render/widgets/TraceListPanel.vue';
 import { useI18n } from 'vue-i18n';
-import TraceDistribution from '@/render/widgets/TraceDistribution.vue';
+const TraceDistribution=defineAsyncComponent(()=>import('@/render/widgets/TraceDistribution.vue'));
 const NativeTraceWaterfall=defineAsyncComponent(()=>import('@/layer/traces/NativeTraceWaterfall.vue'));
 const SpanDetailModal=defineAsyncComponent(()=>import('@/render/widgets/SpanDetailModal.vue'));
 const EntryTimeline=defineAsyncComponent(()=>import('./EntryTimeline.vue'));
@@ -91,13 +91,17 @@ function reset() {
 }
 watch([layer,serviceId,minutes,traceId,candidateLimit,candidateOrder],reset,{flush:'sync'});
 // A share link restores conditions, but never queries until Run query.
+let restoredShare=false;
 watch([services,layer],()=>{
   const link=shared.value;
-  if(!link||link.layer!==layer.value||!services.value.some(s=>s.id===link.serviceId))return;
+  if(restoredShare||!link||link.layer!==layer.value||!services.value.some(s=>s.id===link.serviceId))return;
+  restoredShare=true;advanced.value=true;
   if(serviceId.value!==link.serviceId)setSelected(link.serviceId);
   traceId.value=link.traceId;method.value=link.filters.method??'';state.value=link.filters.state??'ALL';
   minimum.value=link.filters.minMs??null;maximum.value=link.filters.maxMs??null;
 },{immediate:true});
+watch(detailTab,tab=>{if(tab!=='scatter'&&scatterBusy.value){selectionGeneration++;scatterBusy.value=false;}});
+watch(supported,ok=>{if(!ok)reset();},{flush:'sync'});
 onBeforeUnmount(()=>{generation++;selectionGeneration++;});
 const filters=computed(()=>({
   method:method.value,route:route.value.trim(),instance:instance.value.trim(),state:state.value,
@@ -105,8 +109,8 @@ const filters=computed(()=>({
   maxMs:maximum.value===null||maximum.value===''?undefined:Number(maximum.value),
   tagKey:tagKey.value.trim(),tagValue:tagValue.value,
 }));
-const linkedIndex=computed(()=>new Map((sample.value?.rows??[]).map(e=>[e.key,linkedCalls(sample.value?.traces.get(e.span.traceId)??[],e)])));
-const matchingSpans=computed(()=>new Map((sample.value?.rows??[]).map(e=>[e.key,childFilterActive(child.value)?childMatch(linkedIndex.value.get(e.key)?.calls??[],e,child.value):[]])));
+const linkedIndex=computed(()=>childFilterActive(child.value)?new Map((sample.value?.rows??[]).map(e=>[e.key,linkedCalls(sample.value?.traces.get(e.span.traceId)??[],e)])):new Map<string,ReturnType<typeof linkedCalls>>());
+const matchingSpans=computed(()=>childFilterActive(child.value)?new Map((sample.value?.rows??[]).map(e=>[e.key,childMatch(linkedIndex.value.get(e.key)?.calls??[],e,child.value)])):new Map<string,NativeSpan[]>());
 const rows=computed(()=>filterEntries(sample.value?.rows??[],filters.value).filter(e=>!childFilterActive(child.value)||(matchingSpans.value.get(e.key)?.length??0)>0));
 watch(child,()=>{page.value=1;},{deep:true});
 watch(instance,()=>{brushKeys.value=[];});
@@ -150,8 +154,7 @@ const points=computed<TraceListRow[]>(()=>{
   const others=filterEntries(scatter.value?.rows??[],{method:e.method,route:e.route,instance:instance.value.trim()});
   const unique=new Map(others.filter(x=>x.method===e.method&&x.route===e.route).map(x=>[x.key,x]));
   unique.set(e.key,e);
-  return [...unique.values()].map(x=>({key:x.key,endpointNames:[x.span.endpointName],duration:x.duration,
-    start:String(x.span.startTime),isError:x.span.isError,traceIds:[x.span.traceId]}));
+  return [...unique.values()].map(listRow);
 });
 function pick(row:Entry){
   if(!query.value)return;
@@ -161,7 +164,7 @@ function pick(row:Entry){
 function closeDetail(){selectionGeneration++;selected.value=null;detail.value=null;metricTarget.value=null;scatter.value=null;scatterBusy.value=false;brushKeys.value=[];}
 async function loadScatter(){
   const q=query.value,row=selected.value;
-  if(!q||!row||scatterBusy.value||scatter.value)return;
+  if(!q||!row||detailTab.value!=='scatter'||scatterBusy.value||scatter.value)return;
   const token=++selectionGeneration;
   if(!row.method||!row.route){scatterError.value='Method or route is unknown; comparison unavailable.';return;}
   scatterBusy.value=true;
