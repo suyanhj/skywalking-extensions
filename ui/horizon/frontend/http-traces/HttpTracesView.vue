@@ -21,7 +21,7 @@ import {parsePreset,readPresets,presetKey,type Preset} from './presets';
 import { sameRoute } from './analysis';
 import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
-import { coverage, filterEntries, type Entry } from './entry';
+import { coverage, filterEntries, spanKey, type Entry } from './entry';
 import { readSample, type Query, type Sample } from './query';
 const { availableLayers } = useLayers();
 const auth=useAuthStore();
@@ -76,6 +76,7 @@ function reset() {
 }
 watch(layer,async key=>{
   const token=++serviceGeneration;
+  if(pendingPreset.value?.layer!==key)pendingPreset.value=null;
   reset(); serviceId.value=''; services.value=[]; servicesError.value='';
   if(!key)return;
   try{
@@ -198,7 +199,7 @@ async function share(){
 }
 function brush(keys:string[]){const valid=new Set(independentComparison.value.map(e=>e.key));brushKeys.value=keys.filter(k=>valid.has(k));}
 const selectedMatches=computed(()=>selected.value&&childFilterActive(child.value)?childMatch(linkedCalls(selectedSpans.value,selected.value).calls,selected.value,child.value):[]);
-function childMinimum(event:Event){const value=(event.target as HTMLInputElement).value;child.value.minMs=value===''?null:Number(value);}
+function childMinimum(event:Event){const value=(event.target as HTMLInputElement).value;child.value.minMs=value===''?null:Math.max(0,Number(value));}
 function persistPresets(next:Preset[]){
   if(!storageKey.value)return;
   try{localStorage.setItem(storageKey.value,JSON.stringify(next));presets.value=next;presetNotice.value='已保存到此浏览器';}catch{presetNotice.value='浏览器存储不可用';}
@@ -285,7 +286,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <CohortComparison v-if="scatter" :rows="independentComparison" :keys="brushKeys" :traces="availableTraces" />
       <div v-if="selectedMatches.length"><strong>命中子调用 {{selectedMatches.length}} 个</strong><div v-for="s in selectedMatches" :key="s.segmentId+':'+s.spanId"><button class="link" type="button" @click="openSpan(s)">{{s.component}} · {{s.serviceCode}} · {{s.endpointName}}</button></div></div>
       <h4>HTTP 入口响应时间线</h4>
-      <EntryTimeline :spans="selectedSpans" :entry="selected" @select="openSpan" />
+      <EntryTimeline :spans="selectedSpans" :entry="selected" :match-keys="selectedMatches.map(spanKey)" @select="openSpan" />
       <details><summary>原生完整 Trace 瀑布图</summary>
         <NativeTraceWaterfall :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
       </details>

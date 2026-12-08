@@ -4,7 +4,8 @@ import { computed, ref, watch } from 'vue';
 import type { NativeSpan } from '@/api/client';
 import { spanKey, type Entry } from './entry';
 import { forest, maxDuration, timelineRows } from './timeline';
-const props=defineProps<{spans:NativeSpan[];entry:Entry}>();
+const props=defineProps<{spans:NativeSpan[];entry:Entry;matchKeys?:string[]}>();
+const matched=computed(()=>new Set(props.matchKeys??[]));
 const emit=defineEmits<{select:[span:NativeSpan]}>();
 const full=ref(false);
 const fold=ref(true);
@@ -47,7 +48,7 @@ const clock=(ms:number)=>Number.isFinite(ms)?new Date(ms).toLocaleString():'—'
     <p v-if="!rows.length" role="status">未能唯一定位入口，请切换完整链路。</p>
     <div class="timeline-scroll">
       <div class="axis"><span>{{clock(range.start)}}</span><span>{{clock(range.end)}}</span></div>
-      <div v-for="row in rows" :key="row.key" class="timeline-row" :class="{picked:spanKey(row.members[0]!.span)===entry.key}">
+      <div v-for="row in rows" :key="row.key" class="timeline-row" :class="{picked:spanKey(row.members[0]!.span)===entry.key,matched:row.members.some(n=>matched.has(spanKey(n.span)))}">
         <div class="operation" :style="{paddingLeft:Math.min(row.depth,16)*12+'px'}">
           <button v-if="row.group" type="button" class="operation-button" @click="toggle(row.key)" :aria-expanded="expanded.has(row.key)">
             {{expanded.has(row.key)?'▾':'▸'}} {{row.members[0]!.span.endpointName}} ×{{row.members.length}}
@@ -57,6 +58,7 @@ const clock=(ms:number)=>Number.isFinite(ms)?new Date(ms).toLocaleString():'—'
           </button>
           <small>{{row.members[0]!.span.serviceCode}} · {{row.members[0]!.span.component}}
             <span v-if="row.members[0]!.span.isError"> · Error</span>
+            <span v-if="row.members.some(n=>matched.has(spanKey(n.span)))"> · 命中筛选</span>
             <span v-if="row.members[0]!.warning"> · {{row.members[0]!.warning}}</span>
           </small>
         </div>
@@ -71,5 +73,5 @@ const clock=(ms:number)=>Number.isFinite(ms)?new Date(ms).toLocaleString():'—'
   </section>
 </template>
 <style scoped>
-.timeline{display:grid;gap:8px}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.hint{color:var(--sw-fg-2)}.timeline-scroll{overflow:auto}.axis{display:flex;justify-content:space-between;color:var(--sw-fg-2);min-width:680px}.timeline-row{display:grid;grid-template-columns:minmax(240px,2fr) minmax(320px,3fr) 100px;gap:8px;align-items:center;min-height:38px;border-bottom:1px solid var(--sw-line-2);min-width:680px}.picked{background:var(--sw-bg-2)}.operation{min-width:0;display:grid}.operation-button{background:none;border:0;color:var(--sw-accent);text-align:left;cursor:pointer;overflow-wrap:anywhere}.operation small{color:var(--sw-fg-2);overflow-wrap:anywhere}.track{position:relative;min-height:26px;background:var(--sw-bg-1)}.bar{position:absolute;top:8px;height:10px;border-radius:2px;background:var(--sw-accent);min-width:1px}.bar.err{background:var(--sw-err)}.end-line{position:absolute;inset-block:0;border-left:2px dashed var(--sw-warn);z-index:1}.after{position:absolute;right:2px;top:0;font-size:10px;color:var(--sw-warn)}.elapsed{text-align:right;font-variant-numeric:tabular-nums}
+.timeline{display:grid;gap:8px}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.hint{color:var(--sw-fg-2)}.timeline-scroll{overflow:auto}.axis{display:flex;justify-content:space-between;color:var(--sw-fg-2);min-width:680px}.timeline-row{display:grid;grid-template-columns:minmax(240px,2fr) minmax(320px,3fr) 100px;gap:8px;align-items:center;min-height:38px;border-bottom:1px solid var(--sw-line-2);min-width:680px}.picked{background:var(--sw-bg-2)}.matched{outline:1px solid var(--sw-accent);outline-offset:-1px}.operation{min-width:0;display:grid}.operation-button{background:none;border:0;color:var(--sw-accent);text-align:left;cursor:pointer;overflow-wrap:anywhere}.operation small{color:var(--sw-fg-2);overflow-wrap:anywhere}.track{position:relative;min-height:26px;background:var(--sw-bg-1)}.bar{position:absolute;top:8px;height:10px;border-radius:2px;background:var(--sw-accent);min-width:1px}.bar.err{background:var(--sw-err)}.end-line{position:absolute;inset-block:0;border-left:2px dashed var(--sw-warn);z-index:1}.after{position:absolute;right:2px;top:0;font-size:10px;color:var(--sw-warn)}.elapsed{text-align:right;font-variant-numeric:tabular-nums}
 </style>
