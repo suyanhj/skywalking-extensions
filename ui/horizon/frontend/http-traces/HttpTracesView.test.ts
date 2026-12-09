@@ -48,7 +48,7 @@ describe('HTTP request page interactions',()=>{
     await w.get('[data-testid="http-method"]').setValue('GET');
     await w.get('.tr-run-btn').trigger('click');await flushPromises();
     expect(w.findAll('tbody tr')).toHaveLength(20);
-    expect(w.get('[data-testid="http-page-scatter"]').exists()).toBe(true);
+    expect(w.find('[data-testid="http-page-scatter"]').exists()).toBe(true);
     expect(mocks.list).toHaveBeenCalledTimes(2);
     const first=mocks.list.mock.calls[0]![1];
     await w.get('[data-testid="next-page"]').trigger('click');await flushPromises();
@@ -63,8 +63,8 @@ describe('HTTP request page interactions',()=>{
     await w.get('.tr-run-btn').trigger('click');await flushPromises();
     await w.get('tbody button.link').trigger('click');await flushPromises();
     expect(mocks.list).toHaveBeenCalledTimes(1);expect(mocks.endpoints).not.toHaveBeenCalled();
-    expect(w.get('aside.rail footer.rail-pagination').exists()).toBe(true);
-    expect(w.get('[data-testid="http-page-scatter"]').exists()).toBe(true);
+    expect(w.find('aside.rail footer.rail-pagination').exists()).toBe(true);
+    expect(w.find('[data-testid="http-page-scatter"]').exists()).toBe(true);
     const header=w.get('header.identity-bar');
     expect(header.text()).toContain('p1');
     expect(header.text()).not.toContain('GET /a');
