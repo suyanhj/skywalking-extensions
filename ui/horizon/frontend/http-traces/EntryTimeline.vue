@@ -40,9 +40,18 @@ function band(s:NativeSpan){
   const start=Math.max(range.value.start,s.startTime),end=Math.min(range.value.end,s.endTime);
   return end<start?[]:[{startOffset:start-range.value.start,duration:end-start}];
 }
+function mergeBands(bands:{startOffset:number;duration:number}[]){
+  const out:typeof bands=[];
+  for(const b of bands.sort((a,b)=>a.startOffset-b.startOffset||a.duration-b.duration)){
+    const last=out[out.length-1];
+    if(last&&b.startOffset<=last.startOffset+last.duration)last.duration=Math.max(last.duration,b.startOffset+b.duration-last.startOffset);
+    else out.push({...b});
+  }
+  return out;
+}
 const displayRows=computed(()=>rows.value.map(row=>{
   const n=row.members[0]!,span=n.span;
-  const bands=row.members.flatMap(m=>band(m.span));
+  const bands=mergeBands(row.members.flatMap(m=>band(m.span)));
   return {span,key:row.key,depth:row.depth,startOffset:bands[0]?.startOffset??0,
     duration:row.group?maxDuration(row):valid(span)?span.endTime-span.startTime:0,
     bands,invalidTime:!valid(span),

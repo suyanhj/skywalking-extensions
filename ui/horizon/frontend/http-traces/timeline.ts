@@ -19,7 +19,7 @@ export interface TimelineRow {
 const validTime = (s: NativeSpan) => Number.isFinite(s.startTime) &&
   Number.isFinite(s.endTime) && s.endTime >= s.startTime;
 const sameKind = (s: NativeSpan) => JSON.stringify([
-  s.serviceCode,s.serviceInstanceName,s.component.trim().toLowerCase(),s.type?.toUpperCase(),
+  s.segmentId,s.serviceCode,s.serviceInstanceName,s.component.trim().toLowerCase(),s.type?.toUpperCase(),
 ]);
 const duration = (s: NativeSpan) => validTime(s) ? s.endTime-s.startTime : 0;
 
@@ -68,7 +68,7 @@ export function forest(spans: NativeSpan[]): Node[] {
   }
   return roots;
 }
-/** Group by component within the same actual parent/service/instance/kind.
+/** Group by component within the same actual parent/segment/service/instance/kind.
  * Operation, peer and adjacency are deliberately NOT grouping keys.
  * Single calls are also collapsible. Entry/error/unknown/selected/matched
  * paths stay visible; never fabricate a Span or rewrite the trace tree. */

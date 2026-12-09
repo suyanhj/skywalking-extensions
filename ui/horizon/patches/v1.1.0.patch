@@ -126,7 +126,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
 -            left: nativeWaterfallDuration > 0 ? (row.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
 -            width: nativeWaterfallDuration > 0 ? Math.max(0.8, row.duration / nativeWaterfallDuration * 100) + '%' : '0%',
 +            left: nativeWaterfallDuration > 0 ? (band.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
-+            width: nativeWaterfallDuration > 0 ? Math.min(Math.max(0.8, band.duration / nativeWaterfallDuration * 100), Math.max(0, 100-band.startOffset/nativeWaterfallDuration*100)) + '%' : '0%',
++            width: nativeWaterfallDuration > 0 ? (row.bands ? Math.min(Math.max(0.8, band.duration / nativeWaterfallDuration * 100), Math.max(0, 100-band.startOffset/nativeWaterfallDuration*100)) : Math.max(0.8, band.duration / nativeWaterfallDuration * 100)) + '%' : '0%',
              background: serviceColor(row.span.serviceCode),
              outlineColor: row.span.isError ? 'var(--sw-err)' : 'transparent',
            }"
@@ -164,7 +164,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
          </span>
 +        <span v-if="row.matched" class="http-row-note">命中</span>
 +        <span v-if="row.warning" class="http-row-note" :title="row.warning">引用不确定</span>
-+        <span v-if="row.after" class="http-row-note">响应后</span>
++        <span v-if="row.after" class="http-row-note">超出响应</span>
        </div>
 -      <span class="tr-row-dur mono">{{ fmtMs(row.duration) }}</span>
 +      <span class="tr-row-dur mono" :title="row.group ? '组内最慢单次耗时' : undefined">{{ row.group ? 'max ' : '' }}{{ fmtMs(row.invalidTime ? null : row.duration) }}</span>

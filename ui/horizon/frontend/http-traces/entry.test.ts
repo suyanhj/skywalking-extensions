@@ -103,3 +103,12 @@ describe('component grouping',()=>{
     expect(rows.filter(r=>!r.group).map(r=>r.members[0]!.span.spanId)).toEqual([0,1,2,3]);
   });
 });
+
+it('does not fold different segments into one component group even with the same cross-segment parent',()=>{
+  const root=span(),entry=entries([root],scope)[0]!;
+  const a=span({spanId:1,parentSpanId:0,component:'Jedis',type:'Exit'});
+  const b=span({segmentId:'async',spanId:0,parentSpanId:-1,component:'Jedis',type:'Exit',refs:[{traceId:'t',parentSegmentId:'s',parentSpanId:0}] as NativeSpan['refs']});
+  const groups=timelineRows(forest([root,a,b]),entry,true,true,new Set()).filter(r=>r.group);
+  expect(groups).toHaveLength(2);
+  expect(groups.every(r=>r.members.length===1)).toBe(true);
+});
