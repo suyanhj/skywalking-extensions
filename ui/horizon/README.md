@@ -108,4 +108,4 @@ HTTP 请求顶部沿用官方 Trace 双栏布局（筛选区约 4 份、分布�
 
 筛选输入建议：Endpoint/实例保留自由输入，首次聚焦才启用官方服务目录查询，Endpoint 输入按 300ms 防抖、每次最多 50 个目录候选；HTTP 方法前缀从路径建议剥离，按方法筛选已知 HTTP 名称。Tag 复用官方 TagInput，按需读取 Trace tag keys/values；仍只支持一个入口标签 key=value 的精确匹配，目录建议不保证属于当前 HTTP 入口。子组件、下游服务从当前页已加载 Span 和现有服务目录提供最多 100 个本地建议，Trace ID 仅手工输入。建议加载不触发 Trace 查询；仍需执行查询应用筛选。
 
-可编辑筛选统一使用共享 EditableFilter：不使用浏览器原生 datalist，使用与官方 TypeaheadSelect 一致的主题变量、列表样式、Teleport 浮层及键盘导航；仍可输入目录以外的值。标签保留官方 TagInput，候选来源、查询防抖和缓存策略不变。
+可编辑筛选统一复用官方 TagInput，新增 plain 模式接受外部候选，不进行标签解析或标签接口查询；原 trace/log 模式保持原行为。移除 EditableFilter 和原生 datalist，沿用官方主题、Teleport 浮层和键盘交互，候选来源、查询防抖和缓存策略不变。

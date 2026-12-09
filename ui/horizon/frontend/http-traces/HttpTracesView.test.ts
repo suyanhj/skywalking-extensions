@@ -3,8 +3,8 @@ import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {flushPromises,mount,type VueWrapper} from '@vue/test-utils';
 import {ref,computed} from 'vue';
 import type {NativeSpan} from '@/api/client';
-const mocks=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),endpoints:vi.fn(),permission:vi.fn()}));
-vi.mock('@/api/client',()=>({bffClient:{trace:{list:mocks.list,detail:mocks.detail},layer:{endpoints:mocks.endpoints}}}));
+const mocks=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),endpoints:vi.fn(),permission:vi.fn(),tagKeys:vi.fn(),tagValues:vi.fn()}));
+vi.mock('@/api/client',()=>({bffClient:{trace:{list:mocks.list,detail:mocks.detail,tagKeys:mocks.tagKeys,tagValues:mocks.tagValues},layer:{endpoints:mocks.endpoints}}}));
 vi.mock('vue-router',()=>({useRoute:()=>({query:{}}),useRouter:()=>({resolve:()=>({href:'/layer/general/http-traces'})})}));
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(s:string)=>s})}));
 vi.mock('@/state/auth',()=>({useAuthStore:()=>({hasVerbOnLayer:mocks.permission,hasVerb:()=>false})}));
@@ -12,7 +12,6 @@ vi.mock('@/shell/useLayerEntry',()=>({useLayerEntryKey:()=>ref('general')}));
 vi.mock('@/layer/useSelectedService',()=>({useSelectedService:()=>({selectedId:ref('app.1'),setSelected:vi.fn()})}));
 vi.mock('@/layer/useLayerInstances',()=>({useLayerInstances:(_layer:unknown,service:{value:unknown})=>({instances:computed(()=>service.value?[{id:'i1',name:'instance-one'}]:[])})}));
 vi.mock('@/layer/useLayerEndpoints',()=>({useLayerEndpoints:(_layer:unknown,service:{value:unknown})=>({endpoints:computed(()=>service.value?[{id:'ep',name:'GET:/a'},{id:'ep2',name:'POST:/b'},{id:'rpc',name:'Jedis/get'}]:[])})}));
-vi.mock('@/components/primitives/TagInput.vue',()=>({default:{props:['modelValue','kind','windowMinutes','disabled'],emits:['update:modelValue'],template:'<input data-testid="tag-input" :value="modelValue" @input="$emit(\'update:modelValue\',$event.target.value)" />'}}));
 vi.mock('@/layer/useLayerServices',()=>({useLayerServices:()=>({services:ref([{id:'app.1',name:'app',normal:true}]),isLoading:ref(false),error:ref(null)})}));
 vi.mock('@/shell/useLayers',()=>({useLayers:()=>({layers:ref([{key:'general'}])}),layerMenuRows:()=>[{path:'trace',icon:'trace'}]}));
 vi.mock('@/utils/clipboard',()=>({copyText:async()=>true}));
@@ -29,6 +28,8 @@ function span(id:string,method='GET'):NativeSpan{
 }
 beforeEach(()=>{
   mocks.list.mockReset();mocks.detail.mockReset();mocks.endpoints.mockReset();
+  mocks.tagKeys.mockReset().mockResolvedValue({keys:['http.status_code']});
+  mocks.tagValues.mockReset().mockResolvedValue({values:['200','500']});
   mocks.permission.mockImplementation((verb:string)=>verb==='traces:read');
   mocks.list.mockImplementation(async(_layer:string,q:{pageNum:number;endpointId?:string})=>{
     const id=q.endpointId?'scatter':'p1';
@@ -61,11 +62,28 @@ describe('HTTP request page interactions',()=>{
     await instance.trigger('keydown',{key:'Enter'});
     expect((instance.element as HTMLInputElement).value).toBe('instance-one');
     expect(document.querySelector('[data-testid="instance-input-panel"]')).toBeNull();
+    expect(mocks.tagKeys).not.toHaveBeenCalled();expect(mocks.tagValues).not.toHaveBeenCalled();
     await w.get('[data-testid="tag-input"]').setValue('http.status_code');
     expect(w.get('.tr-run-btn').attributes('disabled')).toBeDefined();
     await w.get('[data-testid="tag-input"]').setValue('http.status_code=200');
     expect(w.get('.tr-run-btn').attributes('disabled')).toBeUndefined();
     expect(mocks.list).not.toHaveBeenCalled();expect(mocks.detail).not.toHaveBeenCalled();
+  });
+  it('retains official tag key and value autocomplete with the shared input',async()=>{
+    const tag=w.get('[data-testid="tag-input"]');
+    await tag.trigger('focus');await flushPromises();
+    expect(mocks.tagKeys).toHaveBeenCalledTimes(1);
+    const opts=()=>Array.from(document.querySelectorAll('[data-testid="tag-input-panel"] [role="option"]'));
+    expect(opts().map(o=>o.textContent?.trim())).toEqual(['http.status_code=']);
+    opts()[0]!.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));
+    await flushPromises();
+    expect((tag.element as HTMLInputElement).value).toBe('http.status_code=');
+    expect(mocks.tagValues).toHaveBeenCalledWith('http.status_code',15);
+    expect(opts().map(o=>o.textContent?.trim())).toEqual(['http.status_code=200','http.status_code=500']);
+    opts()[0]!.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));
+    await flushPromises();
+    expect((tag.element as HTMLInputElement).value).toBe('http.status_code=200');
+    expect(mocks.list).not.toHaveBeenCalled();
   });
   it('shows advanced conditions by default and retains the same scatter container when toggled',async()=>{
     const toggle=w.get('[data-testid="toggle-advanced"]');

@@ -219,3 +219,202 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
 +.http-duration { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 118px; }
 +.http-percent { flex: 0 0 34px; color: var(--sw-fg-3); font-weight: 500; }
  </style>
+diff --git a/apps/ui/src/components/primitives/TagInput.vue b/apps/ui/src/components/primitives/TagInput.vue
+--- a/apps/ui/src/components/primitives/TagInput.vue
++++ b/apps/ui/src/components/primitives/TagInput.vue
+@@ -17,6 +17,7 @@
+ <!--
+   On-theme tag input with custom (non-`<datalist>`) autocomplete.
+ 
++  Plain mode accepts caller-supplied suggestions without tag parsing or API reads.
+   Suggests OAP trace/log tag KEYS (rendered `key=`) before the operator
+   types `=`, and per-key VALUES (rendered `key=value`) after. The
+   suggestion targets the LAST comma-fragment of `modelValue`, so it works
+@@ -34,7 +35,10 @@
+ const props = withDefaults(
+   defineProps<{
+     modelValue: string;
+-    kind: 'trace' | 'log';
++    kind: 'trace' | 'log' | 'plain';
++    options?: readonly string[];
++    testId?: string;
++    description?: string;
+     windowMinutes?: number;
+     placeholder?: string;
+     disabled?: boolean;
+@@ -45,6 +49,8 @@
+ const emit = defineEmits<{
+   'update:modelValue': [string];
+   commit: [];
++  focus: [];
++  blur: [];
+ }>();
+ 
+ const root = ref<HTMLElement | null>(null);
+@@ -124,7 +130,7 @@
+ let valueDebounce: ReturnType<typeof setTimeout> | null = null;
+ 
+ async function ensureKeys(): Promise<void> {
+-  if (keyCache.value !== null) return;
++  if (props.kind === 'plain' || keyCache.value !== null) return;
+   keyCache.value = [];
+   try {
+     const res =
+@@ -138,7 +144,7 @@
+ }
+ 
+ async function ensureValues(key: string): Promise<void> {
+-  if (!key || valueCache.has(key) || loadingValuesFor.value === key) return;
++  if (props.kind === 'plain' || !key || valueCache.has(key) || loadingValuesFor.value === key) return;
+   loadingValuesFor.value = key;
+   try {
+     const res =
+@@ -162,6 +168,10 @@
+ // rendered `key=value`. Filter is case-insensitive prefix on the typed part.
+ const suggestions = computed<string[]>(() => {
+   if (!open.value) return [];
++  if (props.kind === 'plain') {
++    const q = props.modelValue.trim().toLowerCase();
++    return (props.options ?? []).filter(v => !q || v.toLowerCase().includes(q)).slice(0, 100);
++  }
+   const frag = fragment.value;
+   if (fragmentEq.value === -1) {
+     const q = frag.trim().toLowerCase();
+@@ -190,13 +200,18 @@
+ watch(
+   () => [props.modelValue, open.value] as const,
+   () => {
+-    if (!open.value) return;
++    if (!open.value || props.kind === 'plain') return;
+     if (fragmentEq.value === -1) void ensureKeys();
+     else if (fragmentKey.value) scheduleValueFetch(fragmentKey.value);
+   },
+ );
+ 
+ function applySuggestion(s: string): void {
++  if (props.kind === 'plain') {
++    emit('update:modelValue', s);
++    closePlain();
++    return;
++  }
+   const next = `${prefix.value}${prefix.value ? ' ' : ''}${s}`;
+   emit('update:modelValue', next);
+   activeIdx.value = -1;
+@@ -208,17 +223,52 @@
+   });
+ }
+ 
++function openPlain(): void {
++  if (props.disabled || open.value) return;
++  open.value = true;
++  emit('focus');
++}
++function closePlain(): void {
++  if (!open.value) return;
++  open.value = false;
++  activeIdx.value = -1;
++  emit('blur');
++}
+ function onInput(e: Event): void {
+   emit('update:modelValue', (e.target as HTMLInputElement).value);
+-  open.value = true;
++  if (props.kind === 'plain') openPlain();
++  else open.value = true;
+ }
+ 
+ function onFocus(): void {
+-  open.value = true;
+-  void ensureKeys();
++  if (props.kind === 'plain') openPlain();
++  else {
++    open.value = true;
++    void ensureKeys();
++  }
+ }
+ 
+ function onKeydown(e: KeyboardEvent): void {
++  if (props.kind === 'plain') {
++    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
++      e.preventDefault();
++      openPlain();
++      const n = suggestions.value.length;
++      if (n) activeIdx.value = e.key === 'ArrowDown'
++        ? (activeIdx.value + 1) % n : activeIdx.value < 0 ? n - 1 : (activeIdx.value - 1 + n) % n;
++      if (activeIdx.value >= 0) void nextTick(() => document.getElementById(props.testId + '-option-' + activeIdx.value)?.scrollIntoView?.({ block: 'nearest' }));
++    } else if (e.key === 'Enter' && open.value) {
++      e.preventDefault();
++      const choice = suggestions.value[activeIdx.value];
++      if (choice !== undefined) applySuggestion(choice);
++      else closePlain();
++    } else if (e.key === 'Escape' && open.value) {
++      e.preventDefault();
++      e.stopPropagation();
++      closePlain();
++    } else if (e.key === 'Tab') closePlain();
++    return;
++  }
+   const list = suggestions.value;
+   if (e.key === 'ArrowDown') {
+     if (!open.value) open.value = true;
+@@ -252,8 +302,11 @@
+ // A row pick uses `mousedown.prevent`, which keeps the input focused, so
+ // a real blur means focus left the field entirely — close the dropdown.
+ function onBlur(): void {
+-  open.value = false;
++  if (props.kind === 'plain') closePlain();
++  else open.value = false;
+ }
++watch(() => props.disabled, (v) => { if (v && props.kind === 'plain') closePlain(); });
++onBeforeUnmount(() => { if (props.kind === 'plain') closePlain(); });
+ 
+ // Clear the in-flight value-fetch debounce if the field unmounts mid-wait.
+ onBeforeUnmount(() => {
+@@ -262,7 +315,7 @@
+ </script>
+ 
+ <template>
+-  <div ref="root" class="tgi">
++  <div ref="root" class="tgi" :class="{ 'tgi--plain': kind === 'plain' }">
+     <input
+       ref="inputEl"
+       class="tgi__input mono"
+@@ -270,19 +323,29 @@
+       :value="modelValue"
+       :placeholder="placeholder"
+       :disabled="disabled"
++      :data-testid="testId"
++      :title="description"
++      :role="kind === 'plain' ? 'combobox' : undefined"
++      :aria-expanded="kind === 'plain' ? open : undefined"
++      :aria-autocomplete="kind === 'plain' ? 'list' : undefined"
++      :aria-controls="kind === 'plain' && open && testId ? testId + '-choices' : undefined"
++      :aria-activedescendant="kind === 'plain' && open && activeIdx >= 0 && testId ? testId + '-option-' + activeIdx : undefined"
+       autocomplete="off"
+       spellcheck="false"
+       @input="onInput"
+       @focus="onFocus"
++      @click="kind === 'plain' && openPlain()"
+       @blur="onBlur"
+       @keydown="onKeydown"
+     />
+     <Teleport to="body">
+-      <div v-if="open && suggestions.length > 0" class="tgi__panel" :style="panelStyle">
+-        <ul class="tgi__list" role="listbox">
++      <div v-if="open && (kind === 'plain' || suggestions.length > 0)" class="tgi__panel" :style="panelStyle" :data-testid="testId ? testId + '-panel' : undefined" @mousedown.prevent>
++        <ul :id="kind === 'plain' && testId ? testId + '-choices' : undefined" class="tgi__list" role="listbox">
++          <li v-if="kind === 'plain' && !suggestions.length" class="tgi__empty">无匹配建议，可直接输入</li>
+           <li
+             v-for="(s, i) in suggestions"
+             :key="s"
++            :id="kind === 'plain' && testId ? testId + '-option-' + i : undefined"
+             class="tgi__row"
+             role="option"
+             :aria-selected="i === activeIdx"
+@@ -327,5 +390,7 @@
+   font-family: var(--sw-mono); font-size: 11.5px; color: var(--sw-fg-1); cursor: pointer;
+ }
+ .tgi__row.is-active { background: var(--sw-bg-3); }
++.tgi__empty { padding: 6px 7px; color: var(--sw-fg-3); font-size: 11px; }
++.tgi--plain .tgi__input { font-family: inherit; }
+ .tgi__row-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ </style>
