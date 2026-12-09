@@ -15,6 +15,7 @@ export interface TimelineRow {
   depth: number;
   members: Node[];
   group: boolean;
+  label?: string;
 }
 const validTime = (s: NativeSpan) => Number.isFinite(s.startTime) &&
   Number.isFinite(s.endTime) && s.endTime >= s.startTime;
@@ -25,7 +26,7 @@ const duration = (s: NativeSpan) => validTime(s) ? s.endTime-s.startTime : 0;
 
 /** Port of the sibling grouping prototype, with ambiguous identities,
  * cycles and error descendants kept visible. Never mutate source spans. */
-export function forest(spans: NativeSpan[]): Node[] {
+export function forest(spans: NativeSpan[], nativeDisplay = false): Node[] {
   const nodes=spans.map((span,index):Node=>({
     span,key:spanKey(span)+'/'+index,parent:null,children:[],warning:'',hasError:span.isError!==false,
   }));
@@ -34,8 +35,33 @@ export function forest(spans: NativeSpan[]): Node[] {
     const key=spanKey(n.span);
     byKey.set(key,byKey.has(key)?null:n);
   }
+  // Native display follows the official waterfall's segment/span lookup
+  // and first resolvable reference. Analysis keeps the stricter trace-aware
+  // parentKey. Ambiguous display paths stay unfolded and carry a warning.
+  const nativeKeys=new Map<string,Node|null>();
+  if(nativeDisplay)for(const n of nodes){
+    const key=JSON.stringify([n.span.segmentId,n.span.spanId]);
+    nativeKeys.set(key,nativeKeys.has(key)?null:n);
+  }
   for(const n of nodes){
     if(byKey.get(spanKey(n.span))!==n){n.warning='Duplicate identity';continue;}
+    if(nativeDisplay){
+      const span=n.span;
+      if(span.parentSpanId!==-1){
+        n.parent=nativeKeys.get(JSON.stringify([span.segmentId,span.parentSpanId]))??null;
+        if(!n.parent)n.warning='Missing or ambiguous parent';
+      }else{
+        const refs=span.refs??[];
+        for(const ref of refs){
+          const candidate=nativeKeys.get(JSON.stringify([ref.parentSegmentId,ref.parentSpanId]));
+          if(candidate){n.parent=candidate;break;}
+        }
+        if(refs.length>1)n.warning='Multiple parent references';
+        else if(refs.length&&!n.parent)n.warning='Unresolved parent reference';
+      }
+      if(n.parent&&parentKey(span)!==spanKey(n.parent.span))n.warning=n.warning||'Uncertain parent identity';
+      continue;
+    }
     const key=parentKey(n.span);
     if(key!==null){
       n.parent=byKey.get(key)??null;
@@ -56,8 +82,7 @@ export function forest(spans: NativeSpan[]): Node[] {
   }
   const sort=(a:Node,b:Node)=>(validTime(a.span)?a.span.startTime:Infinity)-
     (validTime(b.span)?b.span.startTime:Infinity)||a.key.localeCompare(b.key);
-  roots.sort(sort);
-  for(const n of nodes)n.children.sort(sort);
+  if(!nativeDisplay){roots.sort(sort);for(const n of nodes)n.children.sort(sort);}
   // Iterative post-order propagation avoids recursion overflow on deep traces.
   const order:Node[]=[];
   const pending=[...roots];
@@ -68,20 +93,22 @@ export function forest(spans: NativeSpan[]): Node[] {
   }
   return roots;
 }
-/** Group by component within the same actual parent/segment/service/instance/kind.
- * Operation, peer and adjacency are deliberately NOT grouping keys.
- * Single calls are also collapsible. Entry/error/unknown/selected/matched
- * paths stay visible; never fabricate a Span or rewrite the trace tree. */
-export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>,matched:ReadonlySet<string>=new Set()):TimelineRow[]{
+/** Only summarize consecutive siblings in their original order. The
+ * summary is a UI control, never a new parent. Expanded rows retain
+ * their original depth and every member traverses its OWN subtree.
+ * Default folding targets leaf calls; branch roots remain readable.
+ * Optional thread summaries cover consecutive actual sibling wrappers,
+ * retaining the exact numbered wrapper and segment on expansion. */
+export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>,matched:ReadonlySet<string>=new Set(),foldThreads=false):TimelineRow[]{
   const all:Node[]=[];
   const pending=[...roots];
   while(pending.length){const n=pending.pop()!;all.push(n);for(const c of n.children)pending.push(c);}
-  const matches=all.filter(n=>spanKey(n.span)===entry.key);
-  const selected=matches.length===1?matches[0]:undefined;
   const start=entry.span.startTime,end=entry.span.endTime;
   const protectedNodes=new Set<Node>();
   for(const n of all){
-    if(spanKey(n.span)!==entry.key&&!matched.has(spanKey(n.span)))continue;
+    const kind=n.span.type?.toUpperCase()??'';
+    // Preserve every service entry, error path and explicitly matched path.
+    if(spanKey(n.span)!==entry.key&&!matched.has(spanKey(n.span))&&kind!=='ENTRY'&&!kind.includes('SERVER')&&kind!=='CONSUMER'&&!n.warning)continue;
     for(let a:Node|null=n;a&&!protectedNodes.has(a);a=a.parent)protectedNodes.add(a);
   }
   const visibleNodes=new Set<Node>();
@@ -91,34 +118,58 @@ export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,
     }
   }
   const visible=(n:Node)=>full||visibleNodes.has(n);
-  const group=(nodes:Node[],depth:number):TimelineRow[]=>{
-    const out:TimelineRow[]=[];
-    const groups=new Map<string,TimelineRow>();
-    for(const n of nodes.filter(visible)){
-      const component=n.span.component?.trim()??'';
-      const kind=n.span.type?.toUpperCase()??'';
-      const eligible=fold&&n.parent!==null&&!n.hasError&&!protectedNodes.has(n)&&
-        !!component&&!/^(unknown|none|undefined|null|n\/a)$/i.test(component)&&
-        !!kind&&kind!=='ENTRY'&&!kind.includes('SERVER')&&kind!=='CONSUMER';
-      if(!eligible){out.push({key:n.key,depth,members:[n],group:false});continue;}
-      const signature=sameKind(n.span);
-      let row=groups.get(signature);
-      if(!row){
-        row={key:'group:'+n.parent!.key+':'+signature,depth,members:[],group:true};
-        groups.set(signature,row);out.push(row);
-      }
-      row.members.push(n);
+  function identity(n:Node):{signature:string;label:string;thread:boolean}|null{
+    const s=n.span;
+    const component=s.component?.trim()??'',kind=s.type?.toUpperCase()??'';
+    if(!fold||!n.parent||n.hasError||protectedNodes.has(n)||!component||
+       /^(unknown|none|undefined|null|n\/a)$/i.test(component)||!kind)return null;
+    // A wrapper is a real execution boundary, not just another Local span.
+    // Never group wrappers by the generic JdkThreading component.
+    if(/^SwRunnableWrapper\//.test(s.endpointName??'')||/^jdkthreading$/i.test(component)){
+      if(!foldThreads||kind!=='LOCAL'||!/^jdkthreading$/i.test(component))return null;
+      const m=/^(SwRunnableWrapper\/.+)-\d+$/.exec(s.endpointName??'');
+      if(!m)return null;
+      return {signature:JSON.stringify(['thread',s.traceId,s.serviceCode,s.serviceInstanceName,kind,m[1]]),label:m[1]!,thread:true};
     }
-    return out;
-  };
+    // A non-leaf span is an actual call boundary; its own children can
+    // be folded, but never hide the parent merely because of its component.
+    if(n.children.length)return null;
+    return {signature:sameKind(s),label:component,thread:false};
+  }
+  function group(nodes:Node[],depth:number):TimelineRow[]{
+    const out:TimelineRow[]=[];
+    let lastSignature:string|null=null;
+    let last:TimelineRow|undefined;
+    let lastThread=false;
+    function finish(){
+      if(last&&lastThread&&last.members.length===1){
+        const n=last.members[0]!;
+        last.key=n.key;last.group=false;last.label=undefined;
+      }
+      last=undefined;lastSignature=null;lastThread=false;
+    }
+    for(const n of nodes){
+      // A hidden sibling is still an ordering boundary, do not join runs
+      // across it even when using the response-only filter.
+      if(!visible(n)){finish();continue;}
+      const id=identity(n);
+      if(!id){finish();out.push({key:n.key,depth,members:[n],group:false});continue;}
+      if(last&&lastSignature===id.signature){last.members.push(n);continue;}
+      finish();
+      last={key:'group:'+n.parent!.key+':'+n.key+':'+id.signature,depth,members:[n],group:true,label:id.label};
+      lastSignature=id.signature;lastThread=id.thread;out.push(last);
+    }
+    finish();return out;
+  }
   const rows:TimelineRow[]=[];
-  const tasks=group(full?roots:(selected?[selected]:matches),0).reverse();
+  const tasks=group(roots,0).reverse();
   while(tasks.length){
     const row=tasks.pop()!;
     rows.push(row);
     if(row.group){
       if(expanded.has(row.key)){
-        for(const n of [...row.members].reverse())tasks.push({key:n.key+'/member',depth:row.depth+1,members:[n],group:false});
+        // Same indentation as the original rows; no virtual parent depth.
+        for(const n of [...row.members].reverse())tasks.push({key:n.key+'/member',depth:row.depth,members:[n],group:false});
       }
     }else{
       const n=row.members[0]!;

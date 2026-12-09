@@ -76,7 +76,7 @@ describe('response timeline',()=>{
 });
 
 describe('component grouping',()=>{
-  it('folds distinct, non-adjacent operations and single calls, without mixing different parents',()=>{
+  it('folds consecutive operations and singles without moving across intervening siblings or parents',()=>{
     const root=span();
     const redis=(id:number,op:string,start:number,extra:Partial<NativeSpan>={})=>span({spanId:id,parentSpanId:0,component:'Jedis',type:'Exit',endpointName:'Jedis/'+op,startTime:start,endTime:start+10,...extra});
     const a=redis(1,'get',10),b=redis(3,'set',30),c=redis(5,'del',50,{parentSpanId:4});
@@ -86,11 +86,10 @@ describe('component grouping',()=>{
     const data=[root,a,sql,b,branch,c,bad],entry=entries([root],scope)[0]!,tree=forest(data);
     const rows=timelineRows(tree,entry,true,true,new Set());
     const groups=rows.filter(r=>r.group);
-    expect(groups.find(r=>r.members.length===2)?.members.map(n=>n.span.spanId)).toEqual([1,3]);
-    expect(groups.filter(r=>r.members.length===1).map(r=>r.members[0]!.span.spanId)).toEqual([2,5]);
+    expect(groups.map(r=>r.members.map(n=>n.span.spanId))).toEqual([[1],[2],[3],[5]]);
     expect(rows.some(r=>!r.group&&r.members[0]!.span.spanId===6)).toBe(true);
-    const group=groups.find(r=>r.members.length===2)!;
-    expect(timelineRows(tree,entry,true,true,new Set([group.key])).filter(r=>r.key.endsWith('/member')).map(r=>r.members[0]!.span.spanId)).toEqual([1,3]);
+    const group=groups[0]!;
+    expect(timelineRows(tree,entry,true,true,new Set([group.key])).filter(r=>r.key.endsWith('/member')).map(r=>[r.members[0]!.span.spanId,r.depth])).toEqual([[1,1]]);
     expect(timelineRows(tree,entry,true,false,new Set()).filter(r=>!r.group)).toHaveLength(data.length);
   });
   it('keeps selected entry ancestors and matched descendant paths visible',()=>{
@@ -111,4 +110,45 @@ it('does not fold different segments into one component group even with the same
   const groups=timelineRows(forest([root,a,b]),entry,true,true,new Set()).filter(r=>r.group);
   expect(groups).toHaveLength(2);
   expect(groups.every(r=>r.members.length===1)).toBe(true);
+});
+
+describe('preserve official hierarchy and sibling order',()=>{
+  const wrapper=(segmentId:string,id:number,parentSpanId:number,name:string,refs:NativeSpan['refs']=[])=>span({segmentId,spanId:id,parentSpanId,component:'JdkThreading',type:'Local',endpointName:'SwRunnableWrapper/CommonThreadPool-'+name,refs,startTime:50,endTime:100});
+  const redis=(segmentId:string,id:number,parentSpanId:number,op:string)=>span({segmentId,spanId:id,parentSpanId,type:'Exit',component:'Jedis',endpointName:'Jedis/'+op,startTime:60,endTime:70});
+  const ref=(segmentId:string,parentSpanId:number)=>[{traceId:'t',parentSegmentId:segmentId,parentSpanId}] as NativeSpan['refs'];
+  it('keeps numbered wrappers, nested wrappers and separate Redis branches in input order',()=>{
+    const root=span();
+    // Deliberately non-monotonic timestamps: official waterfall uses
+    // returned sibling order, not chronological sorting.
+    const a=wrapper('a',0,-1,'27',ref('s',0));a.startTime=80;
+    const aInner=wrapper('a',1,0,'27');
+    const b=wrapper('b',0,-1,'4',ref('s',0));b.startTime=10;
+    const bInner=wrapper('b',1,0,'4');
+    const aGet=redis('a',2,1,'hmget');
+    const bGet=redis('b',2,1,'sync'),bSet=redis('b',3,1,'set');
+    const data=[root,a,aInner,aGet,b,bInner,bGet,bSet];
+    const e=entries([root],scope)[0]!,tree=forest(data,true);
+    const plain=timelineRows(tree,e,true,false,new Set());
+    expect(plain.map(r=>r.members[0]!.span)).toEqual(data);
+    expect(plain.map(r=>r.depth)).toEqual([0,1,2,3,1,2,3,3]);
+    const folded=timelineRows(tree,e,true,true,new Set());
+    expect(folded.filter(r=>!r.group).map(r=>r.members[0]!.span)).toEqual([root,a,aInner,b,bInner]);
+    expect(folded.filter(r=>r.group).map(r=>[r.members.map(n=>n.span.segmentId),r.depth])).toEqual([[['a'],3],[['b','b'],3]]);
+    const summarized=timelineRows(tree,e,true,true,new Set(),new Set(),true);
+    const thread=summarized.find(r=>r.group&&r.label==='SwRunnableWrapper/CommonThreadPool')!;
+    expect(thread.members.map(n=>n.span)).toEqual([a,b]);
+    expect(thread.depth).toBe(1);
+    const opened=timelineRows(tree,e,true,true,new Set([thread.key]),new Set(),true);
+    expect(opened.filter(r=>!r.group).map(r=>[r.members[0]!.span,r.depth])).toEqual([[root,0],[a,1],[aInner,2],[b,1],[bInner,2]]);
+    const allOpen=timelineRows(tree,e,true,true,new Set(opened.filter(r=>r.group).map(r=>r.key)),new Set(),true);
+    expect(allOpen.filter(r=>!r.group).map(r=>[r.members[0]!.span,r.depth])).toEqual(plain.map(r=>[r.members[0]!.span,r.depth]));
+  });
+  it('does not hide actual nonleaf component boundaries or join nonconsecutive thread branches',()=>{
+    const root=span(),a=wrapper('a',0,-1,'27',ref('s',0)),b=wrapper('b',0,-1,'4',ref('s',0));
+    const sql=span({spanId:1,parentSpanId:0,component:'MyBatis',type:'Local',endpointName:'update'});
+    const jdbc=span({spanId:2,parentSpanId:1,component:'Mysql',type:'Exit',endpointName:'execute'});
+    const rows=timelineRows(forest([root,a,sql,jdbc,b],true),entries([root],scope)[0]!,true,true,new Set(),new Set(),true);
+    expect(rows.filter(r=>!r.group).map(r=>r.members[0]!.span)).toEqual([root,a,sql,b]);
+    expect(rows.find(r=>r.group)?.members[0]!.span).toBe(jdbc);
+  });
 });

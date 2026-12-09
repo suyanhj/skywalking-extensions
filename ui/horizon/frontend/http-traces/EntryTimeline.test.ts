@@ -35,3 +35,23 @@ describe('one shared official trace view',()=>{
     expect(w.find('.http-response-line').exists()).toBe(false);w.unmount();
   });
 });
+
+it('matches the native row order and depths when fully expanded, preserving thread subtrees',async()=>{
+  const a:NativeSpan={...root,segmentId:'a',spanId:0,parentSpanId:-1,refs:[{traceId:'t',parentSegmentId:'s',parentSpanId:0}] as NativeSpan['refs'],component:'JdkThreading',type:'Local',endpointName:'SwRunnableWrapper/CommonThreadPool-27',startTime:1100,endTime:1200};
+  const b:NativeSpan={...a,segmentId:'b',endpointName:'SwRunnableWrapper/CommonThreadPool-4',startTime:1005,endTime:1100};
+  const child=(s:NativeSpan,id:number,op:string):NativeSpan=>({...redis(id,op,s.startTime,s.endTime),segmentId:s.segmentId,parentSpanId:0});
+  const spans=[root,a,child(a,1,'hmget'),b,child(b,1,'sync'),child(b,2,'set')];
+  const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
+  const w=mount(EntryTimeline,{props:{spans,entry}}),native=mount(TraceWaterfallView,{props:{spans}});
+  const structure=(x:ReturnType<typeof mount>)=>x.findAll('.tr-default-row').filter(row=>!row.find('.tr-group-toggle').exists()).map(row=>[row.get('.tr-name').text(),row.get('.tr-name-indent').attributes('style')]);
+  expect(w.text()).toContain(a.endpointName);expect(w.text()).toContain(b.endpointName);
+  expect(w.findAll('.tr-group-toggle').map(x=>x.text())).toEqual(['▸ Jedis ×1','▸ Jedis ×2']);
+  await w.get('[data-testid="fold-threads"]').setValue(true);
+  expect(w.findAll('.tr-group-toggle').map(x=>x.text())).toEqual(['▸ SwRunnableWrapper/CommonThreadPool ×2']);
+  await w.get('.tr-group-toggle').trigger('click');
+  expect(w.text()).toContain(a.endpointName);expect(w.text()).toContain(b.endpointName);
+  for(const button of w.findAll('.tr-group-toggle').slice(1))await button.trigger('click');
+  expect(structure(w)).toEqual(structure(native));
+  await w.get('[data-testid="fold-components"]').setValue(false);
+  expect(structure(w)).toEqual(structure(native));w.unmount();native.unmount();
+});

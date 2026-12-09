@@ -12,13 +12,13 @@ const props=defineProps<{spans:NativeSpan[];entry:Entry;matchKeys?:string[]}>();
 const emit=defineEmits<{select:[span:NativeSpan]}>();
 // One official waterfall. Full trace by default; response scope is only
 // a filter of that same view, not a second trace renderer.
-const responseOnly=ref(false),fold=ref(true);
+const responseOnly=ref(false),fold=ref(true),foldThreads=ref(false);
 const expanded=ref(new Set<string>());
-watch(()=>props.entry.key,()=>{responseOnly.value=false;expanded.value=new Set();});
-watch([responseOnly,fold],()=>{expanded.value=new Set();});
+watch(()=>props.entry.key,()=>{responseOnly.value=false;foldThreads.value=false;expanded.value=new Set();});
+watch([responseOnly,fold,foldThreads],()=>{expanded.value=new Set();});
 const matched=computed(()=>new Set(props.matchKeys??[]));
-const roots=computed(()=>forest(props.spans));
-const rows=computed(()=>timelineRows(roots.value,props.entry,!responseOnly.value,fold.value,expanded.value,matched.value));
+const roots=computed(()=>forest(props.spans,true));
+const rows=computed(()=>timelineRows(roots.value,props.entry,!responseOnly.value,fold.value,expanded.value,matched.value,foldThreads.value));
 const colors=computed(()=>buildServiceColors(props.spans));
 const valid=(s:NativeSpan)=>Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime;
 const fullRange=computed(()=>{
@@ -55,7 +55,7 @@ const displayRows=computed(()=>rows.value.map(row=>{
   return {span,key:row.key,depth:row.depth,startOffset:bands[0]?.startOffset??0,
     duration:row.group?maxDuration(row):valid(span)?span.endTime-span.startTime:0,
     bands,invalidTime:!valid(span),
-    group:row.group?{label:span.component,count:row.members.length,expanded:expanded.value.has(row.key)}:undefined,
+    group:row.group?{label:row.label??span.component,count:row.members.length,expanded:expanded.value.has(row.key)}:undefined,
     selected:!row.group&&spanKey(span)===props.entry.key,
     matched:!row.group&&matched.value.has(spanKey(span)),
     warning:n.warning,after:row.members.some(m=>valid(m.span)&&m.span.endTime>props.entry.span.endTime)};
@@ -79,6 +79,7 @@ function toggle(key:string){
     </div>
     <div class="waterfall-tools">
       <label><input v-model="fold" type="checkbox" data-testid="fold-components" /> 按组件折叠</label>
+      <label v-if="fold"><input v-model="foldThreads" type="checkbox" data-testid="fold-threads" /> 汇总同级线程分支</label>
       <label><input v-model="responseOnly" type="checkbox" data-testid="response-only" /> 仅响应区间</label>
       <span class="hint">响应结束 {{fmtDateTime(entry.span.endTime)}} · 超出响应结束 {{afterCount}} 个 Span</span>
       <span v-if="warningCount" class="hint">不确定引用/时间 {{warningCount}} 个</span>
