@@ -59,3 +59,45 @@ export async function readPage(q:Query,page:number,current:()=>boolean):Promise<
   if(q.order!=='BY_DURATION')result.rows.sort((a,b)=>b.span.startTime-a.span.startTime||b.duration-a.duration||a.key.localeCompare(b.key));
   return result;
 }
+
+/** A fixed-query HTTP entry cursor. OAP pages are candidates, not UI pages.
+ * Retain matching entries and their traces only, in candidate scan order.
+ * Previous pages and surplus entries need no additional OAP calls. */
+export interface EntryPaging {
+  nextCandidatePage:number; exhausted:boolean; candidates:number; failed:number;
+  rows:Entry[]; seen:Set<string>; traces:Map<string,NativeSpan[]>;
+}
+export function createEntryPaging():EntryPaging{
+  return {nextCandidatePage:1,exhausted:false,candidates:0,failed:0,rows:[],seen:new Set(),traces:new Map()};
+}
+export async function readEntryPage(q:Query,n:number,session:EntryPaging,
+  matches:(entry:Entry,spans:NativeSpan[])=>boolean,current:()=>boolean,
+  progress?:(session:EntryPaging)=>void):Promise<Sample>{
+  if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid HTTP page.');
+  const target=n*PAGE_SIZE;
+  while(current()&&!session.exhausted&&session.rows.length<target){
+    const batch=await readPage(q,session.nextCandidatePage,current);
+    if(!current())break;
+    for(const entry of batch.rows){
+      if(session.seen.has(entry.key))continue;
+      const spans=batch.traces.get(entry.span.traceId)??[];
+      if(!matches(entry,spans))continue;
+      session.seen.add(entry.key);session.rows.push(entry);
+      session.traces.set(entry.span.traceId,spans);
+    }
+    session.nextCandidatePage++;
+    session.candidates+=batch.candidates;session.failed+=batch.failed;
+    session.exhausted=!batch.hasNext;
+    progress?.(session);
+  }
+  const rows=session.rows.slice((n-1)*PAGE_SIZE,target);
+  // A UI page can span multiple candidate pages. Sort only within it;
+  // never reorder already published pages or claim a global HTTP ranking.
+  rows.sort(q.order==='BY_DURATION'
+    ? (a,b)=>b.duration-a.duration||b.span.startTime-a.span.startTime||a.key.localeCompare(b.key)
+    : (a,b)=>b.span.startTime-a.span.startTime||b.duration-a.duration||a.key.localeCompare(b.key));
+  const traces=new Map<string,NativeSpan[]>();
+  for(const e of rows){const spans=session.traces.get(e.span.traceId);if(spans)traces.set(e.span.traceId,spans);}
+  return {rows,traces,page:n,candidates:session.candidates,failed:session.failed,
+    hasNext:session.rows.length>target||!session.exhausted};
+}

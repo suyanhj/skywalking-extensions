@@ -28,8 +28,8 @@ beforeEach(()=>{
   mocks.list.mockReset();mocks.detail.mockReset();mocks.endpoints.mockReset();
   mocks.permission.mockImplementation((verb:string)=>verb==='traces:read');
   mocks.list.mockImplementation(async(_layer:string,q:{pageNum:number;endpointId?:string})=>{
-    const id=q.endpointId?'scatter':'p'+q.pageNum;
-    return {native:{api:'queryBasicTraces',reachable:true,hasNext:!q.endpointId&&q.pageNum<3,traces:[{traceIds:[id],segmentId:'s'+id}]}};
+    const id=q.endpointId?'scatter':'p1';
+    return {native:{api:'queryBasicTraces',reachable:true,hasNext:false,traces:[{traceIds:[id],segmentId:'s'+id}]}};
   });
   mocks.detail.mockImplementation(async(id:string)=>({native:{reachable:true,spans:[span(id,id==='p2'?'POST':'GET')]}}));
   mocks.endpoints.mockResolvedValue({reachable:true,endpoints:[{id:'ep',name:'GET:/a'}]});
@@ -37,26 +37,34 @@ beforeEach(()=>{
 });
 afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
-  it('does not query on mount, has no obsolete controls, queries next/previous OAP page even when filtered empty',async()=>{
+  it('fills HTTP pages across OAP batches and reuses cached pages',async()=>{
     expect(mocks.list).not.toHaveBeenCalled();
     expect(w.text()).not.toContain('常用查询');expect(w.text()).not.toContain('候选上限');
+    mocks.list.mockImplementation(async(_layer:string,q:{pageNum:number})=>{
+      const ids=q.pageNum===1?['skip']:q.pageNum===2?Array.from({length:24},(_,i)=>'t'+(i+1)):Array.from({length:16},(_,i)=>'t'+(i+25));
+      return {native:{api:'queryBasicTraces',reachable:true,hasNext:q.pageNum<3,traces:ids.map(id=>({traceIds:[id],segmentId:'s'+id}))}};
+    });
+    mocks.detail.mockImplementation(async(id:string)=>({native:{reachable:true,spans:[span(id,id==='skip'?'POST':'GET')]}}));
     await w.get('[data-testid="http-method"]').setValue('GET');
     await w.get('.tr-run-btn').trigger('click');await flushPromises();
-    expect(w.text()).toContain('p1');
+    expect(w.findAll('tbody tr')).toHaveLength(20);
+    expect(w.get('[data-testid="http-page-scatter"]').exists()).toBe(true);
+    expect(mocks.list).toHaveBeenCalledTimes(2);
     const first=mocks.list.mock.calls[0]![1];
     await w.get('[data-testid="next-page"]').trigger('click');await flushPromises();
-    expect(w.text()).toContain('本页无匹配 HTTP 请求');
-    expect(mocks.list.mock.calls[1]![1]).toMatchObject({pageNum:2,startMs:first.startMs,endMs:first.endMs});
-    await w.get('[data-testid="next-page"]').trigger('click');await flushPromises();
-    expect(w.text()).toContain('p3');
+    expect(w.findAll('tbody tr')).toHaveLength(20);
+    expect(mocks.list.mock.calls[2]![1]).toMatchObject({pageNum:3,startMs:first.startMs,endMs:first.endMs});
     expect(w.get('[data-testid="next-page"]').attributes('disabled')).toBeDefined();
     await w.get('[data-testid="prev-page"]').trigger('click');await flushPromises();
-    expect(mocks.list.mock.calls[3]![1].pageNum).toBe(2);
+    expect(w.findAll('tbody tr')).toHaveLength(20);
+    expect(mocks.list).toHaveBeenCalledTimes(3);
   });
   it('opens detail without hidden network reads; permits explicit comparison load and hides unauthorized tabs',async()=>{
     await w.get('.tr-run-btn').trigger('click');await flushPromises();
     await w.get('tbody button.link').trigger('click');await flushPromises();
     expect(mocks.list).toHaveBeenCalledTimes(1);expect(mocks.endpoints).not.toHaveBeenCalled();
+    expect(w.get('aside.rail footer.rail-pagination').exists()).toBe(true);
+    expect(w.get('[data-testid="http-page-scatter"]').exists()).toBe(true);
     const header=w.get('header.identity-bar');
     expect(header.text()).toContain('p1');
     expect(header.text()).not.toContain('GET /a');

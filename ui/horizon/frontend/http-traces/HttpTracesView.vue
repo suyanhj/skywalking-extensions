@@ -28,7 +28,7 @@ import { sameRoute } from './analysis';
 import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
 import { coverage, filterEntries, spanKey, type Entry, type Filters } from './entry';
-import { readPage, type Query, type Sample } from './query';
+import { readPage,readEntryPage,createEntryPaging,PAGE_SIZE, type Query, type Sample } from './query';
 const { layers } = useLayers();
 const {t}=useI18n({useScope:'global'});
 const auth=useAuthStore();
@@ -38,6 +38,9 @@ const shareNotice=ref('');
 const showIdentity=ref(false);
 const metricTarget=shallowRef<NativeSpan|null>(null);
 const page=ref(1);
+let paging=createEntryPaging();
+const scanProgress=ref('');
+const pageBrushKeys=ref<string[]>([]);
 
 const layer=useLayerEntryKey();
 const {selectedId,setSelected}=useSelectedService();
@@ -81,7 +84,7 @@ const pendingLink=shallowRef<SharedEntry|null>(null);
 const appliedMinutes=ref(15);
 let generation=0, selectionGeneration=0;
 function reset() {
-  generation++; selectionGeneration++; brushKeys.value=[];
+  generation++; selectionGeneration++; brushKeys.value=[];pageBrushKeys.value=[];paging=createEntryPaging();scanProgress.value='';
   sample.value=null; scatter.value=null; selected.value=null; detail.value=null; metricTarget.value=null; page.value=1;
   query.value=null; pendingLink.value=null; error.value=''; scatterError.value=''; scatterBasis.value=''; busy.value=false; scatterBusy.value=false;
 }
@@ -105,9 +108,8 @@ const filters=computed<Filters>(()=>({
   maxMs:maximum.value===null||maximum.value===''?undefined:Number(maximum.value),
   tagKey:tagKey.value.trim(),tagValue:tagValue.value,
 }));
-const linkedIndex=computed(()=>childFilterActive(appliedChild.value)?new Map((sample.value?.rows??[]).map(e=>[e.key,linkedCalls(sample.value?.traces.get(e.span.traceId)??[],e)])):new Map<string,ReturnType<typeof linkedCalls>>());
-const rows=computed(()=>filterEntries(sample.value?.rows??[],applied.value).filter(e=>!childFilterActive(appliedChild.value)||childMatch(linkedIndex.value.get(e.key)?.calls??[],e,appliedChild.value).length>0));
-const pageRows=rows;
+const rows=computed(()=>sample.value?.rows??[]);
+const pageRows=computed(()=>pageBrushKeys.value.length?rows.value.filter(e=>pageBrushKeys.value.includes(e.key)):rows.value);
 const canNext=computed(()=>!!sample.value?.hasNext&&!busy.value);
 const dirty=computed(()=>!!query.value&&(JSON.stringify(filters.value)!==JSON.stringify(applied.value)||JSON.stringify(child.value)!==JSON.stringify(appliedChild.value)||
   candidateOrder.value!==query.value.order||traceId.value.trim()!==(query.value.traceId??'')||minutes.value!==appliedMinutes.value));
@@ -119,11 +121,27 @@ const validFilters=computed(()=>{
 });
 async function fetchPage(q:Query,n:number,link?:SharedEntry){
   if(busy.value||!serviceReady.value)return;
-  closeDetail();error.value='';const token=++generation;busy.value=true;
+  error.value='';const token=++generation;busy.value=true;scanProgress.value='';
+  const session=paging;
+  const entryFilters={...applied.value},childFilters={...appliedChild.value};
   try{
-    const result=await readPage(q,n,()=>token===generation);
+    const result=await readEntryPage(q,n,session,(e,spans)=>
+      filterEntries([e],entryFilters).length>0&&(!childFilterActive(childFilters)||childMatch(linkedCalls(spans,e).calls,e,childFilters).length>0),
+      ()=>token===generation,s=>{
+        scanProgress.value='已扫描 '+(s.nextCandidatePage-1)+' 个 OAP 页 · 已匹配 '+s.rows.length+' 条 HTTP 请求 · 本页 '+Math.max(0,Math.min(PAGE_SIZE,s.rows.length-(n-1)*PAGE_SIZE))+'/'+PAGE_SIZE;
+      });
     if(token!==generation)return;
-    query.value=q;sample.value=result;page.value=n;
+    query.value=q;
+    // The candidate feed may have more non-HTTP data but no next HTTP page.
+    // Keep the previous page instead of navigating into an empty page.
+    if(n>1&&!result.rows.length&&!result.hasNext&&sample.value){
+      sample.value={...sample.value,hasNext:false,candidates:result.candidates,failed:result.failed};
+      if(link){pendingLink.value=null;error.value='分享的入口未返回（可能过期、未采集或无权限）。';}
+      return;
+    }
+    const hadDetail=!!selected.value;
+    closeDetail();pageBrushKeys.value=[];sample.value=result;page.value=n;
+    if(hadDetail&&!link&&result.rows.length)pick(result.rows[0]!,true);
     if(link){
       const entry=result.rows.find(e=>e.span.traceId===link.traceId&&e.span.segmentId===link.segmentId&&e.span.spanId===link.spanId);
       if(entry){pendingLink.value=null;pick(entry,true);}
@@ -131,7 +149,7 @@ async function fetchPage(q:Query,n:number,link?:SharedEntry){
       else error.value='本页未找到分享入口，可继续下一页。';
     }
   }catch(e){if(token===generation)error.value=String(e);}
-  finally{if(token===generation)busy.value=false;}
+  finally{if(token===generation){busy.value=false;scanProgress.value='';}}
 }
 async function run(link?:SharedEntry){
   if(!serviceReady.value||busy.value||!validFilters.value)return;
@@ -222,6 +240,15 @@ function childMinimum(event:Event){const value=(event.target as HTMLInputElement
 function runConfirmed(){const link=shared.value;void run(link&&link.layer===layer.value&&link.serviceId===serviceId.value&&link.traceId===traceId.value?link:undefined);}
 function listRow(e:Entry):TraceListRow{return {key:e.key,endpointNames:[e.span.endpointName],duration:e.duration,start:String(e.span.startTime),isError:e.span.isError===true,errorUnknown:typeof e.span.isError!=='boolean',traceIds:[e.span.traceId]};}
 const listRows=computed(()=>pageRows.value.map(listRow));
+const pagePoints=computed(()=>rows.value.map(listRow));
+function brushPage(keys:string[]){
+  const valid=new Set(rows.value.map(e=>e.key));
+  pageBrushKeys.value=[...new Set(keys.filter(k=>valid.has(k)))];
+  if(selected.value&&pageBrushKeys.value.length&&!pageBrushKeys.value.includes(selected.value.key))closeDetail();
+}
+function pickPagePoint(row:TraceListRow){
+  pageBrushKeys.value=[];pickList(row);
+}
 const tabs=computed(()=>allTabs.filter(tab=>{
   if(tab.key==='metrics'||tab.key==='instances')return auth.hasVerbOnLayer('metrics:read',layer.value)&&!!metricTarget.value&&services.value.filter(s=>s.name===metricTarget.value?.serviceCode&&s.normal===true).length===1&&(tab.key!=='instances'||!!metricTarget.value.serviceInstanceName);
   if(tab.key==='events')return auth.hasVerb('events:read')&&!!metricTarget.value&&services.value.filter(s=>s.name===metricTarget.value?.serviceCode).length===1;
@@ -240,7 +267,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <div class="tr-toolbar-head">
         <span class="kicker">HTTP 慢请求</span>
         
-        <span v-if="busy" class="hint">{{t('refreshing…')}}</span>
+        <span v-if="busy" class="hint" role="status">{{scanProgress||t('refreshing…')}}</span>
         <button class="sw-btn small ghost" type="button" @click="advanced=!advanced">{{advanced?'收起条件':'更多条件'}}</button>
         
         <button class="sw-btn primary tr-run-btn" type="button" :disabled="!serviceReady||busy||!validFilters" @click="runConfirmed">{{t('Run query')}}</button>
@@ -268,13 +295,17 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <div v-if="!validFilters" class="banner err">请输入合法耗时范围及完整 Tag 条件。</div><div v-else-if="dirty" class="hint">条件已修改，点击运行查询生效；翻页仍使用上次确认的条件。</div>
     </header>
     <div v-if="servicesError||error" class="banner err" role="alert">{{servicesError||error}}</div>
-    <div v-if="sample&&query" class="tr-api-banner">{{clock(query.startMs)}} – {{clock(query.endMs)}} · 第 {{page}} 页 · 本页 HTTP 请求 {{rows.length}} 条 · {{sample.hasNext?'还有下一页':'没有下一页'}}<span v-if="sample.failed"> · 详情读取失败 {{sample.failed}} 条</span>。OAP 按 Trace/Segment 分页，当前页按 HTTP 入口排序；总数未知。</div>
+    <div v-if="sample&&query" class="tr-api-banner">{{clock(query.startMs)}} – {{clock(query.endMs)}} · 第 {{page}} 页 · 本页 HTTP 请求 {{rows.length}} 条 · {{sample.hasNext?'可继续查找下一页':'没有下一页'}}<span v-if="sample.failed"> · 累计详情读取失败 {{sample.failed}} 条</span>。按 OAP 候选顺序扫描、每页最多 {{PAGE_SIZE}} 个匹配入口，页内按入口排序；总数未知。</div>
+    <section v-if="sample&&rows.length" class="sw-card page-scatter" data-testid="http-page-scatter">
+      <header class="tr-toolbar-head"><span class="kicker">HTTP 响应耗时分布</span><span class="hint">当前页 {{rows.length}} 条 · 点击查看详情，框选筛选本页</span><button v-if="pageBrushKeys.length" class="sw-btn small ghost scatter-reset" type="button" @click="pageBrushKeys=[]">清除框选（{{pageBrushKeys.length}}）</button></header>
+      <TraceDistribution :rows="pagePoints" :max-duration="maxDuration" :selected-key="selected?.key??null" :highlight-keys="pageBrushKeys" @select="pickPagePoint" @brush="brushPage" />
+    </section>
     <article v-if="!selected" class="sw-card tr-list-card">
-      <header class="tr-list-head"><h4>HTTP 请求</h4><span v-if="sample" class="hint">{{rows.length}} 条</span></header>
+      <header class="tr-list-head"><h4>HTTP 请求</h4><span v-if="sample" class="hint">{{pageRows.length}} 条</span></header>
       <div v-if="!serviceReady" class="tr-empty">{{rosterLoading?t('Resolving service…'):t('Pick a service to run this query.')}}</div>
       <div v-else-if="busy" class="tr-empty">{{t('Reading data…')}}</div>
       <div v-else-if="!sample" class="tr-empty">{{t('Pick your conditions, then click Run query.')}}</div>
-      <div v-else-if="!rows.length" class="tr-empty">本页无匹配 HTTP 请求。可继续翻页或调整条件。</div>
+      <div v-else-if="!rows.length" class="tr-empty">查询范围内未找到匹配的 HTTP 请求，请调整条件。</div>
       <div v-else class="table-wrap">
         <table><thead><tr><th>Method / {{t('Endpoint')}}</th><th>{{t('Status')}}</th><th>{{t('Duration range (ms)')}}</th><th>{{t('Instance')}}</th><th>Start</th><th>Trace ID</th></tr></thead>
         <tbody><tr v-for="row in pageRows" :key="row.key" @click="pick(row)">
@@ -288,8 +319,8 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
     </article>
     <section v-else class="tr-detail-split" :class="{'rail-collapsed':!railOpen}">
       <aside class="rail">
-        <TraceListPanel foldable :rail-open="railOpen" :rows="listRows" :selected-key="selected.key" :max-duration="maxDuration" title="HTTP 请求" :count-hint="rows.length" @select="pickList" @toggle-rail="railOpen=!railOpen" />
-        <div v-if="railOpen" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" data-testid="prev-page" @click="movePage(page-1)">上一页</button><span class="hint">第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" data-testid="next-page" @click="movePage(page+1)">下一页</button></div>
+        <TraceListPanel foldable :rail-open="railOpen" :rows="listRows" :selected-key="selected.key" :max-duration="maxDuration" title="HTTP 请求" :count-hint="pageRows.length" @select="pickList" @toggle-rail="railOpen=!railOpen" />
+        <footer v-if="railOpen" class="pagination rail-pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" data-testid="prev-page" @click="movePage(page-1)">上一页</button><span class="hint">第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" data-testid="next-page" @click="movePage(page+1)">下一页</button></footer>
       </aside>
       <article class="sw-card detail">
         <header class="detail-meta identity-bar">
@@ -336,5 +367,5 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
 </template>
 <style scoped>
 .http-page{display:flex;flex-direction:column;gap:12px;padding:4px 0 0;min-width:0;min-height:0;font-size:11.5px;color:var(--sw-fg-1)}
-.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;max-height:calc(100vh - 220px);overflow:auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.identity-bar{display:flex;align-items:center;gap:8px;min-width:0;padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--sw-line)}.identity-id{max-width:300px;min-width:0;flex:0 1 260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity-bar button{flex:0 0 auto}.identity-notice{min-width:0}.identity-close{margin-left:auto}.identity-details{margin:0;padding:6px 14px 10px;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;font-size:11px;color:var(--sw-fg-2)}.identity-details dd{margin:0;overflow-wrap:anywhere}.identity-details dt{color:var(--sw-fg-3)}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.grow{flex:1}.detail-body .hint{margin:6px 0}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
+.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;display:flex;flex-direction:column;max-height:calc(100vh - 220px);overflow:hidden;gap:6px}.rail :deep(.tr-rail){position:static;top:auto;min-height:0;max-height:none;flex:1 1 auto}.rail :deep(.rail-list),.rail :deep(.rail-mini){min-height:0;overflow-y:auto}.rail-pagination{flex:0 0 auto;justify-content:center;border:1px solid var(--sw-line);border-radius:4px;box-sizing:border-box;white-space:nowrap}.page-scatter{padding:8px 12px;min-width:0}.page-scatter :deep(.scatter-wrap){min-height:0}.scatter-reset{margin-left:auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.identity-bar{display:flex;align-items:center;gap:8px;min-width:0;padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--sw-line)}.identity-id{max-width:300px;min-width:0;flex:0 1 260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity-bar button{flex:0 0 auto}.identity-notice{min-width:0}.identity-close{margin-left:auto}.identity-details{margin:0;padding:6px 14px 10px;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;font-size:11px;color:var(--sw-fg-2)}.identity-details dd{margin:0;overflow-wrap:anywhere}.identity-details dt{color:var(--sw-fg-3)}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.grow{flex:1}.detail-body .hint{margin:6px 0}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
 </style>

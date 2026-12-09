@@ -3,7 +3,7 @@ import {describe,it,expect,vi,beforeEach} from 'vitest';
 import type {NativeSpan} from '@/api/client';
 const {list,detail}=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn()}));
 vi.mock('@/api/client',()=>({bffClient:{trace:{list,detail}}}));
-import {readPage} from './query';
+import {readPage,readEntryPage,createEntryPaging} from './query';
 const q={layer:'general',serviceId:'app.1',service:'app',startMs:1000,endMs:5000};
 const span=(id:string,segment='s'+id,start=2000,end=2400):NativeSpan=>({traceId:id,segmentId:segment,spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:start,endTime:end,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]});
 const page=(ids:string[],hasNext:boolean)=>({native:{api:'queryBasicTraces',reachable:true,traces:ids.map(id=>({traceIds:[id],segmentId:'s'+id})),hasNext}});
@@ -53,5 +53,35 @@ describe('actual OAP paging',()=>{
   it('stops before detail fanout if query superseded',async()=>{
     let current=true;list.mockImplementation(async()=>{current=false;return page(['t'],true);});
     await readPage(q,1,()=>current);expect(detail).not.toHaveBeenCalled();
+  });
+});
+
+describe('HTTP entry paging over OAP candidates',()=>{
+  it('skips empty batches, fills pages, carries surplus, and reuses previous pages',async()=>{
+    const ids=(a:number,b:number)=>Array.from({length:b-a+1},(_,i)=>'t'+(a+i));
+    list.mockImplementation(async(_layer:string,q:{pageNum:number})=>{
+      const pages=[['x'],ids(1,12),ids(13,24),ids(25,40),['x2']];
+      return page(pages[q.pageNum-1]??[],q.pageNum<5);
+    });
+    detail.mockImplementation(async(id:string)=>({native:{reachable:true,spans:[id.startsWith('x')?{...span(id),type:'Local'}:span(id)]}}));
+    const session=createEntryPaging(),match=()=>true;
+    const first=await readEntryPage(q,1,session,match,()=>true);
+    expect(first.rows).toHaveLength(20);expect(session.rows).toHaveLength(24);expect(list).toHaveBeenCalledTimes(3);
+    const second=await readEntryPage(q,2,session,match,()=>true);
+    expect(second.rows).toHaveLength(20);expect(list).toHaveBeenCalledTimes(4);
+    expect(second.rows.map(e=>e.span.traceId)).toEqual(expect.arrayContaining(ids(21,24)));
+    expect(new Set([...first.rows,...second.rows].map(e=>e.key)).size).toBe(40);
+    expect((await readEntryPage(q,1,session,match,()=>true)).rows).toEqual(first.rows);
+    expect(list).toHaveBeenCalledTimes(4);
+    const last=await readEntryPage(q,3,session,match,()=>true);
+    expect(last.rows).toEqual([]);expect(last.hasNext).toBe(false);
+  });
+  it('deduplicates repeated identities, applies filters before counting, and returns a short final page',async()=>{
+    list.mockImplementation(async(_layer:string,q:{pageNum:number})=>page(q.pageNum===1?['a','b']:['a','c'],q.pageNum===1));
+    const session=createEntryPaging();
+    const result=await readEntryPage(q,1,session,e=>e.span.traceId!=='b',()=>true);
+    expect(result.rows.map(e=>e.span.traceId)).toEqual(['a','c']);
+    expect(result.hasNext).toBe(false);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 });
