@@ -14,11 +14,12 @@ const emit=defineEmits<{select:[span:NativeSpan]}>();
 // a filter of that same view, not a second trace renderer.
 const responseOnly=ref(false),fold=ref(true),foldThreads=ref(false);
 const expanded=ref(new Set<string>());
-watch(()=>props.entry.key,()=>{responseOnly.value=false;foldThreads.value=false;expanded.value=new Set();});
-watch([responseOnly,fold,foldThreads],()=>{expanded.value=new Set();});
+const collapsed=ref(new Set<string>());
+watch(()=>props.entry.key,()=>{responseOnly.value=false;foldThreads.value=false;expanded.value=new Set();collapsed.value=new Set();});
+watch([responseOnly,fold,foldThreads],()=>{expanded.value=new Set();collapsed.value=new Set();});
 const matched=computed(()=>new Set(props.matchKeys??[]));
 const roots=computed(()=>forest(props.spans,true));
-const rows=computed(()=>timelineRows(roots.value,props.entry,!responseOnly.value,fold.value,expanded.value,matched.value,foldThreads.value));
+const rows=computed(()=>timelineRows(roots.value,props.entry,!responseOnly.value,fold.value,expanded.value,matched.value,foldThreads.value,collapsed.value));
 const colors=computed(()=>buildServiceColors(props.spans));
 const valid=(s:NativeSpan)=>Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime;
 const fullRange=computed(()=>{
@@ -56,6 +57,7 @@ const displayRows=computed(()=>rows.value.map(row=>{
     duration:row.group?maxDuration(row):valid(span)?span.endTime-span.startTime:0,
     bands,invalidTime:!valid(span),
     group:row.group?{label:row.label??span.component,count:row.members.length,expanded:expanded.value.has(row.key)}:undefined,
+    expandedGroup:row.expandedGroup,branch:row.branch,
     selected:!row.group&&spanKey(span)===props.entry.key,
     matched:!row.group&&matched.value.has(spanKey(span)),
     warning:n.warning,after:row.members.some(m=>valid(m.span)&&m.span.endTime>props.entry.span.endTime)};
@@ -63,7 +65,9 @@ const displayRows=computed(()=>rows.value.map(row=>{
 function toggle(key:string){
   const next=new Set(expanded.value);if(next.has(key))next.delete(key);else next.add(key);expanded.value=next;
 }
-// Turning grouping off restores every raw row, including nested groups.
+function toggleBranch(key:string){
+  const next=new Set(collapsed.value);if(next.has(key))next.delete(key);else next.add(key);collapsed.value=next;
+}
 </script>
 <template>
   <section class="entry-waterfall">
@@ -84,7 +88,7 @@ function toggle(key:string){
       <span class="hint">响应结束 {{fmtDateTime(entry.span.endTime)}} · 超出响应结束 {{afterCount}} 个 Span</span>
       <span v-if="warningCount" class="hint">不确定引用/时间 {{warningCount}} 个</span>
     </div>
-    <TraceWaterfallView :spans="spans" :display-rows="displayRows" :display-duration="width" :response-end-offset="responseEnd" @toggle-group="toggle" @select-span="emit('select',$event)" />
+    <TraceWaterfallView :spans="spans" :display-rows="displayRows" :display-duration="width" :response-end-offset="responseEnd" @toggle-group="toggle" @toggle-branch="toggleBranch" @select-span="emit('select',$event)" />
   </section>
 </template>
 <style scoped>

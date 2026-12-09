@@ -54,14 +54,14 @@ diff --git a/apps/ui/src/shell/SidebarLayerChildren.vue b/apps/ui/src/shell/Side
 diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/render/widgets/TraceWaterfallView.vue
 --- a/apps/ui/src/render/widgets/TraceWaterfallView.vue
 +++ b/apps/ui/src/render/widgets/TraceWaterfallView.vue
-@@ -33,19 +33,28 @@
+@@ -33,19 +33,30 @@
  
  const { t } = useI18n({ useScope: 'global' });
  
 -const props = defineProps<{ spans: NativeSpan[] }>();
 -const emit = defineEmits<{ (e: 'select-span', span: NativeSpan): void }>();
 +const props = defineProps<{ spans: NativeSpan[]; displayRows?: WaterfallRow[]; displayDuration?: number; responseEndOffset?: number }>();
-+const emit = defineEmits<{ (e: 'select-span', span: NativeSpan): void; (e: 'toggle-group', key: string): void }>();
++const emit = defineEmits<{ (e: 'select-span', span: NativeSpan): void; (e: 'toggle-group', key: string): void; (e: 'toggle-branch', key: string): void }>();
  
  interface WaterfallRow {
    span: NativeSpan;
@@ -71,6 +71,8 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
 +  key?: string;
 +  bands?: { startOffset: number; duration: number }[];
 +  group?: { label: string; count: number; expanded: boolean };
++  expandedGroup?: { key: string; label: string; count: number };
++  branch?: { collapsed: boolean; count: number; errors: number; uncertain: boolean };
 +  selected?: boolean;
 +  matched?: boolean;
 +  warning?: string;
@@ -85,7 +87,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
    const spans = props.spans;
    if (spans.length === 0) return [];
    const minStart = Math.min(...spans.map((s) => s.startTime));
-@@ -93,10 +102,15 @@
+@@ -93,10 +104,15 @@
    return out;
  });
  const nativeWaterfallDuration = computed(() => {
@@ -101,7 +103,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
  </script>
  
  <template>
-@@ -104,10 +118,10 @@
+@@ -104,10 +120,10 @@
    <div v-else class="tr-default-list">
      <div
        v-for="row in nativeWaterfall"
@@ -115,7 +117,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
      >
        <span class="svc-stripe" :style="{ background: serviceColor(row.span.serviceCode) }" />
        <span
-@@ -172,14 +186,18 @@
+@@ -172,14 +188,18 @@
             spacer that shifts the text right. -->
        <div class="tr-name-band">
          <span
@@ -136,17 +138,27 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
          <span
            v-for="g in row.depth"
            :key="g"
-@@ -187,25 +205,31 @@
+@@ -187,25 +207,41 @@
            :style="{ left: (g - 1) * 22 + 10 + 'px' }"
          />
          <span class="tr-name-indent" :style="{ width: row.depth * 22 + 'px' }" />
 +        <button v-if="row.group" type="button" class="tr-name mono tr-group-toggle" :aria-expanded="row.group.expanded"
 +          :title="row.group.label+' ×'+row.group.count" @click.stop="pickRow(row)">{{ row.group.expanded ? '▾' : '▸' }} {{row.group.label}} ×{{row.group.count}}</button>
++        <template v-else>
++          <button v-if="row.expandedGroup" type="button" class="tr-inline-toggle tr-group-toggle"
++            :aria-expanded="true" :title="'收起 '+row.expandedGroup.label+' ×'+row.expandedGroup.count"
++            @click.stop="emit('toggle-group',row.expandedGroup.key)">▾ ×{{row.expandedGroup.count}}</button>
++          <button v-if="row.branch && row.key" type="button" class="tr-inline-toggle tr-branch-toggle"
++            :aria-expanded="!row.branch.collapsed" :aria-label="row.branch.collapsed?'展开子调用':'收起子调用'"
++            @click.stop="emit('toggle-branch',row.key)">{{row.branch.collapsed?'▸':'▾'}}</button>
          <span
-+          v-else
            class="tr-name mono"
            :title="row.span.endpointName || row.span.component || row.span.peer || '—'"
          >{{ row.span.endpointName || row.span.component || row.span.peer || '—' }}</span>
++          <span v-if="row.branch?.collapsed" class="http-row-note" :class="{'hidden-errors':row.branch.errors>0}">
++            +{{row.branch.count}} Span<span v-if="row.branch.errors"> · {{row.branch.errors}} Error</span><span v-if="row.branch.uncertain"> · 不确定</span>
++          </span>
++        </template>
          <span
 -          v-if="row.span.peer"
 +          v-if="!row.group && row.span.peer"
@@ -171,12 +183,15 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
      </div>
    </div>
  </template>
-@@ -356,4 +380,11 @@
+@@ -356,4 +392,14 @@
  }
  .status-flag.flag-ok { background: rgba(34, 197, 94, 0.14); color: var(--sw-ok); }
  .status-flag.flag-err { background: rgba(239, 68, 68, 0.18); color: var(--sw-err); }
 +.tr-group-toggle { border: 0; background: transparent; cursor: pointer; padding: 0 4px; font: inherit; font-size: 12px; font-weight: 500; text-align: left; }
-+.tr-group-toggle:focus-visible { outline: 1px solid var(--sw-accent); }
++.tr-group-toggle:focus-visible, .tr-inline-toggle:focus-visible { outline: 1px solid var(--sw-accent); }
++.tr-inline-toggle { position: relative; flex: 0 0 auto; border: 0; background: transparent; color: var(--sw-fg-2); cursor: pointer; padding: 0 3px; font: inherit; font-size: 11px; }
++.tr-inline-toggle:hover { color: var(--sw-fg-0); }
++.http-row-note.hidden-errors { color: var(--sw-err); }
 +.tr-default-row.http-group { background: var(--sw-bg-2); }
 +.tr-default-row.http-selected { box-shadow: inset 3px 0 0 var(--sw-accent); }
 +.tr-default-row.http-match { outline: 1px solid var(--sw-accent); outline-offset: -1px; }

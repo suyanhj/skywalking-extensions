@@ -16,6 +16,8 @@ export interface TimelineRow {
   members: Node[];
   group: boolean;
   label?: string;
+  expandedGroup?: { key:string; label:string; count:number };
+  branch?: { collapsed:boolean; count:number; errors:number; uncertain:boolean };
 }
 const validTime = (s: NativeSpan) => Number.isFinite(s.startTime) &&
   Number.isFinite(s.endTime) && s.endTime >= s.startTime;
@@ -99,7 +101,7 @@ export function forest(spans: NativeSpan[], nativeDisplay = false): Node[] {
  * Default folding targets leaf calls; branch roots remain readable.
  * Optional thread summaries cover consecutive actual sibling wrappers,
  * retaining the exact numbered wrapper and segment on expansion. */
-export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>,matched:ReadonlySet<string>=new Set(),foldThreads=false):TimelineRow[]{
+export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>,matched:ReadonlySet<string>=new Set(),foldThreads=false,collapsed:ReadonlySet<string>=new Set()):TimelineRow[]{
   const all:Node[]=[];
   const pending=[...roots];
   while(pending.length){const n=pending.pop()!;all.push(n);for(const c of n.children)pending.push(c);}
@@ -118,7 +120,7 @@ export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,
     }
   }
   const visible=(n:Node)=>full||visibleNodes.has(n);
-  function identity(n:Node):{signature:string;label:string;thread:boolean}|null{
+  function identity(n:Node):{signature:string;label:string}|null{
     const s=n.span;
     const component=s.component?.trim()??'',kind=s.type?.toUpperCase()??'';
     if(!fold||!n.parent||n.hasError||protectedNodes.has(n)||!component||
@@ -129,24 +131,23 @@ export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,
       if(!foldThreads||kind!=='LOCAL'||!/^jdkthreading$/i.test(component))return null;
       const m=/^(SwRunnableWrapper\/.+)-\d+$/.exec(s.endpointName??'');
       if(!m)return null;
-      return {signature:JSON.stringify(['thread',s.traceId,s.serviceCode,s.serviceInstanceName,kind,m[1]]),label:m[1]!,thread:true};
+      return {signature:JSON.stringify(['thread',s.traceId,s.serviceCode,s.serviceInstanceName,kind,m[1]]),label:m[1]!};
     }
     // A non-leaf span is an actual call boundary; its own children can
     // be folded, but never hide the parent merely because of its component.
     if(n.children.length)return null;
-    return {signature:sameKind(s),label:component,thread:false};
+    return {signature:sameKind(s),label:component};
   }
   function group(nodes:Node[],depth:number):TimelineRow[]{
     const out:TimelineRow[]=[];
     let lastSignature:string|null=null;
     let last:TimelineRow|undefined;
-    let lastThread=false;
     function finish(){
-      if(last&&lastThread&&last.members.length===1){
+      if(last&&last.members.length===1){
         const n=last.members[0]!;
         last.key=n.key;last.group=false;last.label=undefined;
       }
-      last=undefined;lastSignature=null;lastThread=false;
+      last=undefined;lastSignature=null;
     }
     for(const n of nodes){
       // A hidden sibling is still an ordering boundary, do not join runs
@@ -157,24 +158,44 @@ export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,
       if(last&&lastSignature===id.signature){last.members.push(n);continue;}
       finish();
       last={key:'group:'+n.parent!.key+':'+n.key+':'+id.signature,depth,members:[n],group:true,label:id.label};
-      lastSignature=id.signature;lastThread=id.thread;out.push(last);
+      lastSignature=id.signature;out.push(last);
     }
     finish();return out;
+  }
+  // Count visible descendants once in postorder, including error/unknown
+  // status. A deliberately collapsed branch still exposes its hidden count.
+  const counts=new Map<Node,{count:number;errors:number;uncertain:boolean}>();
+  for(let i=all.length-1;i>=0;i--){
+    const n=all[i]!;
+    const info={count:0,errors:0,uncertain:false};
+    for(const c of n.children){
+      if(!visible(c))continue;
+      const child=counts.get(c)!;
+      info.count+=1+child.count;
+      info.errors+=(c.span.isError===true?1:0)+child.errors;
+      info.uncertain||=!!c.warning||!validTime(c.span)||typeof c.span.isError!=='boolean'||child.uncertain;
+    }
+    counts.set(n,info);
   }
   const rows:TimelineRow[]=[];
   const tasks=group(roots,0).reverse();
   while(tasks.length){
     const row=tasks.pop()!;
-    rows.push(row);
-    if(row.group){
-      if(expanded.has(row.key)){
-        // Same indentation as the original rows; no virtual parent depth.
-        for(const n of [...row.members].reverse())tasks.push({key:n.key+'/member',depth:row.depth,members:[n],group:false});
+    if(row.group&&expanded.has(row.key)){
+      // Replace the summary with the actual members. The first real row
+      // carries the group toggle; no extra row or extra indentation.
+      for(let i=row.members.length-1;i>=0;i--){
+        const n=row.members[i]!;
+        tasks.push({key:n.key,depth:row.depth,members:[n],group:false,
+          expandedGroup:i===0?{key:row.key,label:row.label!,count:row.members.length}:undefined});
       }
-    }else{
-      const n=row.members[0]!;
-      tasks.push(...group(n.children,row.depth+1).reverse());
+      continue;
     }
+    if(row.group){rows.push(row);continue;}
+    const n=row.members[0]!,info=counts.get(n)!;
+    if(info.count)row.branch={...info,collapsed:collapsed.has(n.key)};
+    rows.push(row);
+    if(!row.branch?.collapsed)tasks.push(...group(n.children,row.depth+1).reverse());
   }
   return rows;
 }

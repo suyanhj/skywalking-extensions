@@ -10,18 +10,19 @@ vi.mock('@/layer/service-map/useTopologyIcons',()=>({componentIconOrNull:()=>nul
 const root:NativeSpan={traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:1000,endTime:1263,endpointName:'POST:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]};
 const redis=(id:number,op:string,start:number,end:number,isError=false):NativeSpan=>({...root,spanId:id,parentSpanId:0,component:'Jedis',type:'Exit',layer:'Cache',endpointName:'Jedis/'+op,startTime:start,endTime:end,isError});
 describe('one shared official trace view',()=>{
-  it('opens component groups including singleton, preserves errors, and keeps full trace accessible',async()=>{
+  it('opens repeated component groups without singleton summaries, preserves errors, and keeps full trace accessible',async()=>{
     const spans=[root,redis(1,'get',1010,1020),redis(2,'set',1030,1040),redis(3,'del',1050,1060,true),{...redis(4,'get',1300,300000),component:'Mysql',endpointName:'SQL'}];
     const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
     const w=mount(EntryTimeline,{props:{spans,entry}});
-    expect(w.findAll('.tr-group-toggle').map(b=>b.text())).toEqual(['▸ Jedis ×2','▸ Mysql ×1']);
+    expect(w.findAll('.tr-group-toggle').map(b=>b.text())).toEqual(['▸ Jedis ×2']);
     expect(w.text()).toContain('Jedis/del');expect(w.text()).not.toContain('Jedis/get');
     await w.get('.tr-group-toggle').trigger('click');
     expect(w.text()).toContain('Jedis/get');expect(w.text()).toContain('Jedis/set');
-    await w.findAll('.tr-group-toggle')[1]!.trigger('click');expect(w.text()).toContain('SQL');
+    expect(w.text()).toContain('SQL');
+    expect(w.findAll('.tr-default-row')).toHaveLength(spans.length);
     const row=w.findAll('.tr-default-row').find(r=>r.text().includes('Jedis/get'))!;
     await row.trigger('click');expect(w.emitted('select')?.[0]?.[0]).toEqual(spans[1]);
-    await w.get('[data-testid="response-only"]').setValue(true);expect(w.text()).not.toContain('Mysql ×1');
+    await w.get('[data-testid="response-only"]').setValue(true);expect(w.text()).not.toContain('SQL');
     await w.get('[data-testid="response-only"]').setValue(false);
     await w.get('[data-testid="fold-components"]').setValue(false);
     expect(w.findAll('.tr-default-row')).toHaveLength(spans.length);
@@ -43,9 +44,9 @@ it('matches the native row order and depths when fully expanded, preserving thre
   const spans=[root,a,child(a,1,'hmget'),b,child(b,1,'sync'),child(b,2,'set')];
   const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
   const w=mount(EntryTimeline,{props:{spans,entry}}),native=mount(TraceWaterfallView,{props:{spans}});
-  const structure=(x:ReturnType<typeof mount>)=>x.findAll('.tr-default-row').filter(row=>!row.find('.tr-group-toggle').exists()).map(row=>[row.get('.tr-name').text(),row.get('.tr-name-indent').attributes('style')]);
+  const structure=(x:ReturnType<typeof mount>)=>x.findAll('.tr-default-row').filter(row=>!row.classes('http-group')).map(row=>[row.get('.tr-name').text(),row.get('.tr-name-indent').attributes('style')]);
   expect(w.text()).toContain(a.endpointName);expect(w.text()).toContain(b.endpointName);
-  expect(w.findAll('.tr-group-toggle').map(x=>x.text())).toEqual(['▸ Jedis ×1','▸ Jedis ×2']);
+  expect(w.findAll('.tr-group-toggle').map(x=>x.text())).toEqual(['▸ Jedis ×2']);
   await w.get('[data-testid="fold-threads"]').setValue(true);
   expect(w.findAll('.tr-group-toggle').map(x=>x.text())).toEqual(['▸ SwRunnableWrapper/CommonThreadPool ×2']);
   await w.get('.tr-group-toggle').trigger('click');
@@ -54,4 +55,22 @@ it('matches the native row order and depths when fully expanded, preserving thre
   expect(structure(w)).toEqual(structure(native));
   await w.get('[data-testid="fold-components"]').setValue(false);
   expect(structure(w)).toEqual(structure(native));w.unmount();native.unmount();
+});
+
+it('uses the actual MyBatis row to collapse and reopen its subtree; row click still opens details',async()=>{
+  const sql:NativeSpan={...root,spanId:1,parentSpanId:0,type:'Local',component:'MyBatis',endpointName:'DefaultSqlSession.selectList'};
+  const db:NativeSpan={...redis(2,'get',1010,1020,true),parentSpanId:1,component:'Mysql',endpointName:'executeSQL'};
+  const close:NativeSpan={...redis(3,'get',1020,1030),parentSpanId:1,component:'AlibabaDruid',endpointName:'Druid/Connection/close'};
+  const spans=[root,sql,db,close,redis(4,'get',1040,1050)];
+  const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
+  const w=mount(EntryTimeline,{props:{spans,entry}});
+  expect(w.findAll('.tr-group-toggle')).toHaveLength(0);
+  const sqlRow=()=>w.findAll('.tr-default-row').find(r=>r.text().includes(sql.endpointName))!;
+  await sqlRow().get('.tr-branch-toggle').trigger('click');
+  expect(w.findAll('.tr-default-row')).toHaveLength(3);
+  expect(sqlRow().text()).toContain('+2 Span');expect(sqlRow().text()).toContain('1 Error');
+  expect(w.emitted('select')).toBeUndefined();
+  await sqlRow().trigger('click');expect(w.emitted('select')?.[0]?.[0]).toEqual(sql);
+  await sqlRow().get('.tr-branch-toggle').trigger('click');
+  expect(w.findAll('.tr-default-row')).toHaveLength(spans.length);w.unmount();
 });
