@@ -47,6 +47,10 @@ it('matches the native row order and depths when fully expanded, preserving thre
   const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
   const w=mount(EntryTimeline,{props:{spans,entry}}),native=mount(TraceWaterfallView,{props:{spans}});
   const structure=(x:ReturnType<typeof mount>)=>x.findAll('.tr-default-row').filter(row=>!row.classes('http-group')).map(row=>[row.get('.tr-name').text(),row.get('.tr-name-indent').attributes('style')]);
+  expect((w.get('[data-testid="fold-threads"]').element as HTMLInputElement).checked).toBe(true);
+  expect(w.findAll('.tr-group-toggle').map(x=>x.attributes('aria-label'))).toEqual(['展开 SwRunnableWrapper/CommonThreadPool ×2']);
+  expect(w.text()).not.toContain(a.endpointName);
+  await w.get('[data-testid="fold-threads"]').setValue(false);
   expect(w.text()).toContain(a.endpointName);expect(w.text()).toContain(b.endpointName);
   expect(w.findAll('.tr-group-toggle').map(x=>x.attributes('aria-label'))).toEqual(['展开 Jedis ×2']);
   await w.get('[data-testid="fold-threads"]').setValue(true);
@@ -56,7 +60,12 @@ it('matches the native row order and depths when fully expanded, preserving thre
   for(const button of w.findAll('.tr-group-toggle').slice(1))await button.trigger('click');
   expect(structure(w)).toEqual(structure(native));
   await w.get('[data-testid="fold-components"]').setValue(false);
-  expect(structure(w)).toEqual(structure(native));w.unmount();native.unmount();
+  expect(structure(w)).toEqual(structure(native));
+  expect(w.findAll('.tr-group-toggle,.tr-branch-toggle')).toHaveLength(0);
+  expect(w.find('[data-testid="fold-threads"]').exists()).toBe(false);
+  await w.get('[data-testid="fold-components"]').setValue(true);
+  expect(w.findAll('.tr-group-toggle').map(x=>x.attributes('aria-label'))).toEqual(['展开 SwRunnableWrapper/CommonThreadPool ×2']);
+  w.unmount();native.unmount();
 });
 
 it('uses the actual MyBatis row to collapse and reopen its subtree; row click still opens details',async()=>{
@@ -123,5 +132,29 @@ it('reserves a single fixed control slot per row and puts expanded count after t
   expect(rows.slice(1,5).map(row=>row.get('.tr-name-indent').attributes('style'))).toEqual(Array(4).fill('width: 22px;'));
   expect(rows[5]!.get('.tr-name-indent').attributes('style')).toBe('width: 44px;');
   expect(rows[5]!.text()).toContain('超出响应');
+  w.unmount();
+});
+
+it('defaults healthy SQL units to closed, opens manually and disables all folding controls with the master switch',async()=>{
+  const sql:NativeSpan={...root,spanId:1,parentSpanId:0,type:'Local',component:'MyBatis',endpointName:'DefaultSqlSession.selectList'};
+  const db:NativeSpan={...redis(2,'get',1010,1020),parentSpanId:1,component:'Mysql',endpointName:'executeSQL'};
+  const spans=[root,sql,db,redis(3,'get',1040,1050)];
+  const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
+  const w=mount(EntryTimeline,{props:{spans,entry}});
+  const sqlRow=()=>w.findAll('.tr-default-row').find(r=>r.text().includes(sql.endpointName))!;
+  expect(w.findAll('.tr-default-row')).toHaveLength(3);
+  expect(sqlRow().get('.tr-branch-toggle').attributes('aria-expanded')).toBe('false');
+  expect(w.text()).not.toContain('超出响应');
+  await sqlRow().get('.tr-branch-toggle').trigger('click');
+  expect(w.findAll('.tr-default-row')).toHaveLength(4);
+  await sqlRow().get('.tr-branch-toggle').trigger('click');
+  expect(w.findAll('.tr-default-row')).toHaveLength(3);
+  await w.get('[data-testid="fold-components"]').setValue(false);
+  expect(w.findAll('.tr-default-row')).toHaveLength(4);
+  expect(w.findAll('.tr-group-toggle,.tr-branch-toggle')).toHaveLength(0);
+  await w.get('[data-testid="fold-components"]').setValue(true);
+  expect(w.findAll('.tr-default-row')).toHaveLength(3);
+  await w.setProps({matchKeys:[JSON.stringify([db.traceId,db.segmentId,db.spanId])]});
+  expect(w.findAll('.tr-default-row')).toHaveLength(4);
   w.unmount();
 });

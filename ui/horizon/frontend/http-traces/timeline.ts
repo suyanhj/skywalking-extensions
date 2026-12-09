@@ -100,10 +100,11 @@ export function forest(spans: NativeSpan[], nativeDisplay = false): Node[] {
 /** Only summarize consecutive siblings in their original order. The
  * summary is a UI control, never a new parent. Expanded rows retain
  * their original depth and every member traverses its OWN subtree.
- * Default folding targets leaf calls; branch roots remain readable.
+ * Default folding targets repeated leaf calls and healthy SQL subtrees;
+ * branch roots and error/protected paths remain readable.
  * Optional thread summaries cover consecutive actual sibling wrappers,
  * retaining the exact numbered wrapper and segment on expansion. */
-export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>,matched:ReadonlySet<string>=new Set(),foldThreads=false,collapsed:ReadonlySet<string>=new Set()):TimelineRow[]{
+export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>,matched:ReadonlySet<string>=new Set(),foldThreads=false,toggledBranches:ReadonlySet<string>=new Set()):TimelineRow[]{
   const all:Node[]=[];
   const pending=[...roots];
   while(pending.length){const n=pending.pop()!;all.push(n);for(const c of n.children)pending.push(c);}
@@ -202,7 +203,12 @@ export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,
     }
     if(row.group){rows.push(row);continue;}
     const n=row.members[0]!,info=counts.get(n)!;
-    if(info.count&&!sqlInternals.has(n))row.branch={...info,collapsed:collapsed.has(n.key)};
+    if(fold&&info.count&&!sqlInternals.has(n)){
+      // Only healthy SQL units start closed; do not hide error, uncertain,
+      // matched or service-entry paths by default. Other branches start open.
+      const defaultCollapsed=isSqlSessionCall(n.span)&&!n.hasError&&!protectedNodes.has(n);
+      row.branch={...info,collapsed:defaultCollapsed!==toggledBranches.has(n.key)};
+    }
     rows.push(row);
     if(!row.branch?.collapsed)tasks.push(...group(n.children,row.depth+1).reverse());
   }
