@@ -39,6 +39,9 @@ afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
   it('fills HTTP pages across OAP batches and reuses cached pages',async()=>{
     expect(mocks.list).not.toHaveBeenCalled();
+    const strip=w.get('.tr-top-strip');
+    expect(strip.find('.tr-toolbar').exists()).toBe(true);
+    expect(strip.find('[data-testid="http-page-scatter"]').exists()).toBe(true);
     expect(w.text()).not.toContain('常用查询');expect(w.text()).not.toContain('候选上限');
     mocks.list.mockImplementation(async(_layer:string,q:{pageNum:number})=>{
       const ids=q.pageNum===1?['skip']:q.pageNum===2?Array.from({length:24},(_,i)=>'t'+(i+1)):Array.from({length:16},(_,i)=>'t'+(i+25));
@@ -64,7 +67,7 @@ describe('HTTP request page interactions',()=>{
     await w.get('tbody button.link').trigger('click');await flushPromises();
     expect(mocks.list).toHaveBeenCalledTimes(1);expect(mocks.endpoints).not.toHaveBeenCalled();
     expect(w.find('aside.rail footer.rail-pagination').exists()).toBe(true);
-    expect(w.find('[data-testid="http-page-scatter"]').exists()).toBe(true);
+    expect(w.find('.tr-top-strip [data-testid="http-page-scatter"]').exists()).toBe(true);
     const header=w.get('header.identity-bar');
     expect(header.text()).toContain('p1');
     expect(header.text()).not.toContain('GET /a');
