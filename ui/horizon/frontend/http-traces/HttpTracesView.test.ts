@@ -37,6 +37,20 @@ beforeEach(()=>{
 });
 afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
+  it('shows advanced conditions by default and retains the same scatter container when toggled',async()=>{
+    const toggle=w.get('[data-testid="toggle-advanced"]');
+    const scatter=w.get('[data-testid="http-page-scatter"]').element;
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(w.find('#http-advanced-conditions').exists()).toBe(true);
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('false');
+    expect(w.find('#http-advanced-conditions').exists()).toBe(false);
+    expect(w.get('[data-testid="http-page-scatter"]').element).toBe(scatter);
+    await toggle.trigger('click');
+    expect(w.find('#http-advanced-conditions').exists()).toBe(true);
+    expect(w.get('[data-testid="http-page-scatter"]').element).toBe(scatter);
+    expect(mocks.list).not.toHaveBeenCalled();
+  });
   it('fills HTTP pages across OAP batches and reuses cached pages',async()=>{
     expect(mocks.list).not.toHaveBeenCalled();
     const strip=w.get('.tr-top-strip');
