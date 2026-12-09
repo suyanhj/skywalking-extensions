@@ -9,6 +9,9 @@ import type { NativeSpan, TraceListRow } from '@/api/client';
 import { useLayerEntryKey } from '@/shell/useLayerEntry';
 import { useSelectedService } from '@/layer/useSelectedService';
 import { useLayerServices } from '@/layer/useLayerServices';
+import { useLayerInstances } from '@/layer/useLayerInstances';
+import { useLayerEndpoints } from '@/layer/useLayerEndpoints';
+import TagInput from '@/components/primitives/TagInput.vue';
 import { useLayers, layerMenuRows } from '@/shell/useLayers';
 import { entryOf, layerPath } from '@/utils/layerRoute';
 import { httpTraceMenuRows } from './navigation';
@@ -64,8 +67,31 @@ const instance=ref('');
 const state=ref<'ALL'|'ERROR'|'SUCCESS'>('ALL');
 const minimum=ref<number|string|null>(null);
 const maximum=ref<number|string|null>(null);
-const tagKey=ref('');
-const tagValue=ref('');
+const tagInput=ref('');
+const tagParts=computed(()=>{
+  const raw=tagInput.value,eq=raw.indexOf('=');
+  return {key:(eq<0?raw:raw.slice(0,eq)).trim(),value:eq<0?'':raw.slice(eq+1),complete:!raw.trim()||(eq>0&&!!raw.slice(0,eq).trim())};
+});
+// Directory lookups are lazy and service-scoped. Keep typed values even
+// when the catalogue cannot resolve them; suggestions never narrow a query.
+const instanceOpened=ref(false),endpointOpened=ref(false),endpointFocused=ref(false);
+const endpointQuery=ref(''),endpointLimit=ref(50);
+const directoryService=computed(()=>serviceReady.value?services.value.find(s=>s.id===serviceId.value)??null:null);
+const {instances:directoryInstances}=useLayerInstances(layer,computed(()=>instanceOpened.value?directoryService.value:null),minutes);
+const {endpoints:directoryEndpoints}=useLayerEndpoints(layer,computed(()=>endpointOpened.value?directoryService.value:null),endpointQuery,endpointLimit);
+function openEndpoints(){
+  endpointFocused.value=true;endpointQuery.value=route.value.trim();endpointOpened.value=true;
+}
+watch(route,(value,_old,onCleanup)=>{
+  if(!endpointFocused.value)return;
+  const timer=setTimeout(()=>{if(endpointFocused.value)endpointQuery.value=value.trim();},300);
+  onCleanup(()=>clearTimeout(timer));
+});
+watch([layer,serviceId,supported],()=>{
+  instanceOpened.value=false;endpointOpened.value=false;endpointFocused.value=false;endpointQuery.value='';
+},{flush:'sync'});
+const httpEndpointPattern=/^(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS|CONNECT|TRACE):(.+)$/i;
+const choices=(values:string[])=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b)).slice(0,100);
 const sample=shallowRef<Sample|null>(null);
 const query=shallowRef<Query|null>(null);
 const scatter=shallowRef<Sample|null>(null);
@@ -106,9 +132,31 @@ const filters=computed<Filters>(()=>({
   method:method.value,route:route.value.trim(),instance:instance.value.trim(),state:state.value,
   minMs:minimum.value===null||minimum.value===''?undefined:Number(minimum.value),
   maxMs:maximum.value===null||maximum.value===''?undefined:Number(maximum.value),
-  tagKey:tagKey.value.trim(),tagValue:tagValue.value,
+  tagKey:tagParts.value.key,tagValue:tagParts.value.value,
 }));
 const rows=computed(()=>sample.value?.rows??[]);
+const endpointChoices=computed(()=>choices([
+  ...directoryEndpoints.value.flatMap(e=>{
+    const match=httpEndpointPattern.exec(e.name);
+    return match?(!method.value||match[1]!.toUpperCase()===method.value?[match[2]!]:[]):e.name.startsWith('/')?[e.name]:[];
+  }),
+  ...rows.value.filter(e=>!method.value||e.method===method.value).map(e=>e.route),
+]));
+const instanceChoices=computed(()=>choices([...directoryInstances.value.map(i=>i.name),...rows.value.map(e=>e.span.serviceInstanceName)]));
+// Bounded suggestions from the current page, not a new trace search.
+const observedChildChoices=computed(()=>{
+  const components=new Set<string>(),services=new Set<string>();
+  for(const e of rows.value){
+    const spans=sample.value?.traces.get(e.span.traceId);
+    if(!spans)continue;
+    for(const s of spans){
+      if(s.component)components.add(s.component);
+      if(s.serviceCode&&s.serviceCode!==e.span.serviceCode)services.add(s.serviceCode);
+    }
+  }
+  return {components:choices([...components]),services:choices([...services])};
+});
+const downstreamChoices=computed(()=>choices([...observedChildChoices.value.services,...services.value.filter(s=>s.id!==serviceId.value).map(s=>s.name)]));
 const pageRows=computed(()=>pageBrushKeys.value.length?rows.value.filter(e=>pageBrushKeys.value.includes(e.key)):rows.value);
 const canNext=computed(()=>!!sample.value?.hasNext&&!busy.value);
 const dirty=computed(()=>!!query.value&&(JSON.stringify(filters.value)!==JSON.stringify(applied.value)||JSON.stringify(child.value)!==JSON.stringify(appliedChild.value)||
@@ -116,7 +164,7 @@ const dirty=computed(()=>!!query.value&&(JSON.stringify(filters.value)!==JSON.st
 const validFilters=computed(()=>{
   const f=filters.value;
   return (f.minMs===undefined||Number.isFinite(f.minMs)&&f.minMs>=0)&&(f.maxMs===undefined||Number.isFinite(f.maxMs)&&f.maxMs>=0)&&
-    (f.minMs===undefined||f.maxMs===undefined||f.minMs<=f.maxMs)&&(!f.tagValue||!!f.tagKey)&&
+    (f.minMs===undefined||f.maxMs===undefined||f.minMs<=f.maxMs)&&tagParts.value.complete&&(!f.tagValue||!!f.tagKey)&&
     (child.value.minMs===null||Number.isFinite(child.value.minMs)&&child.value.minMs>=0);
 });
 async function fetchPage(q:Query,n:number,link?:SharedEntry){
@@ -277,7 +325,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <div class="tr-conditions">
         <label class="cf"><span>{{t('Time range')}}</span><select v-model.number="minutes" class="cf-input"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
         <label class="cf"><span>HTTP Method</span><select v-model="method" data-testid="http-method" class="cf-input"><option value="">{{t('All')}}</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
-        <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><input v-model.trim="route" class="cf-input mono" :placeholder="t('All')" /></label>
+        <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><input v-model.trim="route" data-testid="endpoint-input" list="http-endpoint-options" class="cf-input mono" :placeholder="t('All')" autocomplete="off" title="输入精确路径，或从当前服务的 HTTP 接口建议中选择" @focus="openEndpoints" @blur="endpointFocused=false" /><datalist id="http-endpoint-options"><option v-for="name in endpointChoices" :key="name" :value="name" /></datalist></label>
         <label class="cf"><span>{{t('Status')}}</span><select v-model="state" class="cf-input"><option value="ALL">{{t('All')}}</option><option value="SUCCESS">{{t('Success')}}</option><option value="ERROR">{{t('Error')}}</option></select></label>
         <label class="cf"><span>{{t('Duration range (ms)')}}</span><div class="cf-range"><input v-model.number="minimum" class="cf-input" type="number" min="0" :placeholder="t('min')" /><span>–</span><input v-model.number="maximum" class="cf-input" type="number" min="0" :placeholder="t('max')" /></div></label>
         
@@ -285,10 +333,10 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       </div>
       <div v-if="advanced" id="http-advanced-conditions" class="tr-conditions extra">
         <label class="cf cf-wide"><span>Trace ID</span><input v-model.trim="traceId" class="cf-input mono" /></label>
-        <label class="cf"><span>{{t('Instance')}}（精确）</span><input v-model.trim="instance" class="cf-input" /></label>
-        <label class="cf"><span>Tag key / value</span><div class="cf-range"><input v-model="tagKey" class="cf-input" placeholder="key" /><input v-model="tagValue" class="cf-input" placeholder="value" /></div></label>
-        <label class="cf"><span>子调用组件</span><input v-model.trim="child.component" class="cf-input" /></label>
-        <label class="cf"><span>下游服务</span><input v-model.trim="child.service" class="cf-input" /></label>
+        <label class="cf"><span>{{t('Instance')}}（精确）</span><input v-model.trim="instance" data-testid="instance-input" list="http-instance-options" class="cf-input" autocomplete="off" :placeholder="t('All')" @focus="instanceOpened=true" /><datalist id="http-instance-options"><option v-for="name in instanceChoices" :key="name" :value="name" /></datalist></label>
+        <label class="cf"><span>Tag key / value</span><TagInput :key="layer+':'+serviceId+':'+minutes" v-model="tagInput" kind="trace" :window-minutes="minutes" :disabled="!serviceReady" placeholder="key=value" title="复用官方 Trace 标签建议；实际匹配当前 HTTP 入口的一个标签" /></label>
+        <label class="cf"><span>子调用组件</span><input v-model.trim="child.component" data-testid="child-component-input" list="http-component-options" class="cf-input" autocomplete="off" title="手动输入或选择当前页已观测组件" /><datalist id="http-component-options"><option v-for="name in observedChildChoices.components" :key="name" :value="name" /></datalist></label>
+        <label class="cf"><span>下游服务</span><input v-model.trim="child.service" data-testid="child-service-input" list="http-downstream-options" class="cf-input" autocomplete="off" title="手动输入或选择已加载服务目录及当前页已观测服务" /><datalist id="http-downstream-options"><option v-for="name in downstreamChoices" :key="name" :value="name" /></datalist></label>
         <label class="cf"><span>子调用最小耗时 ms</span><input type="number" min="0" :value="child.minMs??''" class="cf-input" @input="childMinimum" /></label>
         <div class="cf"><label><input type="checkbox" v-model="child.error" /> 子调用错误</label><label><input type="checkbox" v-model="child.entrySuccess" /> 入口成功且内部错误</label><button class="sw-btn small ghost" type="button" @click="child=emptyChildFilter()">清除子条件</button></div>
       </div>

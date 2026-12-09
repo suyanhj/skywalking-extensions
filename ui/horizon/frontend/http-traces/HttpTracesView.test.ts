@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {flushPromises,mount,type VueWrapper} from '@vue/test-utils';
-import {ref} from 'vue';
+import {ref,computed} from 'vue';
 import type {NativeSpan} from '@/api/client';
 const mocks=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),endpoints:vi.fn(),permission:vi.fn()}));
 vi.mock('@/api/client',()=>({bffClient:{trace:{list:mocks.list,detail:mocks.detail},layer:{endpoints:mocks.endpoints}}}));
@@ -10,6 +10,9 @@ vi.mock('vue-i18n',()=>({useI18n:()=>({t:(s:string)=>s})}));
 vi.mock('@/state/auth',()=>({useAuthStore:()=>({hasVerbOnLayer:mocks.permission,hasVerb:()=>false})}));
 vi.mock('@/shell/useLayerEntry',()=>({useLayerEntryKey:()=>ref('general')}));
 vi.mock('@/layer/useSelectedService',()=>({useSelectedService:()=>({selectedId:ref('app.1'),setSelected:vi.fn()})}));
+vi.mock('@/layer/useLayerInstances',()=>({useLayerInstances:(_layer:unknown,service:{value:unknown})=>({instances:computed(()=>service.value?[{id:'i1',name:'instance-one'}]:[])})}));
+vi.mock('@/layer/useLayerEndpoints',()=>({useLayerEndpoints:(_layer:unknown,service:{value:unknown})=>({endpoints:computed(()=>service.value?[{id:'ep',name:'GET:/a'},{id:'ep2',name:'POST:/b'},{id:'rpc',name:'Jedis/get'}]:[])})}));
+vi.mock('@/components/primitives/TagInput.vue',()=>({default:{props:['modelValue','kind','windowMinutes','disabled'],emits:['update:modelValue'],template:'<input data-testid="tag-input" :value="modelValue" @input="$emit(\'update:modelValue\',$event.target.value)" />'}}));
 vi.mock('@/layer/useLayerServices',()=>({useLayerServices:()=>({services:ref([{id:'app.1',name:'app',normal:true}]),isLoading:ref(false),error:ref(null)})}));
 vi.mock('@/shell/useLayers',()=>({useLayers:()=>({layers:ref([{key:'general'}])}),layerMenuRows:()=>[{path:'trace',icon:'trace'}]}));
 vi.mock('@/utils/clipboard',()=>({copyText:async()=>true}));
@@ -37,6 +40,25 @@ beforeEach(()=>{
 });
 afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
+  it('allows typed filters and lazy catalogue suggestions without querying traces',async()=>{
+    expect(w.findAll('#http-endpoint-options option')).toHaveLength(0);
+    expect(w.findAll('#http-instance-options option')).toHaveLength(0);
+    const endpoint=w.get('[data-testid="endpoint-input"]');
+    await endpoint.trigger('focus');
+    expect(w.findAll('#http-endpoint-options option').map(o=>o.attributes('value'))).toEqual(['/a','/b']);
+    await w.get('[data-testid="http-method"]').setValue('GET');
+    expect(w.findAll('#http-endpoint-options option').map(o=>o.attributes('value'))).toEqual(['/a']);
+    await endpoint.setValue('/manual');
+    await endpoint.trigger('blur');
+    expect((endpoint.element as HTMLInputElement).value).toBe('/manual');
+    await w.get('[data-testid="instance-input"]').trigger('focus');
+    expect(w.findAll('#http-instance-options option').map(o=>o.attributes('value'))).toEqual(['instance-one']);
+    await w.get('[data-testid="tag-input"]').setValue('http.status_code');
+    expect(w.get('.tr-run-btn').attributes('disabled')).toBeDefined();
+    await w.get('[data-testid="tag-input"]').setValue('http.status_code=200');
+    expect(w.get('.tr-run-btn').attributes('disabled')).toBeUndefined();
+    expect(mocks.list).not.toHaveBeenCalled();expect(mocks.detail).not.toHaveBeenCalled();
+  });
   it('shows advanced conditions by default and retains the same scatter container when toggled',async()=>{
     const toggle=w.get('[data-testid="toggle-advanced"]');
     const scatter=w.get('[data-testid="http-page-scatter"]').element;
