@@ -14,7 +14,7 @@ describe('one shared official trace view',()=>{
     const spans=[root,redis(1,'get',1010,1020),redis(2,'set',1030,1040),redis(3,'del',1050,1060,true),{...redis(4,'get',1300,300000),component:'Mysql',endpointName:'SQL'}];
     const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
     const w=mount(EntryTimeline,{props:{spans,entry}});
-    expect(w.findAll('.tr-group-toggle').map(b=>b.text())).toEqual(['▸ Jedis ×2']);
+    expect(w.findAll('.tr-group-toggle').map(b=>b.attributes('aria-label'))).toEqual(['展开 Jedis ×2']);
     expect(w.text()).toContain('Jedis/del');expect(w.text()).not.toContain('Jedis/get');
     await w.get('.tr-group-toggle').trigger('click');
     expect(w.text()).toContain('Jedis/get');expect(w.text()).toContain('Jedis/set');
@@ -46,9 +46,9 @@ it('matches the native row order and depths when fully expanded, preserving thre
   const w=mount(EntryTimeline,{props:{spans,entry}}),native=mount(TraceWaterfallView,{props:{spans}});
   const structure=(x:ReturnType<typeof mount>)=>x.findAll('.tr-default-row').filter(row=>!row.classes('http-group')).map(row=>[row.get('.tr-name').text(),row.get('.tr-name-indent').attributes('style')]);
   expect(w.text()).toContain(a.endpointName);expect(w.text()).toContain(b.endpointName);
-  expect(w.findAll('.tr-group-toggle').map(x=>x.text())).toEqual(['▸ Jedis ×2']);
+  expect(w.findAll('.tr-group-toggle').map(x=>x.attributes('aria-label'))).toEqual(['展开 Jedis ×2']);
   await w.get('[data-testid="fold-threads"]').setValue(true);
-  expect(w.findAll('.tr-group-toggle').map(x=>x.text())).toEqual(['▸ SwRunnableWrapper/CommonThreadPool ×2']);
+  expect(w.findAll('.tr-group-toggle').map(x=>x.attributes('aria-label'))).toEqual(['展开 SwRunnableWrapper/CommonThreadPool ×2']);
   await w.get('.tr-group-toggle').trigger('click');
   expect(w.text()).toContain(a.endpointName);expect(w.text()).toContain(b.endpointName);
   for(const button of w.findAll('.tr-group-toggle').slice(1))await button.trigger('click');
@@ -97,4 +97,26 @@ it('renders only the SQL root folding control, with no nested grouping or toggle
   await rows()[1]!.get('.tr-branch-toggle').trigger('click');
   expect(names(w)).toEqual(names(native));
   w.unmount();native.unmount();
+});
+
+it('reserves a single fixed control slot per row and puts expanded count after the name',async()=>{
+  const http:NativeSpan={...redis(4,'get',1040,1100),component:'HttpClient',endpointName:'/nimserver/chatroom/toggleCloseStat.action'};
+  const task:NativeSpan={...redis(5,'get',1040,1200),parentSpanId:4,component:'JdkThreading',type:'Local',endpointName:'SwRunnableWrapper/OkHttp TaskRunner',endTime:300000};
+  const close:NativeSpan={...redis(3,'get',1030,1040),component:'AlibabaDruid',endpointName:'Druid/Connection/close'};
+  const spans=[root,redis(1,'zscore',1010,1020),redis(2,'get',1020,1030),close,http,task];
+  const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
+  const w=mount(EntryTimeline,{props:{spans,entry}});
+  await w.get('.tr-group-toggle').trigger('click');
+  const rows=w.findAll('.tr-default-row');
+  expect(rows).toHaveLength(spans.length);
+  for(const row of rows){
+    expect(row.classes('http-layout')).toBe(true);
+    expect(row.findAll('.http-toggle-slot')).toHaveLength(1);
+    expect(row.get('.tr-name').element.previousElementSibling).toBe(row.get('.http-toggle-slot').element);
+  }
+  expect(rows[1]!.get('.tr-name').element.nextElementSibling?.classList.contains('http-group-count')).toBe(true);
+  expect(rows.slice(1,5).map(row=>row.get('.tr-name-indent').attributes('style'))).toEqual(Array(4).fill('width: 22px;'));
+  expect(rows[5]!.get('.tr-name-indent').attributes('style')).toBe('width: 44px;');
+  expect(rows[5]!.text()).toContain('超出响应');
+  w.unmount();
 });
