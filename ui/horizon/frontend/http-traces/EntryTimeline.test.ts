@@ -159,7 +159,7 @@ it('defaults healthy SQL units to closed, opens manually and disables all foldin
   w.unmount();
 });
 
-it('uses response coverage for group totals, clips late duration and avoids repeated late-branch labels',async()=>{
+it('uses response coverage for group totals, preserves crossing span tails and avoids repeated late-branch labels',async()=>{
   const entrySpan={...root,endTime:1200};
   const late:NativeSpan={...redis(4,'get',1100,301100),component:'JdkThreading',type:'Local',endpointName:'SwRunnableWrapper/OkHttp TaskRunner'};
   const after:NativeSpan={...redis(5,'get',1250,1260),parentSpanId:4};
@@ -174,10 +174,13 @@ it('uses response coverage for group totals, clips late duration and avoids repe
   expect(task().find('.http-after-band').exists()).toBe(true);
   expect(task().get('.http-percent').text()).toBe('50%');
   expect(w.findAll('.http-response-note')).toHaveLength(1);
+  const fullDuration=task().get('.http-duration').text();
   await w.get('[data-testid="response-only"]').setValue(true);
-  expect(task().get('.http-duration').text()).toContain('100');
-  expect(task().find('.http-clipped').exists()).toBe(true);
-  expect(task().find('.http-after-band').exists()).toBe(false);
+  expect(task().get('.http-duration').text()).toBe(fullDuration);
+  expect(task().get('.http-response-line').attributes('style')).toContain('left: 80%');
+  expect(task().get('.http-after-band').attributes('style')).toContain('left: 80%');
+  expect(task().get('.http-after-band').attributes('style')).toContain('width: 20%');
+  expect(w.text()).toContain('右侧时间轴压缩');
   expect(w.findAll('.tr-default-row')).toHaveLength(3);
   expect(task().get('.http-duration').attributes('title')).toContain('完整 Span');
   expect(task().get('.http-percent').text()).toBe('50%');
