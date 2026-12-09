@@ -12,6 +12,7 @@ import { useLayerServices } from '@/layer/useLayerServices';
 import { useLayerInstances } from '@/layer/useLayerInstances';
 import { useLayerEndpoints } from '@/layer/useLayerEndpoints';
 import TagInput from '@/components/primitives/TagInput.vue';
+import EditableFilter from './EditableFilter.vue';
 import { useLayers, layerMenuRows } from '@/shell/useLayers';
 import { entryOf, layerPath } from '@/utils/layerRoute';
 import { httpTraceMenuRows } from './navigation';
@@ -204,7 +205,7 @@ async function run(link?:SharedEntry){
   const picked=services.value.find(s=>s.id===serviceId.value);
   if(!picked||!supported.value)return;
   reset();shared.value=null;shareNotice.value='';
-  applied.value={...filters.value};appliedChild.value={...child.value};appliedMinutes.value=minutes.value;pendingLink.value=link??null;
+  applied.value={...filters.value};appliedChild.value={...child.value,component:child.value.component.trim(),service:child.value.service.trim()};appliedMinutes.value=minutes.value;pendingLink.value=link??null;
   const endMs=link?.endMs??Date.now();
   const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs:link?.startMs??endMs-minutes.value*60000,endMs,traceId:traceId.value.trim(),order:candidateOrder.value};
   await fetchPage(q,1,link);
@@ -325,7 +326,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <div class="tr-conditions">
         <label class="cf"><span>{{t('Time range')}}</span><select v-model.number="minutes" class="cf-input"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
         <label class="cf"><span>HTTP Method</span><select v-model="method" data-testid="http-method" class="cf-input"><option value="">{{t('All')}}</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
-        <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><input v-model.trim="route" data-testid="endpoint-input" list="http-endpoint-options" class="cf-input mono" :placeholder="t('All')" autocomplete="off" title="输入精确路径，或从当前服务的 HTTP 接口建议中选择" @focus="openEndpoints" @blur="endpointFocused=false" /><datalist id="http-endpoint-options"><option v-for="name in endpointChoices" :key="name" :value="name" /></datalist></label>
+        <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><EditableFilter v-model="route" test-id="endpoint-input" :options="endpointChoices" :placeholder="t('All')" description="输入精确路径，或从当前服务的 HTTP 接口建议中选择" @focus="openEndpoints" @blur="endpointFocused=false" /></label>
         <label class="cf"><span>{{t('Status')}}</span><select v-model="state" class="cf-input"><option value="ALL">{{t('All')}}</option><option value="SUCCESS">{{t('Success')}}</option><option value="ERROR">{{t('Error')}}</option></select></label>
         <label class="cf"><span>{{t('Duration range (ms)')}}</span><div class="cf-range"><input v-model.number="minimum" class="cf-input" type="number" min="0" :placeholder="t('min')" /><span>–</span><input v-model.number="maximum" class="cf-input" type="number" min="0" :placeholder="t('max')" /></div></label>
         
@@ -333,10 +334,10 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       </div>
       <div v-if="advanced" id="http-advanced-conditions" class="tr-conditions extra">
         <label class="cf cf-wide"><span>Trace ID</span><input v-model.trim="traceId" class="cf-input mono" /></label>
-        <label class="cf"><span>{{t('Instance')}}（精确）</span><input v-model.trim="instance" data-testid="instance-input" list="http-instance-options" class="cf-input" autocomplete="off" :placeholder="t('All')" @focus="instanceOpened=true" /><datalist id="http-instance-options"><option v-for="name in instanceChoices" :key="name" :value="name" /></datalist></label>
+        <label class="cf"><span>{{t('Instance')}}（精确）</span><EditableFilter v-model="instance" test-id="instance-input" :options="instanceChoices" :placeholder="t('All')" @focus="instanceOpened=true" /></label>
         <label class="cf"><span>Tag key / value</span><TagInput :key="layer+':'+serviceId+':'+minutes" v-model="tagInput" kind="trace" :window-minutes="minutes" :disabled="!serviceReady" placeholder="key=value" title="复用官方 Trace 标签建议；实际匹配当前 HTTP 入口的一个标签" /></label>
-        <label class="cf"><span>子调用组件</span><input v-model.trim="child.component" data-testid="child-component-input" list="http-component-options" class="cf-input" autocomplete="off" title="手动输入或选择当前页已观测组件" /><datalist id="http-component-options"><option v-for="name in observedChildChoices.components" :key="name" :value="name" /></datalist></label>
-        <label class="cf"><span>下游服务</span><input v-model.trim="child.service" data-testid="child-service-input" list="http-downstream-options" class="cf-input" autocomplete="off" title="手动输入或选择已加载服务目录及当前页已观测服务" /><datalist id="http-downstream-options"><option v-for="name in downstreamChoices" :key="name" :value="name" /></datalist></label>
+        <label class="cf"><span>子调用组件</span><EditableFilter v-model="child.component" test-id="child-component-input" :options="observedChildChoices.components" description="手动输入或选择当前页已观测组件" /></label>
+        <label class="cf"><span>下游服务</span><EditableFilter v-model="child.service" test-id="child-service-input" :options="downstreamChoices" description="手动输入或选择已加载服务目录及当前页已观测服务" /></label>
         <label class="cf"><span>子调用最小耗时 ms</span><input type="number" min="0" :value="child.minMs??''" class="cf-input" @input="childMinimum" /></label>
         <div class="cf"><label><input type="checkbox" v-model="child.error" /> 子调用错误</label><label><input type="checkbox" v-model="child.entrySuccess" /> 入口成功且内部错误</label><button class="sw-btn small ghost" type="button" @click="child=emptyChildFilter()">清除子条件</button></div>
       </div>

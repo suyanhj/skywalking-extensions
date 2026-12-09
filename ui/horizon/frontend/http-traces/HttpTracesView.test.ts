@@ -41,18 +41,26 @@ beforeEach(()=>{
 afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
   it('allows typed filters and lazy catalogue suggestions without querying traces',async()=>{
-    expect(w.findAll('#http-endpoint-options option')).toHaveLength(0);
-    expect(w.findAll('#http-instance-options option')).toHaveLength(0);
+    const options=(id:string)=>Array.from(document.querySelectorAll('[data-testid="'+id+'-panel"] [role="option"]')).map(o=>o.textContent?.trim());
+    expect(document.querySelector('[data-testid="endpoint-input-panel"]')).toBeNull();
+    expect(document.querySelector('[data-testid="instance-input-panel"]')).toBeNull();
+    expect(w.findAll('datalist')).toHaveLength(0);
     const endpoint=w.get('[data-testid="endpoint-input"]');
     await endpoint.trigger('focus');
-    expect(w.findAll('#http-endpoint-options option').map(o=>o.attributes('value'))).toEqual(['/a','/b']);
+    expect(options('endpoint-input')).toEqual(['/a','/b']);
     await w.get('[data-testid="http-method"]').setValue('GET');
-    expect(w.findAll('#http-endpoint-options option').map(o=>o.attributes('value'))).toEqual(['/a']);
+    expect(options('endpoint-input')).toEqual(['/a']);
     await endpoint.setValue('/manual');
     await endpoint.trigger('blur');
     expect((endpoint.element as HTMLInputElement).value).toBe('/manual');
-    await w.get('[data-testid="instance-input"]').trigger('focus');
-    expect(w.findAll('#http-instance-options option').map(o=>o.attributes('value'))).toEqual(['instance-one']);
+    expect(document.querySelector('[data-testid="endpoint-input-panel"]')).toBeNull();
+    const instance=w.get('[data-testid="instance-input"]');
+    await instance.trigger('focus');
+    expect(options('instance-input')).toEqual(['instance-one']);
+    await instance.trigger('keydown',{key:'ArrowDown'});
+    await instance.trigger('keydown',{key:'Enter'});
+    expect((instance.element as HTMLInputElement).value).toBe('instance-one');
+    expect(document.querySelector('[data-testid="instance-input-panel"]')).toBeNull();
     await w.get('[data-testid="tag-input"]').setValue('http.status_code');
     expect(w.get('.tr-run-btn').attributes('disabled')).toBeDefined();
     await w.get('[data-testid="tag-input"]').setValue('http.status_code=200');
