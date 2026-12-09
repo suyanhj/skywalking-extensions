@@ -163,7 +163,6 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
 +        <span class="tr-name mono"
 +          :title="row.group ? row.group.label+' ×'+row.group.count : row.span.endpointName || row.span.component || row.span.peer || '—'"
 +        >{{row.group ? row.group.label+' ×'+row.group.count : row.span.endpointName || row.span.component || row.span.peer || '—'}}</span>
-+        <span v-if="row.expandedGroup" class="http-group-count" :title="'已展开 '+row.expandedGroup.count+' 个同级调用'">×{{row.expandedGroup.count}}</span>
 +        <span v-if="row.branch?.collapsed" class="http-row-note" :class="{'hidden-errors':row.branch.errors>0}">
 +          +{{row.branch.count}} Span<span v-if="row.branch.errors"> · {{row.branch.errors}} Error</span><span v-if="row.branch.uncertain"> · 不确定</span>
 +        </span>
@@ -173,6 +172,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
            class="tr-peer mono"
            :title="t('peer · {peer}', { peer: row.span.peer })"
          >→ {{ row.span.peer }}</span>
++        <span v-if="row.expandedGroup" class="http-group-count" :title="'已展开 '+row.expandedGroup.count+' 个同级调用'">×{{row.expandedGroup.count}}</span>
          <span
 -          v-if="row.span.attachedEvents && row.span.attachedEvents.length > 0"
 +          v-if="!row.group && row.span.attachedEvents && row.span.attachedEvents.length > 0"

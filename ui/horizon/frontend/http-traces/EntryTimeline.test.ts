@@ -18,6 +18,8 @@ describe('one shared official trace view',()=>{
     expect(w.text()).toContain('Jedis/del');expect(w.text()).not.toContain('Jedis/get');
     await w.get('.tr-group-toggle').trigger('click');
     expect(w.text()).toContain('Jedis/get');expect(w.text()).toContain('Jedis/set');
+    const first=w.findAll('.tr-default-row').find(r=>r.text().includes('Jedis/get'))!;
+    expect(first.get('.tr-name').element.nextElementSibling).toBe(first.get('.http-group-count').element);
     expect(w.text()).toContain('SQL');
     expect(w.findAll('.tr-default-row')).toHaveLength(spans.length);
     const row=w.findAll('.tr-default-row').find(r=>r.text().includes('Jedis/get'))!;
@@ -99,11 +101,11 @@ it('renders only the SQL root folding control, with no nested grouping or toggle
   w.unmount();native.unmount();
 });
 
-it('reserves a single fixed control slot per row and puts expanded count after the name',async()=>{
+it('reserves a single fixed control slot per row and puts expanded count after the peer (or name when no peer)',async()=>{
   const http:NativeSpan={...redis(4,'get',1040,1100),component:'HttpClient',endpointName:'/nimserver/chatroom/toggleCloseStat.action'};
   const task:NativeSpan={...redis(5,'get',1040,1200),parentSpanId:4,component:'JdkThreading',type:'Local',endpointName:'SwRunnableWrapper/OkHttp TaskRunner',endTime:300000};
   const close:NativeSpan={...redis(3,'get',1030,1040),component:'AlibabaDruid',endpointName:'Druid/Connection/close'};
-  const spans=[root,redis(1,'zscore',1010,1020),redis(2,'get',1020,1030),close,http,task];
+  const spans=[root,{...redis(1,'zscore',1010,1020),peer:'172.16.22.252:6379'},{...redis(2,'get',1020,1030),peer:'172.16.22.252:6379'},close,http,task];
   const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
   const w=mount(EntryTimeline,{props:{spans,entry}});
   await w.get('.tr-group-toggle').trigger('click');
@@ -114,7 +116,10 @@ it('reserves a single fixed control slot per row and puts expanded count after t
     expect(row.findAll('.http-toggle-slot')).toHaveLength(1);
     expect(row.get('.tr-name').element.previousElementSibling).toBe(row.get('.http-toggle-slot').element);
   }
-  expect(rows[1]!.get('.tr-name').element.nextElementSibling?.classList.contains('http-group-count')).toBe(true);
+  expect(rows[1]!.get('.tr-peer').text()).toBe('→ 172.16.22.252:6379');
+  expect(rows[1]!.get('.tr-peer').element.nextElementSibling).toBe(rows[1]!.get('.http-group-count').element);
+  expect(rows[1]!.get('.http-group-count').text()).toBe('×2');
+  expect(rows[2]!.find('.http-group-count').exists()).toBe(false);
   expect(rows.slice(1,5).map(row=>row.get('.tr-name-indent').attributes('style'))).toEqual(Array(4).fill('width: 22px;'));
   expect(rows[5]!.get('.tr-name-indent').attributes('style')).toBe('width: 44px;');
   expect(rows[5]!.text()).toContain('超出响应');
