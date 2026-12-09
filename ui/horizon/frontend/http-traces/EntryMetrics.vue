@@ -42,8 +42,9 @@ async function load(){
     }catch{/* missing mapping remains unknown */}
     if(token!==generation)return;
     try{
-      if(span.serviceInstanceName){
-        const res=await bffClient.layer.instances(q.layer,service,{windowMinutes:Math.ceil((Date.now()-q.startMs)/60000)});
+      const lookback=Math.ceil((Date.now()-q.startMs)/60000);
+      if(span.serviceInstanceName&&lookback>=1&&lookback<=1440){
+        const res=await bffClient.layer.instances(q.layer,service,{windowMinutes:lookback});
         knownInstance=res.reachable&&res.instances.some(i=>i.name===span.serviceInstanceName);
       }
     }catch{/* missing mapping remains unknown */}
@@ -66,7 +67,7 @@ async function load(){
       <button v-if="eligible" type="button" class="sw-btn" :disabled="busy" @click="load">{{busy?'加载中…':'加载指标'}}</button>
     </div>
     <p>{{span.serviceCode}} / {{span.serviceInstanceName||'未知实例'}} / {{span.endpointName||'未知接口'}}</p>
-    <p class="hint">原查询时间窗，MINUTE 粒度，浏览器本地时区。竖线和阴影表示选中 HTTP 请求响应区间，不证明因果关系。切换 Span 后需重新加载。</p>
+    <p class="hint">HTTP 请求开始前后各 5 分钟 · {{new Date(query.startMs).toLocaleString()}} – {{new Date(query.endMs).toLocaleString()}} · 分钟粒度。标线表示请求所在分钟，跨分钟区间以阴影提示，不代表精确毫秒耗时。</p>
     <p v-if="!eligible" class="hint">服务无法确认或当前账号无指标读取权限。</p>
     <p v-if="error" role="alert">{{error}}</p><p v-if="notice" class="hint">{{notice}}</p>
     <div v-if="cards.length" class="metrics-grid">
@@ -75,5 +76,5 @@ async function load(){
   </section>
 </template>
 <style scoped>
-.entry-metrics{display:grid;gap:8px}.metric-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.metric-heading h4{margin:0}.hint{color:var(--sw-fg-2)}.metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px}
+.entry-metrics{display:grid;gap:8px}.metric-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}.metric-heading h4{margin:0}.hint{color:var(--sw-fg-2)}.entry-metrics{min-width:0}.entry-metrics p{margin:0}.metrics-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;min-width:0}
 </style>

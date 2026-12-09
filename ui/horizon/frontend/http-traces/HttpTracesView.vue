@@ -31,6 +31,7 @@ const CohortComparison=defineAsyncComponent(()=>import('./CohortComparison.vue')
 import {childMatch,childFilterActive,emptyChildFilter,linkedCalls} from './cohorts';
 
 import { sameRoute,instanceSamples } from './analysis';
+import { metricContextQuery } from './metrics';
 import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
 import { coverage, filterEntries, spanKey, type Entry, type Filters } from './entry';
@@ -279,6 +280,7 @@ function movePage(n:number){
   void fetchPage(query.value,n,pendingLink.value??undefined);
 }
 const detailQuery=computed(()=>query.value&&selected.value?entryContextQuery(query.value,selected.value):null);
+const metricQuery=computed(()=>query.value&&selected.value?metricContextQuery(query.value,selected.value.span):null);
 const selectedSpans=computed(()=>{
   if(!selected.value)return [];
   const id=selected.value.span.traceId;
@@ -477,14 +479,12 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
             <details v-if="metrics" class="coverage-detail"><summary>链路时间覆盖 · {{metrics.covered}} ms / {{selected.duration}} ms</summary><p class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p></details>
             <EntryAnalysis :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="detailQuery.startMs" :end-ms="detailQuery.endMs" :instance="applied.instance||''" :loading="scatterBusy" :loaded="!!scatter" :load-error="scatterError" @load="loadScatter" @select="s=>detail=s" />
           </template>
-          <p v-else-if="detailTab==='metrics'&&detailQuery&&detailQuery.endMs-detailQuery.startMs>3600000" class="hint">分钟粒度指标暂支持不超过 1 小时的查询窗口。</p>
-          <EntryMetrics v-else-if="detailTab==='metrics'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
+          <EntryMetrics v-else-if="detailTab==='metrics'&&metricQuery&&metricTarget" :query="metricQuery" :span="metricTarget" :response="selected.span" :services="services" />
           <template v-else-if="detailTab==='instances'&&detailQuery">
             <div class="tr-toolbar-head"><h4>同接口实例样本对比</h4><span class="hint">{{scatter?'独立查询样本':'已缓存请求样本'}} · 非全量统计</span><button v-if="selected.method&&selected.route" type="button" class="sw-btn small ghost tr-run-btn" :disabled="scatterBusy" @click="loadScatter">{{scatterBusy?'加载中…':scatter?'重新加载':'加载独立样本'}}</button></div>
             <p v-if="scatterError" class="banner err">{{scatterError}}</p>
             <div v-if="instanceRows.length" class="table-wrap"><table><thead><tr><th>实例</th><th>样本数</th><th>中位耗时 ms</th><th>最慢 ms</th><th>错误</th><th>状态未知</th></tr></thead><tbody><tr v-for="i in instanceRows" :key="i.name"><td>{{i.name||'未知实例'}}</td><td>{{i.count}}</td><td>{{i.median}}</td><td>{{i.max}}</td><td>{{i.errors}}</td><td>{{i.unknown}}</td></tr></tbody></table></div><p v-else class="hint">没有可比样本。</p>
-            <p v-if="canCompareMetrics&&detailQuery.endMs-detailQuery.startMs>3600000" class="hint">分钟粒度 JVM 指标暂支持不超过 1 小时的查询窗口。</p>
-            <details v-else-if="canCompareMetrics&&metricTarget" class="coverage-detail"><summary>JVM 指标对比</summary><InstanceComparison :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" /></details>
+            <details v-if="canCompareMetrics&&metricTarget&&metricQuery" class="coverage-detail"><summary>JVM 指标对比</summary><InstanceComparison :query="metricQuery" :span="metricTarget" :response="selected.span" :services="services" /></details>
           </template>
           <EntryEvents v-else-if="detailTab==='events'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
         </div>

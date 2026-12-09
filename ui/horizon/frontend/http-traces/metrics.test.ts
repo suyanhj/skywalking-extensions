@@ -3,12 +3,21 @@ import { describe,expect,it,vi } from 'vitest';
 import type { NativeSpan } from '@/api/client';
 import type { ExpressionResult } from '@skywalking-horizon-ui/api-client';
 vi.mock('@/api/client',()=>({bffClient:{}}));
-import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics } from './metrics';
+import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets } from './metrics';
 import { parseShare,shareParams } from './share';
 import type { Entry } from './entry';
 const span={traceId:'t',segmentId:'s',spanId:0,serviceCode:'app',serviceInstanceName:'i',
   endpointName:'POST:/orders',startTime:120000,endTime:120263} as NativeSpan;
 describe('metric scope and time',()=>{
+  it('anchors metrics to a fixed ten-minute window regardless of search size, no-time lookup or long trace tail',()=>{
+    const q={layer:'general',serviceId:'a.1',service:'app',startMs:1,endMs:86400000,traceId:'t',noTimeRange:true};
+    const response={...span,startTime:3600123,endTime:3600123+3000000};
+    expect(metricContextQuery(q,response)).toMatchObject({startMs:3300123,endMs:3900123,noTimeRange:false});
+    expect(metricContextQuery({...q,noTimeRange:false,startMs:3500000},response)).toEqual(metricContextQuery(q,response));
+    expect(responseBuckets(3300123,3900123,response.startTime,response.endTime)).toEqual({from:5,to:10,startVisible:true,endVisible:false});
+    expect(responseBuckets(3300123,3900123,response.startTime,response.startTime+200)).toEqual({from:5,to:5,startVisible:true,endVisible:true});
+    expect(responseBuckets(3300123,3900123,4200000,4300000)).toBeNull();
+  });
   it('never reuses original service or unknown instance / endpoint',()=>{
     expect(metricSpecs({name:'other',normal:true},span,true,true)).toEqual([]);
     const specs=metricSpecs({name:'app',normal:true},span,false,false);

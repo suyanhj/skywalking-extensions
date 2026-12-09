@@ -418,3 +418,60 @@ diff --git a/apps/ui/src/components/primitives/TagInput.vue b/apps/ui/src/compon
 +.tgi--plain .tgi__input { font-family: inherit; }
  .tgi__row-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
  </style>
+diff --git a/apps/ui/src/components/charts/TimeChart.vue b/apps/ui/src/components/charts/TimeChart.vue
+--- a/apps/ui/src/components/charts/TimeChart.vue
++++ b/apps/ui/src/components/charts/TimeChart.vue
+@@ -29,11 +29,11 @@
+ import { ENTITY_PALETTE } from '@/utils/metricColor';
+ import * as echarts from 'echarts/core';
+ import { LineChart } from 'echarts/charts';
+-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
++import { GridComponent, LegendComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components';
+ import { CanvasRenderer } from 'echarts/renderers';
+ import type { EChartsType } from 'echarts/core';
+ 
+-echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
++echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, CanvasRenderer]);
+ 
+ interface Series {
+   label: string;
+@@ -64,6 +64,8 @@
+      *  these replace the default relative `-Nm` markers — e.g. a caller
+      *  with a known window can pass `mm:ss` elapsed labels. */
+     xLabels?: string[];
++    /** Optional minute-bucket marker for an observed HTTP response. */
++    responseBuckets?: { from: number; to: number; startVisible: boolean; endVisible: boolean };
+     clickable?: boolean;
+     tipSuppressed?: boolean;
+   }>(),
+@@ -395,6 +397,18 @@
+             color: '#fff',
+           },
+         },
++        ...(i === 0 && props.responseBuckets ? (() => {
++          const b = props.responseBuckets!;
++          const marks = [...new Set([...(b.startVisible ? [b.from] : []), ...(b.endVisible ? [b.to] : [])])];
++          return {
++            markLine: { silent: true, symbol: 'none', label: { show: false },
++              lineStyle: { color: cssVar('var(--sw-info)'), type: 'dashed', width: 1 },
++              data: marks.map(xAxis => ({ xAxis })) },
++            ...(b.to > b.from ? { markArea: { silent: true, label: { show: false },
++              itemStyle: { color: cssVar('var(--sw-info)'), opacity: 0.10 },
++              data: [[{ xAxis: b.from }, { xAxis: b.to }]] } } : {}),
++          };
++        })() : {}),
+         areaStyle:
+           props.series.length === 1
+             ? { color: accentHex, opacity: 0.12 }
+@@ -483,6 +497,11 @@
+   { deep: true },
+ );
+ watch(
++  () => [props.xLabels, props.responseBuckets],
++  () => chart?.setOption(buildOption(), { replaceMerge: ['series'] }),
++  { deep: true },
++);
++watch(
+   () => props.unit,
+   () => chart?.setOption(buildOption()),
+ );

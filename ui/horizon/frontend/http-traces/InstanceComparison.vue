@@ -68,7 +68,7 @@ async function compare(){
   <section class="compare">
     <h4>同服务实例 JVM 指标对照</h4>
     <p>{{span.serviceCode}} · 当前实例 {{span.serviceInstanceName||'未知'}}</p>
-    <p class="hint">按需查询当前与一个其他实例，最多 8 次 MQE。两者使用相同的原始时间窗和分钟粒度；响应标线属于所选 HTTP 请求，其他实例不一定处理了此请求。</p>
+    <p class="hint">按需查询当前与一个其他实例，最多 8 次 MQE。两者使用所选 HTTP 请求开始前后各 5 分钟的固定窗口；标线表示请求所在分钟，其他实例不一定处理了此请求。</p>
     <p v-if="!eligible" class="hint">服务/实例无法确认或无指标权限，无法对照。</p>
     <div class="actions">
       <button type="button" class="sw-btn" :disabled="!eligible||busy" @click="loadRoster">读取实例目录</button>
@@ -87,5 +87,5 @@ async function compare(){
   </section>
 </template>
 <style scoped>
-.compare{display:grid;gap:8px}.compare h4,.compare p{margin:0}.hint{color:var(--sw-fg-2)}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions select{background:var(--sw-bg-1);color:inherit;border:1px solid var(--sw-line-2);padding:6px;max-width:100%}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:10px}
+.compare{display:grid;gap:8px}.compare h4,.compare p{margin:0}.hint{color:var(--sw-fg-2)}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions select{background:var(--sw-bg-1);color:inherit;border:1px solid var(--sw-line-2);padding:6px;max-width:100%}.compare{min-width:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;min-width:0}
 </style>

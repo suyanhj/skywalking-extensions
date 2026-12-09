@@ -4,6 +4,25 @@ import type { NativeSpan } from '@/api/client';
 import { bffClient } from '@/api/client';
 import type { Query } from './query';
 
+/** Fixed minute-resolution context around the selected HTTP entry, independent
+ * of the candidate query and of long-lived asynchronous spans. */
+export const METRIC_CONTEXT_MINUTES=5;
+export function metricContextQuery(q:Query,response:NativeSpan):Query{
+  const at=response.startTime;
+  return {...q,noTimeRange:false,traceId:undefined,endpointId:undefined,
+    startMs:Math.max(0,at-METRIC_CONTEXT_MINUTES*60000),endMs:at+METRIC_CONTEXT_MINUTES*60000};
+}
+
+/** Category indices for the observed response within the minute buckets.
+ * A sub-minute request occupies its containing bucket, not a full minute of
+ * measured execution; a response continuing past the chart has no end mark. */
+export function responseBuckets(startMs:number,endMs:number,responseStart:number,responseEnd:number){
+  const first=Math.floor(startMs/60000)*60000,last=Math.floor(endMs/60000)*60000;
+  if(![first,last,responseStart,responseEnd].every(Number.isFinite)||last<first||responseEnd<responseStart||responseEnd<startMs||responseStart>endMs)return null;
+  const from=Math.max(0,Math.floor((responseStart-first)/60000));
+  const to=Math.min((last-first)/60000,Math.floor((responseEnd-first)/60000));
+  return {from,to,startVisible:responseStart>=startMs,endVisible:responseEnd<=endMs};
+}
 export interface MetricSpec {
   title:string;
   expression:string;

@@ -53,7 +53,7 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
       <h4>重复调用 TOP <span class="hint">按响应覆盖排序</span></h4>
       <p v-if="!repeated.length" class="hint">未发现可确认的重复调用。</p>
       <div v-else class="table-scroll"><table class="repeat-table">
-        <thead><tr><th>调用</th><th>次数</th><th title="包含并行及响应后调用，不等于 HTTP 延迟">累计 ms</th><th>最慢 ms</th><th title="同 Segment 同实例响应区间并集">覆盖 ms</th><th>错误</th></tr></thead>
+        <thead><tr><th>调用</th><th>次数</th><th title="包含并行及响应后调用，不等于 HTTP 延迟">累计 ms</th><th>最慢 ms</th><th title="同 Segment 同实例响应区间并集">响应内覆盖 ms</th><th>错误</th></tr></thead>
         <tbody><tr v-for="g in repeated.slice(0,repeatedLimit)" :key="g.key">
           <td class="path"><details><summary :title="g.path">{{g.members[0]?.endpointName||'Unknown'}}</summary>
             <p class="full-path">{{g.path}}</p><p class="hint">均值 {{fmt(g.mean)}} ms · 可比 {{g.comparable}}/{{g.count}} · 响应后 {{g.after}}</p>
