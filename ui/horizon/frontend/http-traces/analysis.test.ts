@@ -2,7 +2,7 @@
 import {describe,it,expect} from 'vitest';
 import type {NativeSpan} from '@/api/client';
 import {entries} from './entry';
-import {analyzeCalls,compareCalls,baselineChoices,recommendBaseline,instanceSamples} from './analysis';
+import {analyzeCalls,compareCalls,baselineChoices,recommendBaseline,instanceSamples,componentCoverage} from './analysis';
 const scope={service:'app',startMs:0,endMs:1000000};
 function span(p:Partial<NativeSpan>={}):NativeSpan{
   return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',
@@ -14,6 +14,11 @@ function sql(id:number,start:number,end:number,error=false,p:Partial<NativeSpan>
     component:'Mysql',endpointName:'SQL',peer:'db',isError:error,tags:[{key:'db.statement',value:'select ?'}],...p});
 }
 describe('call analysis',()=>{
+  it('unions component coverage across distinct paths and excludes response tails',()=>{
+    const root=span(),entry=entries([root],scope)[0]!;
+    const a=analyzeCalls([root,sql(1,1100,1600),sql(2,1400,1900,false,{tags:[{key:'db.statement',value:'other'}]}),sql(3,1900,2400)],entry);
+    expect(componentCoverage(a,entry)[0]).toMatchObject({name:'Mysql',count:3,comparable:3,covered:900});
+  });
   it('separates cumulative time from response coverage and preserves errors',()=>{
     const root=span(),entry=entries([root],scope)[0]!;
     const a=analyzeCalls([root,sql(1,1100,1500),sql(2,1300,1700,true),sql(3,1900,2400)],entry);

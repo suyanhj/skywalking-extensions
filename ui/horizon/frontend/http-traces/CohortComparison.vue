@@ -14,7 +14,7 @@ const pct=(n:number,d:number)=>d?(100*n/d).toFixed(1)+'%':'—';
   <section v-if="keys.length" class="cohort">
     <h4>框选样本差异</h4>
     <p>框选 {{report.selected}} 条 · 其余 {{report.other}} 条 · 不确定链路 {{report.selectedUncertain}} / {{report.otherUncertain}}</p>
-    <p class="hint">仅独立同接口候选；额外加入的榜单点不参与。缺失值不纳入可判定分母；未观测下游不等于一定没有调用。差异不是因果关系。</p>
+    <p class="hint">仅当前页同接口样本，受查询排序及筛选条件影响，不代表全量分布。缺失值不纳入可判定分母；未观测下游不等于一定没有调用。差异不是因果关系。</p>
     <p v-if="report.selected<3||report.other<3">至少需要每组 3 条样本，当前不足，不展示占比差异。</p>
     <div v-else class="scroll"><table>
       <thead><tr><th>类别</th><th>对象</th><th>框选组（命中/可判定）</th><th>其余组（命中/可判定）</th><th>差异（百分点）</th></tr></thead>

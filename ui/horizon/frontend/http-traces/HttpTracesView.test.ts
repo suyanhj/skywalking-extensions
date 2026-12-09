@@ -18,7 +18,7 @@ vi.mock('@/utils/clipboard',()=>({copyText:async()=>true}));
 vi.mock('@/render/widgets/TraceListPanel.vue',()=>({__esModule:true,default:{template:'<div />'}}));
 vi.mock('@/render/widgets/traceDetailShared',()=>({buildServiceColors:()=>new Map()}));
 vi.mock('./EntryTimeline.vue',()=>({__esModule:true,default:{template:'<div>timeline fixture</div>'}}));
-vi.mock('./EntryAnalysis.vue',()=>({__esModule:true,default:{template:'<div>analysis fixture</div>'}}));
+vi.mock('./EntryAnalysis.vue',()=>({__esModule:true,default:{emits:['load'],template:'<div>analysis fixture <button data-testid="load-scatter" @click="$emit(\'load\')">load</button></div>'}}));
 vi.mock('@/render/widgets/TraceDistribution.vue',()=>({__esModule:true,default:{template:'<div>scatter fixture</div>'}}));
 import HttpTracesView from './HttpTracesView.vue';
 let w:VueWrapper;
@@ -180,7 +180,7 @@ describe('HTTP request page interactions',()=>{
     expect(header.text()).toContain('p1');
     expect(header.text()).not.toContain('GET /a');
     expect(header.text()).not.toContain('100 ms');
-    expect(header.findAll('button').map(b=>b.text())).toEqual(['复制 ID','复制链接','标识详情','Close']);
+    expect(header.findAll('button').map(b=>b.text())).toEqual(['复制 ID','复制链接','标识详情','查询同接口','Close']);
     expect(w.find('.identity-details').exists()).toBe(false);
     await header.findAll('button')[2]!.trigger('click');
     expect(w.get('.identity-details').text()).toContain('Segment ID');
@@ -191,6 +191,7 @@ describe('HTTP request page interactions',()=>{
     expect(w.text()).not.toContain('同 Segment 覆盖');
     expect(w.find('[data-testid="tab-raw"]').exists()).toBe(false);
     expect(w.findAll('[data-testid="tab-timeline"]')).toHaveLength(1);
+    expect(w.find('[data-testid="tab-scatter"]').exists()).toBe(false);
     expect(w.find('[data-testid="tab-metrics"]').exists()).toBe(false);
     expect(w.find('[data-testid="tab-events"]').exists()).toBe(false);
     await w.get('[data-testid="tab-analysis"]').trigger('click');await flushPromises();
@@ -199,5 +200,10 @@ describe('HTTP request page interactions',()=>{
     await w.get('[data-testid="load-scatter"]').trigger('click');await flushPromises();
     expect(mocks.endpoints).toHaveBeenCalledTimes(1);
     expect(mocks.list.mock.calls[1]![1]).toMatchObject({pageNum:1,endpointId:'ep'});
+    await w.get('[data-testid="query-same-endpoint"]').trigger('click');await flushPromises();
+    expect(mocks.list.mock.calls[2]![1]).toMatchObject({pageNum:1,endpointId:'ep',startMs:mocks.list.mock.calls[0]![1].startMs,endMs:mocks.list.mock.calls[0]![1].endMs});
+    expect((w.get('[data-testid="http-method"]').element as HTMLSelectElement).value).toBe('GET');
+    expect((w.get('[data-testid="endpoint-input"]').element as HTMLInputElement).value).toBe('/a');
+    expect(w.findAll('tbody tr')).toHaveLength(1);
   });
 });

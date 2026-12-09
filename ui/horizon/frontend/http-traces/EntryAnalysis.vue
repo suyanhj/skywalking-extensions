@@ -3,52 +3,72 @@
 import { computed,ref,watch } from 'vue';
 import type { NativeSpan } from '@/api/client';
 import type { Entry } from './entry';
-import { analyzeCalls,baselineChoices,recommendBaseline,compareCalls,instanceSamples } from './analysis';
+import { analyzeCalls,baselineChoices,recommendBaseline,compareCalls,componentCoverage } from './analysis';
 const props=defineProps<{entry:Entry;spans:NativeSpan[];candidates:Entry[];comparison:Entry[];
-  traces:Map<string,NativeSpan[]>;startMs:number;endMs:number;instance:string}>();
-const emit=defineEmits<{select:[span:NativeSpan]}>();
+  traces:Map<string,NativeSpan[]>;startMs:number;endMs:number;instance:string;loading?:boolean;loaded?:boolean;loadError?:string}>();
+const emit=defineEmits<{select:[span:NativeSpan];load:[]}>();
 const analysis=computed(()=>analyzeCalls(props.spans,props.entry));
-const repeated=computed(()=>analysis.value.groups.filter(g=>g.count>1));
+const components=computed(()=>componentCoverage(analysis.value,props.entry));
+const repeated=computed(()=>analysis.value.groups.filter(g=>g.count>1).sort((a,b)=>b.covered-a.covered||b.count-a.count));
 const choices=computed(()=>baselineChoices(props.entry,props.candidates,props.startMs,props.endMs,props.instance)
   .filter(e=>props.traces.has(e.span.traceId)));
 const recommend=computed(()=>recommendBaseline(props.entry,baselineChoices(props.entry,props.comparison,props.startMs,props.endMs,props.instance).filter(e=>props.traces.has(e.span.traceId))));
 const baselineKey=ref('');
-const repeatedLimit=ref(20),diffLimit=ref(30);
-watch(()=>props.entry.key,()=>{baselineKey.value='';repeatedLimit.value=20;diffLimit.value=30;});
+const repeatedLimit=ref(10),diffLimit=ref(20),componentLimit=ref(8);
+watch(()=>props.entry.key,()=>{baselineKey.value='';repeatedLimit.value=10;diffLimit.value=20;componentLimit.value=8;});
 watch(choices,rows=>{if(baselineKey.value&&!rows.some(e=>e.key===baselineKey.value))baselineKey.value='';});
 const baseline=computed(()=>choices.value.find(e=>e.key===baselineKey.value));
 const baselineAnalysis=computed(()=>baseline.value?analyzeCalls(props.traces.get(baseline.value.span.traceId)??[],baseline.value):null);
 const diff=computed(()=>baselineAnalysis.value?.entryResolved&&analysis.value.entryResolved?compareCalls(analysis.value,baselineAnalysis.value):[]);
-const instances=computed(()=>instanceSamples(props.comparison));
+const pct=(n:number)=>props.entry.duration>0?Math.min(100,n/props.entry.duration*100):0;
 const fmt=(n:number|null|undefined)=>n===null||n===undefined?'—':n.toLocaleString(undefined,{maximumFractionDigits:2});
 const clock=(n:number)=>new Date(n).toLocaleString();
 const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStatus||!a.entryResolved;
 </script>
 <template>
   <section class="analysis-panel">
-    <h4>异常与链路完整性</h4>
-    <p>{{entry.span.isError===true?'入口失败':entry.span.isError===false?'入口成功':'入口状态未知'}} · 已确认归属子调用 {{analysis.linked}} · 内部错误 {{analysis.internalErrors}} · 状态未知 {{analysis.unknownStatus}} · 未归入当前入口 {{analysis.unlinked}}</p>
-    <p v-if="entry.span.isError===false&&analysis.internalErrors">入口成功，但已观测内部调用有错误。</p>
-    <p v-if="flags(analysis)" class="hint">不确定引用/身份 {{analysis.warnings}}，无效时间 {{analysis.invalidTimes}}；部分调用无法对齐或统计。</p>
-    <p class="hint">未归入的 Span 可能属于上游或其他入口。即使没有结构警告，也不能证明没有漏采或达到 Span 上限。</p>
-    <h4>重复调用分析（已确认调用路径）</h4>
-    <p class="hint">按路径、服务、组件、操作、类型、目标及原样 SQL statement（存在时）分组；不猜测 SQL 模板或重试原因。累计耗时包含并行及响应后调用，不等于接口延迟。覆盖量仅统计同 Segment 同实例响应区间并集。</p>
-    <p v-if="!repeated.length">未发现可确认的重复调用。</p>
-    <div v-for="g in repeated.slice(0,repeatedLimit)" :key="g.key" class="group">
-      <details>
-        <summary>{{g.path}} ×{{g.count}} · 最慢 {{fmt(g.max)}} ms · 错误 {{g.errors}}</summary>
-        <p>均值 {{fmt(g.mean)}} ms · 累计 {{fmt(g.total)}} ms · 同 Segment 覆盖 {{fmt(g.covered)}} ms（{{g.comparable}}/{{g.count}} 可比） · 超出响应结束 {{g.after}} · 有效耗时 {{g.timed}}/{{g.count}}</p>
-        <p v-if="g.serial||g.retryHint" class="hint">{{g.serial?'同父节点连续非重叠重复，可能是循环或 N+1；':''}} {{g.retryHint?'同父节点失败后成功，可能重试；':''}}仅供排查。</p>
-        <div class="members" v-for="(s,i) in g.members" :key="i">
-          <button type="button" class="link" @click="emit('select',s)">{{s.endpointName}} · {{clock(s.startTime)}} · {{Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime?fmt(s.endTime-s.startTime):'未知'}} ms {{s.isError?'· Error':''}}</button>
-        </div>
-      </details>
-      <button v-if="g.max!==null" class="sw-btn" type="button" @click="emit('select',g.members[0]!)">定位最慢</button>
+    <div class="analysis-kpis">
+      <div><span>HTTP 响应</span><strong>{{fmt(entry.duration)}} ms</strong></div>
+      <div><span>已关联子调用</span><strong>{{analysis.linked}}</strong></div>
+      <div><span>重复调用组</span><strong>{{repeated.length}}</strong></div>
+      <div><span>内部错误</span><strong :class="{err:analysis.internalErrors}">{{analysis.internalErrors}}</strong></div>
     </div>
-    <button v-if="repeated.length>repeatedLimit" type="button" class="sw-btn" @click="repeatedLimit+=20">更多重复调用</button>
-    <h4>当前请求与基线对比</h4>
-    <p class="hint">从已加载的同服务、同方法、同路由入口手动选择；自动推荐仅使用独立散点查询中的成功样本（另见下方说明）。新增/仅基线表示已观测路径差异，不代表真实调用一定增减。</p>
-    <p v-if="!choices.length" class="hint">当前没有其他同接口请求，可先加载对照样本。</p>
+    <details class="integrity">
+      <summary>链路完整性 · {{entry.span.isError===true?'入口失败':entry.span.isError===false?'入口成功':'入口状态未知'}}<span v-if="flags(analysis)" class="err"> · 存在不确定数据</span></summary>
+      <p>未归入当前入口 {{analysis.unlinked}} · 状态未知 {{analysis.unknownStatus}} · 不确定引用/身份 {{analysis.warnings}} · 无效时间 {{analysis.invalidTimes}}</p>
+      <p class="hint">其他入口或上游可能不属于当前请求；无结构警告不保证无漏采。{{entry.span.isError===false&&analysis.internalErrors?'入口成功，但已观测内部调用有错误。':''}}</p>
+    </details>
+    <section class="analysis-section">
+      <h4 title="同 Segment 同实例的 HTTP 响应区间并集；跨时钟不计入覆盖，组件之间可能重叠，不是阻塞时间。">组件耗时分布 <span class="hint">响应区间覆盖</span></h4>
+      <div v-if="components.length" class="component-grid">
+        <div v-for="g in components.slice(0,componentLimit)" :key="g.name" class="component-row" :title="'已确认同钟 '+g.comparable+'/'+g.count+' 次 · 错误 '+g.errors">
+          <span class="component-name">{{g.name}}</span><div class="cover-track"><i :style="{width:pct(g.covered)+'%'}" /></div>
+          <span class="mono num">{{g.comparable?fmt(g.covered)+' ms':'—'}}</span>
+          <span class="mono num">{{g.comparable&&entry.duration>0?fmt(pct(g.covered))+'%':'—'}}</span><span class="num hint">{{g.count}} 次</span>
+        </div>
+      </div><p v-else class="hint">无可确认的子调用。</p>
+      <button v-if="components.length>componentLimit" class="sw-btn small ghost" type="button" @click="componentLimit+=8">更多组件</button>
+    </section>
+    <section class="analysis-section">
+      <h4>重复调用 TOP <span class="hint">按响应覆盖排序</span></h4>
+      <p v-if="!repeated.length" class="hint">未发现可确认的重复调用。</p>
+      <div v-else class="table-scroll"><table class="repeat-table">
+        <thead><tr><th>调用</th><th>次数</th><th title="包含并行及响应后调用，不等于 HTTP 延迟">累计 ms</th><th>最慢 ms</th><th title="同 Segment 同实例响应区间并集">覆盖 ms</th><th>错误</th></tr></thead>
+        <tbody><tr v-for="g in repeated.slice(0,repeatedLimit)" :key="g.key">
+          <td class="path"><details><summary :title="g.path">{{g.members[0]?.endpointName||'Unknown'}}</summary>
+            <p class="full-path">{{g.path}}</p><p class="hint">均值 {{fmt(g.mean)}} ms · 可比 {{g.comparable}}/{{g.count}} · 响应后 {{g.after}}</p>
+            <p v-if="g.serial||g.retryHint" class="hint">{{g.serial?'同父连续重复，可能循环/N+1。':''}} {{g.retryHint?'失败后成功，可能重试。':''}}</p>
+            <div v-for="(s,i) in g.members" :key="i" class="members"><button class="link" type="button" @click="emit('select',s)">{{s.endpointName}} · {{clock(s.startTime)}} · {{Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime?fmt(s.endTime-s.startTime):'—'}} ms {{s.isError?'· Error':''}}</button></div>
+          </details></td><td>{{g.count}}</td><td>{{fmt(g.total)}}</td><td><button v-if="g.max!==null" type="button" class="link" title="查看最慢 Span" @click="emit('select',g.members[0]!)">{{fmt(g.max)}}</button><span v-else>—</span></td><td>{{g.comparable?fmt(g.covered):'—'}}</td><td :class="{err:g.errors}">{{g.errors}}</td>
+        </tr></tbody></table></div>
+      <button v-if="repeated.length>repeatedLimit" type="button" class="sw-btn small ghost" @click="repeatedLimit+=10">更多重复调用</button>
+    </section>
+    <details class="analysis-section baseline">
+      <summary><strong>当前请求与基线对比</strong> <span class="hint">{{choices.length}} 条可选样本</span></summary>
+      <p class="hint">优先使用已加载同接口请求；独立成功样本可推荐中位数基线。</p>
+      <div class="actions"><button v-if="entry.method&&entry.route" type="button" class="sw-btn small ghost" :disabled="loading" data-testid="load-scatter" @click="emit('load')">{{loading?'加载中…':loaded?'重新加载独立样本':'加载独立对照样本'}}</button></div>
+      <p v-if="loadError" class="err">{{loadError}}</p>
+      <p v-if="!choices.length" class="hint">当前没有其他同接口请求。</p>
     <div v-if="choices.length" class="actions">
       <select v-model="baselineKey" aria-label="对照请求">
         <option value="">选择对照请求</option>
@@ -56,8 +76,8 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
       </select>
       <button v-if="recommend.entry" type="button" class="sw-btn" @click="baselineKey=recommend.entry?.key??''">推荐中位数基线</button>
     </div>
-    <p class="hint">推荐条件：当前请求前后 5 分钟内、同接口及实例范围、至少 3 条其他成功候选。当前候选 {{recommend.count}} 条，{{recommend.median===null?'样本不足': '样本中位数 '+fmt(recommend.median)+' ms'}}；不代表正常 SLA。</p>
-    <p v-if="baseline">当前 {{entry.duration}} ms · 基线 {{baseline.duration}} ms · 差值 {{fmt(entry.duration-baseline.duration)}} ms</p>
+    <p class="hint" title="前后 5 分钟内至少 3 条独立同接口成功样本；不代表正常 SLA。">独立成功候选 {{recommend.count}} 条 · {{recommend.median===null?'样本不足':'中位数 '+fmt(recommend.median)+' ms'}}</p>
+    <div v-if="baseline" class="analysis-kpis"><div><span>当前</span><strong>{{entry.duration}} ms</strong></div><div><span>基线</span><strong>{{baseline.duration}} ms</strong></div><div><span>差值</span><strong>{{fmt(entry.duration-baseline.duration)}} ms</strong></div></div>
     <p v-if="baselineAnalysis&&(!baselineAnalysis.entryResolved||flags(baselineAnalysis)||flags(analysis))" class="hint">存在不完整或不确定结构，未对齐调用不得视作确定增减。</p>
     <div v-if="diff.length" class="table-scroll"><table>
       <thead><tr><th>调用路径</th><th>状态</th><th>次数 基线 → 当前</th><th>累计 ms 基线 → 当前</th><th>累计差 ms</th><th>错误 基线 → 当前</th><th>最慢成员</th></tr></thead>
@@ -69,14 +89,10 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
           <button v-if="d.now&&d.now.max!==null" type="button" class="link" @click="emit('select',d.now.members[0]!)">当前 {{fmt(d.now.max)}}</button></td>
       </tr></tbody></table></div>
     <button v-if="diff.length>diffLimit" class="sw-btn" type="button" @click="diffLimit+=30">更多对齐结果</button>
-    <h4>同接口实例样本对比</h4>
-    <p class="hint">仅独立查询返回的同路由样本，不把榜单选中点额外加入样本。不代表各实例真实流量比例。</p>
-    <div v-if="instances.length" class="table-scroll"><table>
-      <thead><tr><th>实例</th><th>样本数</th><th>中位耗时 ms</th><th>最慢 ms</th><th>错误数</th><th>未知状态</th></tr></thead>
-      <tbody><tr v-for="i in instances" :key="i.name"><td>{{i.name||'未知实例'}}</td><td>{{i.count}}</td><td>{{fmt(i.median)}}</td><td>{{fmt(i.max)}}</td><td>{{i.errors}}</td><td>{{i.unknown}}</td></tr></tbody>
-    </table></div><p v-else>没有可比样本。</p>
+    </details>
   </section>
 </template>
 <style scoped>
 .analysis-panel{display:grid;gap:8px;min-width:0}.analysis-panel h4,.analysis-panel p{margin:0}.hint{color:var(--sw-fg-2)}.group{display:flex;gap:8px;align-items:start;border-bottom:1px solid var(--sw-line-2);padding:8px 0}.group details{flex:1;min-width:0;overflow-wrap:anywhere}.group summary{cursor:pointer}.members{padding:3px 8px}.link{color:var(--sw-accent);background:none;border:0;text-align:left;cursor:pointer;overflow-wrap:anywhere}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions select{max-width:100%;background:var(--sw-bg-1);color:inherit;padding:6px;border:1px solid var(--sw-line-2)}.table-scroll{overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid var(--sw-line-2);white-space:nowrap}.path{white-space:normal;min-width:240px;max-width:500px;overflow-wrap:anywhere}
+.analysis-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}.analysis-kpis>div{display:grid;gap:5px;padding:8px 10px;background:var(--sw-bg-2);border:1px solid var(--sw-line);border-radius:5px}.analysis-kpis span{font-size:10px;color:var(--sw-fg-3)}.analysis-kpis strong{font-size:16px;font-family:var(--sw-mono);font-weight:600}.err{color:var(--sw-err)}.integrity,.analysis-section{padding:10px 0;border-bottom:1px solid var(--sw-line)}.analysis-section:not(details){display:grid;gap:8px}.analysis-section h4 .hint{font-weight:400;margin-left:6px}.analysis-section summary,.integrity summary{cursor:pointer}.baseline[open]>summary,.integrity[open]>summary{margin-bottom:8px}.baseline[open]>*+*{margin-top:8px}.component-grid{display:grid;gap:6px}.component-row{display:grid;grid-template-columns:minmax(80px,1fr) minmax(40px,3fr) 70px 52px 56px;gap:8px;align-items:center}.component-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cover-track{height:8px;background:var(--sw-bg-2);border-radius:3px;overflow:hidden}.cover-track i{display:block;height:100%;background:var(--sw-info);border-radius:3px}.num{text-align:right}.mono{font-family:var(--sw-mono)}.repeat-table .path{min-width:150px}.full-path{overflow-wrap:anywhere;color:var(--sw-fg-2);padding:5px 0}.analysis-section>button{justify-self:start}
 </style>

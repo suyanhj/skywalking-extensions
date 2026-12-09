@@ -30,7 +30,7 @@ const InstanceComparison=defineAsyncComponent(()=>import('./InstanceComparison.v
 const CohortComparison=defineAsyncComponent(()=>import('./CohortComparison.vue'));
 import {childMatch,childFilterActive,emptyChildFilter,linkedCalls} from './cohorts';
 
-import { sameRoute } from './analysis';
+import { sameRoute,instanceSamples } from './analysis';
 import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
 import { coverage, filterEntries, spanKey, type Entry, type Filters } from './entry';
@@ -57,9 +57,9 @@ const rosterKey=computed(()=>supported.value?layer.value:'');
 const {services,isLoading:rosterLoading,error:rosterError}=useLayerServices(rosterKey,{rideTicker:false});
 const serviceReady=computed(()=>supported.value&&services.value.some(s=>s.id===serviceId.value&&!!s.name));
 const advanced=ref(true),railOpen=ref(true);
-type DetailTab='timeline'|'scatter'|'analysis'|'metrics'|'instances'|'events';
+type DetailTab='timeline'|'analysis'|'metrics'|'instances'|'events';
 const detailTab=ref<DetailTab>('timeline');
-const allTabs:{key:DetailTab;label:string}[]=[{key:'timeline',label:'Trace'},{key:'scatter',label:'同接口分布'},{key:'analysis',label:'调用分析'},{key:'metrics',label:'指标'},{key:'instances',label:'实例对比'},{key:'events',label:'事件'}];
+const allTabs:{key:DetailTab;label:string}[]=[{key:'timeline',label:'Trace'},{key:'analysis',label:'调用分析'},{key:'metrics',label:'指标'},{key:'instances',label:'实例对比'},{key:'events',label:'事件'}];
 const timeChoice=ref(30),customStart=ref<string|null>(null),customEnd=ref<string|null>(null);
 const timePresets=[{minutes:5,label:'Last 5 min'},{minutes:15,label:'Last 15 min'},{minutes:30,label:'Last 30 min'},{minutes:60,label:'Last 1 hour'},{minutes:180,label:'Last 3 hours'},{minutes:360,label:'Last 6 hours'},{minutes:720,label:'Last 12 hours'},{minutes:1440,label:'Last 24 hours'}];
 const isCustomRange=computed(()=>timeChoice.value===-1);
@@ -86,7 +86,6 @@ const rangeWarning=computed(()=>recordRangeWarning(spanMs.value));
 // Keep their existing bounded lookback for long/custom trace searches.
 const minutes=computed(()=>Math.min(60,Math.max(1,Math.ceil(((spanMs.value||30*60000))/60000))));
 const candidateOrder=ref<'BY_START_TIME'|'BY_DURATION'>('BY_START_TIME');
-const scatterBasis=ref('');
 const traceId=ref('');
 const noTimeRange=computed(()=>timeChoice.value===NO_TIME_RANGE&&!!traceId.value.trim());
 let previousTime:{choice:number;start:string|null;end:string|null;bounds:typeof sharedBounds.value}|null=null;
@@ -142,16 +141,15 @@ const error=ref('');
 const scatterError=ref('');
 const servicesError=computed(()=>rosterError.value?String(rosterError.value):'');
 const child=ref(emptyChildFilter());
-const brushKeys=ref<string[]>([]);
 const applied=shallowRef<Filters>({});
 const appliedChild=shallowRef(emptyChildFilter());
 const pendingLink=shallowRef<SharedEntry|null>(null);
 const appliedTimeKey=ref('');
 let generation=0, selectionGeneration=0;
 function reset() {
-  generation++; selectionGeneration++; brushKeys.value=[];pageBrushKeys.value=[];paging=createEntryPaging();scanProgress.value='';
+  generation++; selectionGeneration++; pageBrushKeys.value=[];paging=createEntryPaging();scanProgress.value='';
   sample.value=null; scatter.value=null; selected.value=null; detail.value=null; metricTarget.value=null; page.value=1;
-  query.value=null; pendingLink.value=null; error.value=''; scatterError.value=''; scatterBasis.value=''; busy.value=false; scatterBusy.value=false;
+  query.value=null; pendingLink.value=null; error.value=''; scatterError.value='';  busy.value=false; scatterBusy.value=false;
 }
 watch([layer,serviceId],()=>{reset();pendingLink.value=null;},{flush:'sync'});
 // A share link restores conditions, but never queries until Run query.
@@ -166,7 +164,7 @@ watch([services,layer],()=>{
   timeChoice.value=-1;customStart.value=localDateTime(link.startMs);customEnd.value=localDateTime(link.endMs);
   sharedBounds.value={key:timeKey.value,startMs:link.startMs,endMs:link.endMs};
 },{immediate:true});
-watch(detailTab,tab=>{if(tab!=='scatter'&&tab!=='analysis'&&scatterBusy.value){selectionGeneration++;scatterBusy.value=false;}});
+watch(detailTab,tab=>{if(tab!=='instances'&&tab!=='analysis'&&scatterBusy.value){selectionGeneration++;scatterBusy.value=false;}});
 watch(supported,ok=>{if(!ok)reset();},{flush:'sync'});
 onBeforeUnmount(()=>{generation++;selectionGeneration++;});
 const filters=computed<Filters>(()=>({
@@ -240,7 +238,7 @@ async function fetchPage(q:Query,n:number,link?:SharedEntry){
   }catch(e){if(token===generation)error.value=String(e);}
   finally{if(token===generation){busy.value=false;scanProgress.value='';}}
 }
-async function run(link?:SharedEntry){
+async function run(link?:SharedEntry,endpointName?:string){
   if(!serviceReady.value||busy.value||!validFilters.value)return;
   const picked=services.value.find(s=>s.id===serviceId.value);
   if(!picked||!supported.value)return;
@@ -252,7 +250,29 @@ async function run(link?:SharedEntry){
   reset();shared.value=null;shareNotice.value='';
   applied.value={...filters.value};appliedChild.value={...child.value,component:child.value.component.trim(),service:child.value.service.trim()};appliedTimeKey.value=timeKey.value;pendingLink.value=link??null;
   const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs,endMs,traceId:traceId.value.trim(),order:candidateOrder.value,...(unrestricted?{noTimeRange:true}:{})};
+  const exactName=endpointName||(!q.traceId&&applied.value.method&&applied.value.route?applied.value.method+':'+applied.value.route:'');
+  if(exactName&&!q.traceId){
+    const token=++generation;busy.value=true;
+    try{
+      const res=await bffClient.layer.endpoints(q.layer,picked,exactName,20);
+      if(token!==generation)return;
+      const exact=res.reachable?res.endpoints.filter(e=>e.name===exactName):[];
+      if(exact.length===1)q.endpointId=exact[0]!.id;
+    }catch{/* Unresolved directory: retain service-scoped query. */}
+    finally{if(token===generation)busy.value=false;}
+    if(token!==generation)return;
+  }
   await fetchPage(q,1,link);
+}
+function querySameEndpoint(){
+  const row=selected.value,q=detailQuery.value;
+  if(!row?.method||!row.route||!q||busy.value)return;
+  traceId.value='';method.value=row.method;route.value=row.route;instance.value='';
+  state.value='ALL';minimum.value=null;maximum.value=null;tagInput.value='';child.value=emptyChildFilter();
+  candidateOrder.value='BY_START_TIME';
+  timeChoice.value=-1;customStart.value=localDateTime(q.startMs);customEnd.value=localDateTime(q.endMs);
+  sharedBounds.value={key:timeKey.value,startMs:q.startMs,endMs:q.endMs};
+  void run(undefined,row.span.endpointName);
 }
 function movePage(n:number){
   if(!query.value||busy.value||n<1||n===page.value||(n>page.value&&!canNext.value))return;
@@ -262,31 +282,27 @@ const detailQuery=computed(()=>query.value&&selected.value?entryContextQuery(que
 const selectedSpans=computed(()=>{
   if(!selected.value)return [];
   const id=selected.value.span.traceId;
-  return scatter.value?.traces.get(id)??sample.value?.traces.get(id)??[];
+  return sample.value?.traces.get(id)??[];
 });
 const metrics=computed(()=>selected.value?coverage(selectedSpans.value,selected.value):null);
-const availableTraces=computed(()=>new Map([...(sample.value?.traces??new Map<string,NativeSpan[]>()),...(scatter.value?.traces??new Map<string,NativeSpan[]>())]));
-const analysisCandidates=computed(()=>[...(sample.value?.rows??[]),...(scatter.value?.rows??[])]);
+const cachedRows=computed(()=>sample.value?[...paging.rows]:[]);
+const availableTraces=computed(()=>new Map([...(scatter.value?.traces??new Map<string,NativeSpan[]>()),...(sample.value?paging.traces:new Map<string,NativeSpan[]>())]));
+const analysisCandidates=computed(()=>[...cachedRows.value,...(scatter.value?.rows??[])]);
 const independentComparison=computed(()=>selected.value?(scatter.value?.rows??[]).filter(e=>sameRoute(selected.value!,e)&&(!applied.value.instance||e.span.serviceInstanceName===applied.value.instance)):[]);
+const instanceRows=computed(()=>selected.value?instanceSamples(scatter.value?independentComparison.value:cachedRows.value.filter(e=>sameRoute(selected.value!,e))):[]);
+const cohortRows=computed(()=>rows.value.length&&rows.value.every(e=>sameRoute(rows.value[0]!,e))?rows.value:[]);
+const canCompareMetrics=computed(()=>auth.hasVerbOnLayer('metrics:read',layer.value)&&!!metricTarget.value?.serviceInstanceName&&services.value.filter(s=>s.name===metricTarget.value?.serviceCode&&s.normal===true).length===1);
 const colors=computed(()=>buildServiceColors(detail.value?availableTraces.value.get(detail.value.traceId)??selectedSpans.value:selectedSpans.value));
-const points=computed<TraceListRow[]>(()=>{
-  const e=selected.value;
-  if(!e)return [];
-  const others=filterEntries(scatter.value?.rows??[],{method:e.method,route:e.route,instance:instance.value.trim()});
-  const unique=new Map(others.filter(x=>x.method===e.method&&x.route===e.route).map(x=>[x.key,x]));
-  unique.set(e.key,e);
-  return [...unique.values()].map(listRow);
-});
 function pick(row:Entry,internal=false){
   if(!query.value||(busy.value&&!internal))return;
   selectionGeneration++;detailTab.value='timeline';
-  brushKeys.value=[]; selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value=''; scatterBasis.value=''; scatterBusy.value=false;
+   selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value='';  scatterBusy.value=false;
 }
-function closeDetail(){selectionGeneration++;selected.value=null;detail.value=null;metricTarget.value=null;scatter.value=null;scatterBusy.value=false;brushKeys.value=[];}
+function closeDetail(){selectionGeneration++;selected.value=null;detail.value=null;metricTarget.value=null;scatter.value=null;scatterBusy.value=false;}
 async function loadScatter(){
   const q=detailQuery.value,row=selected.value;
-  if(!q||!row||!['scatter','analysis'].includes(detailTab.value)||scatterBusy.value)return;
-  scatterError.value='';brushKeys.value=[];
+  if(!q||!row||!['instances','analysis'].includes(detailTab.value)||scatterBusy.value)return;
+  scatterError.value='';
   const token=++selectionGeneration;
   if(!row.method||!row.route){scatterError.value='Method or route is unknown; comparison unavailable.';return;}
   scatterBusy.value=true;
@@ -303,15 +319,10 @@ async function loadScatter(){
       }catch{/* Fallback is explicitly labelled below. */}
     }
     if(token!==selectionGeneration)return;
-    scatterBasis.value=endpointId?'按 OAP 接口 ID 独立查询近期候选，再严格匹配入口。':'接口目录未确认，按服务近期候选过滤；覆盖可能较低。';
     const result=await readPage({...q,traceId:undefined,endpointId,order:'BY_START_TIME'},1,()=>token===selectionGeneration);
     if(token===selectionGeneration)scatter.value=result;
   }catch(e){if(token===selectionGeneration)scatterError.value=String(e);}
   finally{if(token===selectionGeneration)scatterBusy.value=false;}
-}
-function pickPoint(row:TraceListRow){
-  const e=scatter.value?.rows.find(x=>x.key===row.key)??sample.value?.rows.find(x=>x.key===row.key);
-  if(e){selected.value=e;detail.value=null;metricTarget.value=e.span;}
 }
 function openSpan(s:NativeSpan){detail.value=s;if(s.type?.toUpperCase()==='ENTRY')metricTarget.value=s;}
 watch(()=>selected.value?.key,()=>{showIdentity.value=false;shareNotice.value='';});
@@ -328,7 +339,6 @@ async function share(){
   try{shareNotice.value=await copyText(new URL(href,window.location.origin).toString())?'已复制入口链接（不含 Tag、路径及实例名）':'复制失败';}
   catch{shareNotice.value='复制失败';}
 }
-function brush(keys:string[]){const valid=new Set(independentComparison.value.map(e=>e.key));brushKeys.value=keys.filter(k=>valid.has(k));}
 const selectedMatches=computed(()=>selected.value&&childFilterActive(appliedChild.value)?childMatch(linkedCalls(selectedSpans.value,selected.value).calls,selected.value,appliedChild.value):[]);
 function childMinimum(event:Event){const value=(event.target as HTMLInputElement).value;child.value.minMs=value===''?null:Math.max(0,Number(value));}
 function runConfirmed(){const link=shared.value;void run(link&&link.layer===layer.value&&link.serviceId===serviceId.value&&link.traceId===traceId.value&&sharedBounds.value?.key===timeKey.value?link:undefined);}
@@ -344,9 +354,9 @@ function pickPagePoint(row:TraceListRow){
   pageBrushKeys.value=[];pickList(row);
 }
 const tabs=computed(()=>allTabs.filter(tab=>{
-  if(tab.key==='metrics'||tab.key==='instances')return auth.hasVerbOnLayer('metrics:read',layer.value)&&!!metricTarget.value&&services.value.filter(s=>s.name===metricTarget.value?.serviceCode&&s.normal===true).length===1&&(tab.key!=='instances'||!!metricTarget.value.serviceInstanceName);
+  if(tab.key==='metrics')return auth.hasVerbOnLayer('metrics:read',layer.value)&&!!metricTarget.value&&services.value.filter(s=>s.name===metricTarget.value?.serviceCode&&s.normal===true).length===1;
+  if(tab.key==='instances')return !!selected.value;
   if(tab.key==='events')return auth.hasVerb('events:read')&&!!metricTarget.value&&services.value.filter(s=>s.name===metricTarget.value?.serviceCode).length===1;
-  if(tab.key==='scatter')return !!selected.value?.method&&!!selected.value?.route;
   return true;
 }));
 watch(tabs,next=>{if(!next.some(t=>t.key===detailTab.value))detailTab.value='timeline';});
@@ -414,6 +424,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
       <TraceDistribution :rows="pagePoints" :max-duration="maxDuration" :selected-key="selected?.key??null" :highlight-keys="pageBrushKeys" @select="pickPagePoint" @brush="brushPage" />
     </section>
     </div>
+    <details v-if="pageBrushKeys.length&&cohortRows.length" class="sw-card cohort-card"><summary>框选样本差异 · 当前页同接口 {{cohortRows.length}} 条</summary><CohortComparison :rows="cohortRows" :keys="pageBrushKeys" :traces="availableTraces" /></details>
     <div v-if="servicesError||error" class="banner err" role="alert">{{servicesError||error}}</div>
     <div v-if="sample&&query" class="tr-api-banner">{{query.noTimeRange?'Trace ID · '+t('No time range'):clock(query.startMs)+' – '+clock(query.endMs)}} · 第 {{page}} 页 · 本页 HTTP 请求 {{rows.length}} 条 · {{sample.hasNext?'可继续查找下一页':'没有下一页'}}<span v-if="sample.failed"> · 累计详情读取失败 {{sample.failed}} 条</span>。按 OAP 候选顺序扫描、每页最多 {{PAGE_SIZE}} 个匹配入口，页内按入口排序；总数未知。</div>
     <article v-if="!selected" class="sw-card tr-list-card">
@@ -444,6 +455,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
           <button class="sw-btn small ghost" type="button" @click="copyTraceId">复制 ID</button>
           <button class="sw-btn small ghost" type="button" @click="share">复制链接</button>
           <button class="sw-btn small ghost" type="button" :aria-expanded="showIdentity" @click="showIdentity=!showIdentity">{{showIdentity?'收起详情':'标识详情'}}</button>
+          <button v-if="selected.method&&selected.route" class="sw-btn small ghost" type="button" data-testid="query-same-endpoint" :disabled="busy" title="保留当前查询时间窗，清除其他筛选，查询当前 Method / Endpoint" @click="querySameEndpoint">查询同接口</button>
           <span v-if="shareNotice" class="hint identity-notice" role="status">{{shareNotice}}</span>
           <button class="sw-btn small ghost identity-close" type="button" @click="closeDetail">{{t('Close')}}</button>
         </header>
@@ -460,20 +472,20 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
             <EntryTimeline :spans="selectedSpans" :entry="selected" :match-keys="selectedMatches.map(spanKey)" @select="openSpan" />
             <div v-if="selectedMatches.length" class="hint">命中子调用 {{selectedMatches.length}} 个 <div v-for="s in selectedMatches" :key="spanKey(s)"><button class="link" type="button" @click="openSpan(s)">{{s.component}} · {{s.serviceCode}} · {{s.endpointName}}</button></div></div>
           </template>
-          <template v-else-if="detailTab==='scatter'">
-            <div class="tr-toolbar-head"><span class="kicker">同接口分布</span><button class="sw-btn primary tr-run-btn" type="button"  :disabled="scatterBusy" data-testid="load-scatter" @click="loadScatter">{{scatterBusy?t('Reading data…'):scatter?'重新加载':'加载同接口样本'}}</button></div>
-            <p v-if="!scatter" class="hint">按需读取最多 20 条独立近期候选。未加载不发起查询。</p>
-            <p v-if="scatterError" class="banner err">{{scatterError}}</p><p v-if="scatterBasis" class="hint">{{scatterBasis}}</p>
-            <template v-if="scatter"><p class="hint">候选 {{scatter.candidates}} · 详情失败 {{scatter.failed}} · {{scatter.hasNext?'还有其他样本':'未报告更多'}} · {{points.length}} 个入口</p>
-              <TraceDistribution :rows="points" :max-duration="Math.max(...points.map(p=>p.duration),1)" :selected-key="selected.key" :highlight-keys="brushKeys" @select="pickPoint" @brush="brush" />
-              <button v-if="brushKeys.length" class="sw-btn small ghost" type="button" @click="brushKeys=[]">清除框选</button>
-              <CohortComparison v-if="brushKeys.length" :rows="independentComparison" :keys="brushKeys" :traces="availableTraces" />
-            </template>
+          <template v-else-if="detailTab==='analysis'&&detailQuery">
+            <p v-if="query?.noTimeRange" class="hint">对照时间窗：HTTP 入口前后各 15 分钟。</p>
+            <details v-if="metrics" class="coverage-detail"><summary>链路时间覆盖 · {{metrics.covered}} ms / {{selected.duration}} ms</summary><p class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p></details>
+            <EntryAnalysis :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="detailQuery.startMs" :end-ms="detailQuery.endMs" :instance="applied.instance||''" :loading="scatterBusy" :loaded="!!scatter" :load-error="scatterError" @load="loadScatter" @select="s=>detail=s" />
           </template>
-          <template v-else-if="detailTab==='analysis'&&detailQuery"><p v-if="query?.noTimeRange" class="hint">Trace ID 无时间范围：指标、事件及对照使用所选 HTTP 入口前后各 15 分钟的有限时间窗。</p><p v-if="metrics" class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p><div v-if="!scatter&&selected.method&&selected.route" class="tr-toolbar-head"><span class="hint">加载同接口样本后可推荐基线和比较实例。</span><button class="sw-btn primary tr-run-btn" type="button" :disabled="scatterBusy" data-testid="load-scatter" @click="loadScatter">{{scatterBusy?'加载中…':'加载对照样本'}}</button></div><p v-if="scatterError" class="banner err">{{scatterError}}</p><EntryAnalysis :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="detailQuery.startMs" :end-ms="detailQuery.endMs" :instance="applied.instance||''" @select="s=>detail=s" /></template>
-          <p v-else-if="(detailTab==='metrics'||detailTab==='instances')&&detailQuery&&detailQuery.endMs-detailQuery.startMs>3600000" class="hint">分钟粒度指标和实例对比暂支持不超过 1 小时的查询窗口。请缩小至当前请求附近的时间范围后重新查询。</p>
+          <p v-else-if="detailTab==='metrics'&&detailQuery&&detailQuery.endMs-detailQuery.startMs>3600000" class="hint">分钟粒度指标暂支持不超过 1 小时的查询窗口。</p>
           <EntryMetrics v-else-if="detailTab==='metrics'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
-          <InstanceComparison v-else-if="detailTab==='instances'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
+          <template v-else-if="detailTab==='instances'&&detailQuery">
+            <div class="tr-toolbar-head"><h4>同接口实例样本对比</h4><span class="hint">{{scatter?'独立查询样本':'已缓存请求样本'}} · 非全量统计</span><button v-if="selected.method&&selected.route" type="button" class="sw-btn small ghost tr-run-btn" :disabled="scatterBusy" @click="loadScatter">{{scatterBusy?'加载中…':scatter?'重新加载':'加载独立样本'}}</button></div>
+            <p v-if="scatterError" class="banner err">{{scatterError}}</p>
+            <div v-if="instanceRows.length" class="table-wrap"><table><thead><tr><th>实例</th><th>样本数</th><th>中位耗时 ms</th><th>最慢 ms</th><th>错误</th><th>状态未知</th></tr></thead><tbody><tr v-for="i in instanceRows" :key="i.name"><td>{{i.name||'未知实例'}}</td><td>{{i.count}}</td><td>{{i.median}}</td><td>{{i.max}}</td><td>{{i.errors}}</td><td>{{i.unknown}}</td></tr></tbody></table></div><p v-else class="hint">没有可比样本。</p>
+            <p v-if="canCompareMetrics&&detailQuery.endMs-detailQuery.startMs>3600000" class="hint">分钟粒度 JVM 指标暂支持不超过 1 小时的查询窗口。</p>
+            <details v-else-if="canCompareMetrics&&metricTarget" class="coverage-detail"><summary>JVM 指标对比</summary><InstanceComparison :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" /></details>
+          </template>
           <EntryEvents v-else-if="detailTab==='events'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
         </div>
       </article>
@@ -485,4 +497,5 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
 <style scoped>
 .http-page{display:flex;flex-direction:column;gap:12px;padding:4px 0 0;min-width:0;min-height:0;font-size:11.5px;color:var(--sw-fg-1)}
 .tr-top-strip{display:grid;grid-template-columns:minmax(0,4fr) minmax(250px,1fr);gap:12px;align-items:stretch;min-width:0}.tr-top-strip>.sw-card{margin:0;min-width:0}.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.cf-range-num{flex:1;min-width:0}.cf-range-sep{color:var(--sw-fg-3);flex:0 0 auto}.cf-note{color:var(--sw-fg-3);font-size:10.5px}.cf-note--err{color:var(--sw-err)}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;display:flex;flex-direction:column;max-height:calc(100vh - 220px);overflow:hidden;gap:6px}.rail :deep(.tr-rail){position:static;top:auto;min-height:0;max-height:none;flex:1 1 auto}.rail :deep(.rail-list),.rail :deep(.rail-mini){min-height:0;overflow-y:auto}.rail-pagination{flex:0 0 auto;justify-content:center;border:1px solid var(--sw-line);border-radius:4px;box-sizing:border-box;white-space:nowrap}.page-scatter{padding:6px 10px 8px;display:flex;flex-direction:column;min-height:190px;box-sizing:border-box}.page-scatter-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:2px;flex:0 0 auto}.scatter-legend{margin-left:auto;display:inline-flex;align-items:center;gap:10px;font-size:10.5px;color:var(--sw-fg-3);white-space:nowrap}.scatter-legend .lg{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px;vertical-align:middle}.scatter-legend .ok{background:var(--sw-accent)}.scatter-legend .err{background:var(--sw-err)}.page-scatter :deep(.scatter-wrap){flex:1;min-height:0}.page-scatter :deep(.scatter-svg){flex:1;min-height:140px;height:0}.page-scatter :deep(.scatter-empty){flex:1;min-height:140px}.scatter-reset{flex:0 0 auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.identity-bar{display:flex;align-items:center;gap:8px;min-width:0;padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--sw-line)}.identity-id{max-width:300px;min-width:0;flex:0 1 260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity-bar button{flex:0 0 auto}.identity-notice{min-width:0}.identity-close{margin-left:auto}.identity-details{margin:0;padding:6px 14px 10px;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;font-size:11px;color:var(--sw-fg-2)}.identity-details dd{margin:0;overflow-wrap:anywhere}.identity-details dt{color:var(--sw-fg-3)}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.grow{flex:1}.detail-body .hint{margin:6px 0}@media(max-width:1100px){.tr-top-strip{grid-template-columns:minmax(0,1fr)}.page-scatter{height:190px}}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
+.coverage-detail{padding:6px 0;border-bottom:1px solid var(--sw-line);margin-bottom:8px}.coverage-detail summary,.cohort-card summary{cursor:pointer;color:var(--sw-fg-2)}.cohort-card{padding:10px 12px}.cohort-card[open]>summary{margin-bottom:10px}
 </style>

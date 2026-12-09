@@ -132,3 +132,21 @@ export function instanceSamples(rows:Entry[]){
       median:ordered.length%2?ordered[middle]!:(ordered[middle-1]!+ordered[middle]!)/2,max:ordered[ordered.length-1]!};
   }).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
 }
+
+/** Union confirmed response intervals across paths, excluding other clocks. */
+export function componentCoverage(analysis:CallAnalysis,entry:Entry){
+  const groups=new Map<string,{name:string;count:number;comparable:number;errors:number;intervals:[number,number][]}>();
+  for(const g of analysis.groups)for(const s of g.members){
+    const name=s.component||'Unknown';
+    const item=groups.get(name)??{name,count:0,comparable:0,errors:0,intervals:[]};
+    item.count++;if(s.isError===true)item.errors++;
+    if(validTime(s)&&s.segmentId===entry.span.segmentId&&s.serviceCode===entry.span.serviceCode&&s.serviceInstanceName===entry.span.serviceInstanceName){
+      item.comparable++;
+      const left=Math.max(s.startTime,entry.span.startTime),right=Math.min(s.endTime,entry.span.endTime);
+      if(right>left)item.intervals.push([left,right]);
+    }
+    groups.set(name,item);
+  }
+  return [...groups.values()].map(({intervals,...g})=>({...g,covered:union(intervals)}))
+    .sort((a,b)=>b.covered-a.covered||b.count-a.count||a.name.localeCompare(b.name));
+}
