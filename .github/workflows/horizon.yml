@@ -39,6 +39,11 @@ jobs:
         run: |
           GIT_ALLOW_PROTOCOL=file HORIZON_WORKDIR="$RUNNER_TEMP/horizon-cache-test" bash ui/horizon/build.sh --prepare-only
           rm -rf "$RUNNER_TEMP/horizon-cache-test"
+          GIT_ALLOW_PROTOCOL=file bash ui/horizon/build.sh --prepare-docker
+          grep -Fxq 'COPY --from=horizon_extension / /src/' ui/horizon/target/docker-context/Dockerfile
+          git -C ui/horizon/target/docker-context/source diff --exit-code
+          test ! -e ui/horizon/target/docker-context/source/apps/ui/src/features/http-traces
+          rm -rf ui/horizon/target/docker-context
       - name: Resolve pnpm store
         id: pnpm-store
         working-directory: ui/horizon/target/horizon

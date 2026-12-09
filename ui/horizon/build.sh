@@ -90,9 +90,14 @@ cp -a "$work/source/$dest/." "$work/extension/$dest/"
 # Only restore the disposable local checkout, never a developer workspace.
 git -C "$work/source" restore -- "${targets[@]}"
 rm -rf -- "$work/source/$dest"
-verify_cache "$work/source" || { echo "Unexpected change outside the UI overlay" >&2; exit 1; }
+# Apply at the disposable checkout's actual Git root: git apply from a
+# nested directory of the extension repo can silently skip Dockerfile.
+git -C "$work/source" apply --check "$here/patches/$HORIZON_VERSION.docker.patch"
+git -C "$work/source" apply "$here/patches/$HORIZON_VERSION.docker.patch"
 cp "$work/source/Dockerfile" "$work/Dockerfile"
-(cd "$work" && git apply --check "$here/patches/$HORIZON_VERSION.docker.patch" && git apply "$here/patches/$HORIZON_VERSION.docker.patch")
+git -C "$work/source" restore -- Dockerfile
+verify_cache "$work/source" || { echo "Unexpected change outside the UI overlay" >&2; exit 1; }
+grep -Fxq 'COPY --from=horizon_extension / /src/' "$work/Dockerfile" || { echo "Docker cache patch missing" >&2; exit 1; }
 if [[ "$mode" == --prepare-docker ]]; then
   echo "Prepared Docker contexts: $work"
   exit 0
