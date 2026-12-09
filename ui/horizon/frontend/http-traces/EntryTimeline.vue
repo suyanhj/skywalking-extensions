@@ -6,7 +6,7 @@ import type { NativeSpan } from '@/api/client';
 import TraceWaterfallView from '@/render/widgets/TraceWaterfallView.vue';
 import { buildServiceColors,fmtDateTime,fmtMs } from '@/render/widgets/traceDetailShared';
 import { spanKey,type Entry } from './entry';
-import { forest,maxDuration,timelineRows } from './timeline';
+import { forest,maxDuration,timelineRows,type Node } from './timeline';
 const {t}=useI18n({useScope:'global'});
 const props=defineProps<{spans:NativeSpan[];entry:Entry;matchKeys?:string[]}>();
 const emit=defineEmits<{select:[span:NativeSpan]}>();
@@ -36,11 +36,12 @@ const warningCount=computed(()=>{
   while(pending.length){const n=pending.pop()!;if(n.warning||!valid(n.span))count++;pending.push(...n.children);}
   return count;
 });
-function band(s:NativeSpan){
+function band(s:NativeSpan,window:{start:number;end:number}){
   if(!valid(s))return [];
-  const start=Math.max(range.value.start,s.startTime),end=Math.min(range.value.end,s.endTime);
-  return end<start?[]:[{startOffset:start-range.value.start,duration:end-start}];
+  const start=Math.max(window.start,s.startTime),end=Math.min(window.end,s.endTime);
+  return end<start?[]:[{startOffset:start-window.start,duration:end-start}];
 }
+const responseRange=computed(()=>({start:props.entry.span.startTime,end:props.entry.span.endTime}));
 function mergeBands(bands:{startOffset:number;duration:number}[]){
   const out:typeof bands=[];
   for(const b of bands.sort((a,b)=>a.startOffset-b.startOffset||a.duration-b.duration)){
@@ -50,17 +51,37 @@ function mergeBands(bands:{startOffset:number;duration:number}[]){
   }
   return out;
 }
+const total=(bands:{duration:number}[])=>bands.reduce((sum,b)=>sum+b.duration,0);
+const late=(s:NativeSpan)=>valid(s)&&s.endTime>props.entry.span.endTime;
+function responseNote(members:Node[]){
+  // Show the boundary of a late branch, not the same annotation on every child.
+  const boundary=members.filter(n=>late(n.span)&&(!n.parent||!late(n.parent.span)));
+  if(!boundary.length)return '';
+  return boundary.every(n=>n.span.startTime>=props.entry.span.endTime)?'响应后':'跨响应结束';
+}
 const displayRows=computed(()=>rows.value.map(row=>{
   const n=row.members[0]!,span=n.span;
-  const bands=mergeBands(row.members.flatMap(m=>band(m.span)));
+  const allBands=mergeBands(row.members.flatMap(m=>band(m.span,fullRange.value)));
+  const responseBands=mergeBands(row.members.flatMap(m=>band(m.span,responseRange.value)));
+  const bands=mergeBands(row.members.flatMap(m=>band(m.span,range.value))).flatMap(b=>{
+    const end=b.startOffset+b.duration,cut=responseEnd.value;
+    if(b.startOffset>=cut&&end>cut)return [{...b,outside:true}];
+    if(end>cut)return [{startOffset:b.startOffset,duration:cut-b.startOffset,outside:false},{startOffset:cut,duration:end-cut,outside:true}];
+    return [{...b,outside:false}];
+  });
+  const fullMs=total(allBands),responseMs=total(responseBands);
+  const cumulative=row.members.reduce((sum,m)=>sum+(valid(m.span)?m.span.endTime-m.span.startTime:0),0);
+  const duration=responseOnly.value?responseMs:fullMs;
   return {span,key:row.key,depth:row.depth,startOffset:bands[0]?.startOffset??0,
-    duration:row.group?maxDuration(row):valid(span)?span.endTime-span.startTime:0,
-    bands,invalidTime:!valid(span),
+    duration,bands,invalidTime:!valid(span),
+    responsePercent:props.entry.duration>0?100*responseMs/props.entry.duration:undefined,
+    clipped:responseOnly.value&&fullMs>responseMs,
+    durationHint:(row.group?'组内覆盖 '+fmtMs(fullMs)+' · 累计 '+fmtMs(cumulative)+' · 最慢 '+fmtMs(maxDuration(row)):'完整 Span '+fmtMs(fullMs))+' · HTTP 区间覆盖 '+fmtMs(responseMs)+'（按记录时间，非阻塞耗时）',
     group:row.group?{label:row.label??span.component,count:row.members.length,expanded:expanded.value.has(row.key)}:undefined,
     expandedGroup:row.expandedGroup,branch:row.branch,
     selected:!row.group&&spanKey(span)===props.entry.key,
     matched:!row.group&&matched.value.has(spanKey(span)),
-    warning:n.warning,after:row.members.some(m=>valid(m.span)&&m.span.endTime>props.entry.span.endTime)};
+    warning:n.warning,responseNote:responseNote(row.members)};
 }));
 function toggle(key:string){
   const next=new Set(expanded.value);if(next.has(key))next.delete(key);else next.add(key);expanded.value=next;
@@ -85,7 +106,8 @@ function toggleBranch(key:string){
       <label title="折叠重复组件及正常 SQL 子树；关闭后展开全部调用"><input v-model="fold" type="checkbox" data-testid="fold-components" /> 按组件折叠</label>
       <label v-if="fold" title="汇总连续同级、同线程池的线程分支"><input v-model="foldThreads" type="checkbox" data-testid="fold-threads" /> 线程分支折叠</label>
       <label title="仅显示与 HTTP 入口时间区间重叠的调用及必要父节点"><input v-model="responseOnly" type="checkbox" data-testid="response-only" /> 仅响应区间</label>
-      <span v-if="afterCount" class="hint" :title="'HTTP 响应结束：'+fmtDateTime(entry.span.endTime)">超出响应 {{afterCount}} 个 Span</span>
+      <span v-if="afterCount" class="hint" :title="'按记录时间，结束晚于 HTTP 入口的 Span（含正常异步调用）：'+fmtDateTime(entry.span.endTime)">响应结束后仍有 {{afterCount}} 个 Span</span>
+      <span class="hint" title="区间覆盖比例以 HTTP Entry 耗时为分母；并行区间去重，不代表阻塞或关键路径">耗时 · HTTP 区间占比</span>
       <span v-if="warningCount" class="hint">不确定引用/时间 {{warningCount}} 个</span>
     </div>
     <TraceWaterfallView :spans="spans" :display-rows="displayRows" :display-duration="width" :response-end-offset="responseEnd" @toggle-group="toggle" @toggle-branch="toggleBranch" @select-span="emit('select',$event)" />

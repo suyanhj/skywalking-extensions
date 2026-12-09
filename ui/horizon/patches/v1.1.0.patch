@@ -54,7 +54,7 @@ diff --git a/apps/ui/src/shell/SidebarLayerChildren.vue b/apps/ui/src/shell/Side
 diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/render/widgets/TraceWaterfallView.vue
 --- a/apps/ui/src/render/widgets/TraceWaterfallView.vue
 +++ b/apps/ui/src/render/widgets/TraceWaterfallView.vue
-@@ -33,19 +33,30 @@
+@@ -33,19 +33,33 @@
  
  const { t } = useI18n({ useScope: 'global' });
  
@@ -69,14 +69,17 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
    startOffset: number;
    duration: number;
 +  key?: string;
-+  bands?: { startOffset: number; duration: number }[];
++  bands?: { startOffset: number; duration: number; outside?: boolean }[];
 +  group?: { label: string; count: number; expanded: boolean };
 +  expandedGroup?: { key: string; label: string; count: number };
 +  branch?: { collapsed: boolean; count: number; errors: number; uncertain: boolean };
 +  selected?: boolean;
 +  matched?: boolean;
 +  warning?: string;
-+  after?: boolean;
++  responseNote?: string;
++  responsePercent?: number;
++  clipped?: boolean;
++  durationHint?: string;
 +  invalidTime?: boolean;
  }
  const serviceColors = computed(() => buildServiceColors(props.spans));
@@ -87,7 +90,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
    const spans = props.spans;
    if (spans.length === 0) return [];
    const minStart = Math.min(...spans.map((s) => s.startTime));
-@@ -93,10 +104,15 @@
+@@ -93,10 +107,15 @@
    return out;
  });
  const nativeWaterfallDuration = computed(() => {
@@ -103,7 +106,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
  </script>
  
  <template>
-@@ -104,10 +120,10 @@
+@@ -104,10 +123,10 @@
    <div v-else class="tr-default-list">
      <div
        v-for="row in nativeWaterfall"
@@ -117,18 +120,19 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
      >
        <span class="svc-stripe" :style="{ background: serviceColor(row.span.serviceCode) }" />
        <span
-@@ -172,14 +188,18 @@
+@@ -172,14 +191,19 @@
             spacer that shifts the text right. -->
        <div class="tr-name-band">
          <span
 +          v-for="(band, index) in (row.bands ?? [row])"
 +          :key="'band-'+index"
            class="tr-name-band-bg"
++          :class="{ 'http-after-band': 'outside' in band && band.outside }"
            :style="{
 -            left: nativeWaterfallDuration > 0 ? (row.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
 -            width: nativeWaterfallDuration > 0 ? Math.max(0.8, row.duration / nativeWaterfallDuration * 100) + '%' : '0%',
 +            left: nativeWaterfallDuration > 0 ? (band.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
-+            width: nativeWaterfallDuration > 0 ? (row.bands ? Math.min(Math.max(0.8, band.duration / nativeWaterfallDuration * 100), Math.max(0, 100-band.startOffset/nativeWaterfallDuration*100)) : Math.max(0.8, band.duration / nativeWaterfallDuration * 100)) + '%' : '0%',
++            width: nativeWaterfallDuration > 0 ? (row.bands ? Math.min(band.duration / nativeWaterfallDuration * 100, Math.max(0, 100-band.startOffset/nativeWaterfallDuration*100)) : Math.max(0.8, band.duration / nativeWaterfallDuration * 100)) + '%' : '0%',
              background: serviceColor(row.span.serviceCode),
              outlineColor: row.span.isError ? 'var(--sw-err)' : 'transparent',
            }"
@@ -138,7 +142,7 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
          <span
            v-for="g in row.depth"
            :key="g"
-@@ -187,25 +207,45 @@
+@@ -187,25 +211,48 @@
            :style="{ left: (g - 1) * 22 + 10 + 'px' }"
          />
          <span class="tr-name-indent" :style="{ width: row.depth * 22 + 'px' }" />
@@ -184,14 +188,17 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
          </span>
 +        <span v-if="row.matched" class="http-row-note">命中</span>
 +        <span v-if="row.warning" class="http-row-note" :title="row.warning">引用不确定</span>
-+        <span v-if="row.after" class="http-row-note" title="该 Span 记录的结束时间晚于所选 HTTP 入口结束时间；不代表 HTTP 响应被阻塞">超出响应</span>
++        <span v-if="row.responseNote" class="http-response-note" title="按 Span 记录时间判断，正常异步任务也可能跨响应结束；跨实例时钟未校准，不代表阻塞">{{row.responseNote}}</span>
        </div>
 -      <span class="tr-row-dur mono">{{ fmtMs(row.duration) }}</span>
-+      <span class="tr-row-dur mono" :title="row.group ? '组内最慢单次耗时' : undefined">{{ row.group ? 'max ' : '' }}{{ fmtMs(row.invalidTime ? null : row.duration) }}</span>
++      <span class="tr-row-dur mono" :class="{'http-duration':displayRows !== undefined}" :title="row.durationHint">
++        <span>{{ fmtMs(row.invalidTime ? null : row.duration) }}<span v-if="row.clipped" class="http-clipped" title="仅显示响应区间内耗时，完整耗时见悬停详情"> ↗</span></span>
++        <span v-if="row.responsePercent !== undefined && !row.invalidTime" class="http-percent">{{row.responsePercent < 1 && row.responsePercent > 0 ? '<1' : Math.round(row.responsePercent)}}%</span>
++      </span>
      </div>
    </div>
  </template>
-@@ -356,4 +396,17 @@
+@@ -356,4 +403,22 @@
  }
  .status-flag.flag-ok { background: rgba(34, 197, 94, 0.14); color: var(--sw-ok); }
  .status-flag.flag-err { background: rgba(239, 68, 68, 0.18); color: var(--sw-err); }
@@ -208,4 +215,9 @@ diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/ren
 +.tr-default-row.http-match { outline: 1px solid var(--sw-accent); outline-offset: -1px; }
 +.http-response-line { position: absolute; inset-block: 0; border-left: 1px dashed var(--sw-warn); pointer-events: none; }
 +.http-row-note { position: relative; color: var(--sw-warn); flex: 0 0 auto; font-size: 10px; white-space: nowrap; }
++.http-layout .tr-name-band-bg.http-after-band { opacity: .12; outline: 1px dashed var(--sw-fg-3); }
++.http-response-note { position: relative; flex: 0 0 auto; color: var(--sw-fg-3); font-size: 10px; white-space: nowrap; }
++.http-duration { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 118px; }
++.http-percent { flex: 0 0 34px; color: var(--sw-fg-3); font-weight: 500; }
++.http-clipped { color: var(--sw-fg-3); }
  </style>

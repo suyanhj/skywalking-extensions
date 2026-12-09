@@ -131,7 +131,7 @@ it('reserves a single fixed control slot per row and puts expanded count after t
   expect(rows[2]!.find('.http-group-count').exists()).toBe(false);
   expect(rows.slice(1,5).map(row=>row.get('.tr-name-indent').attributes('style'))).toEqual(Array(4).fill('width: 22px;'));
   expect(rows[5]!.get('.tr-name-indent').attributes('style')).toBe('width: 44px;');
-  expect(rows[5]!.text()).toContain('超出响应');
+  expect(rows[5]!.text()).toContain('跨响应结束');
   w.unmount();
 });
 
@@ -144,7 +144,7 @@ it('defaults healthy SQL units to closed, opens manually and disables all foldin
   const sqlRow=()=>w.findAll('.tr-default-row').find(r=>r.text().includes(sql.endpointName))!;
   expect(w.findAll('.tr-default-row')).toHaveLength(3);
   expect(sqlRow().get('.tr-branch-toggle').attributes('aria-expanded')).toBe('false');
-  expect(w.text()).not.toContain('超出响应');
+  expect(w.text()).not.toContain('响应结束后仍有');
   await sqlRow().get('.tr-branch-toggle').trigger('click');
   expect(w.findAll('.tr-default-row')).toHaveLength(4);
   await sqlRow().get('.tr-branch-toggle').trigger('click');
@@ -156,5 +156,30 @@ it('defaults healthy SQL units to closed, opens manually and disables all foldin
   expect(w.findAll('.tr-default-row')).toHaveLength(3);
   await w.setProps({matchKeys:[JSON.stringify([db.traceId,db.segmentId,db.spanId])]});
   expect(w.findAll('.tr-default-row')).toHaveLength(4);
+  w.unmount();
+});
+
+it('uses response coverage for group totals, clips late duration and avoids repeated late-branch labels',async()=>{
+  const entrySpan={...root,endTime:1200};
+  const late:NativeSpan={...redis(4,'get',1100,301100),component:'JdkThreading',type:'Local',endpointName:'SwRunnableWrapper/OkHttp TaskRunner'};
+  const after:NativeSpan={...redis(5,'get',1250,1260),parentSpanId:4};
+  const spans=[entrySpan,redis(1,'get',1010,1070),redis(2,'set',1050,1110),late,after];
+  const entry=entries([entrySpan],{service:'app',startMs:0,endMs:2000})[0]!;
+  const w=mount(EntryTimeline,{props:{spans,entry}});
+  const task=()=>w.findAll('.tr-default-row').find(r=>r.text().includes(late.endpointName))!;
+  const group=()=>w.get('.http-group');
+  expect(group().get('.http-percent').text()).toBe('50%');
+  expect(group().get('.http-duration').text()).toContain('100');
+  expect(group().get('.http-duration').attributes('title')).toContain('累计');
+  expect(task().find('.http-after-band').exists()).toBe(true);
+  expect(task().get('.http-percent').text()).toBe('50%');
+  expect(w.findAll('.http-response-note')).toHaveLength(1);
+  await w.get('[data-testid="response-only"]').setValue(true);
+  expect(task().get('.http-duration').text()).toContain('100');
+  expect(task().find('.http-clipped').exists()).toBe(true);
+  expect(task().find('.http-after-band').exists()).toBe(false);
+  expect(w.findAll('.tr-default-row')).toHaveLength(3);
+  expect(task().get('.http-duration').attributes('title')).toContain('完整 Span');
+  expect(task().get('.http-percent').text()).toBe('50%');
   w.unmount();
 });
