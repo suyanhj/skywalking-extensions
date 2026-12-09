@@ -79,7 +79,7 @@ fi
 mkdir -p "$work/extension"
 git clone --quiet --local "$cache" "$work/source"
 bash "$here/install.sh" "$work/source"
-targets=(apps/ui/src/shell/router/index.ts apps/ui/src/shell/SidebarLayerChildren.vue)
+targets=("${HORIZON_UI_TARGETS[@]}")
 dest=apps/ui/src/features/http-traces
 for path in "${targets[@]}"; do
   mkdir -p "$work/extension/$(dirname "$path")"

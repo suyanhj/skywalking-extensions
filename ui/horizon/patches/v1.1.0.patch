@@ -51,3 +51,135 @@ diff --git a/apps/ui/src/shell/SidebarLayerChildren.vue b/apps/ui/src/shell/Side
      .map((r) => ({
      ...r,
      to: layerPath(entryOf(L.value), r.path),
+diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/render/widgets/TraceWaterfallView.vue
+--- a/apps/ui/src/render/widgets/TraceWaterfallView.vue
++++ b/apps/ui/src/render/widgets/TraceWaterfallView.vue
+@@ -33,19 +33,28 @@
+ 
+ const { t } = useI18n({ useScope: 'global' });
+ 
+-const props = defineProps<{ spans: NativeSpan[] }>();
+-const emit = defineEmits<{ (e: 'select-span', span: NativeSpan): void }>();
++const props = defineProps<{ spans: NativeSpan[]; displayRows?: WaterfallRow[]; displayDuration?: number; responseEndOffset?: number }>();
++const emit = defineEmits<{ (e: 'select-span', span: NativeSpan): void; (e: 'toggle-group', key: string): void }>();
+ 
+ interface WaterfallRow {
+   span: NativeSpan;
+   depth: number;
+   startOffset: number;
+   duration: number;
++  key?: string;
++  bands?: { startOffset: number; duration: number }[];
++  group?: { label: string; count: number; expanded: boolean };
++  selected?: boolean;
++  matched?: boolean;
++  warning?: string;
++  after?: boolean;
++  invalidTime?: boolean;
+ }
+ const serviceColors = computed(() => buildServiceColors(props.spans));
+ function serviceColor(c: string): string { return serviceColorFrom(serviceColors.value, c); }
+ 
+ const nativeWaterfall = computed<WaterfallRow[]>(() => {
++  if (props.displayRows) return props.displayRows;
+   const spans = props.spans;
+   if (spans.length === 0) return [];
+   const minStart = Math.min(...spans.map((s) => s.startTime));
+@@ -93,10 +102,15 @@
+   return out;
+ });
+ const nativeWaterfallDuration = computed(() => {
++  if (props.displayDuration !== undefined) return props.displayDuration;
+   const rows = nativeWaterfall.value;
+   if (rows.length === 0) return 0;
+   return Math.max(...rows.map((r) => r.startOffset + r.duration));
+ });
++function pickRow(row: WaterfallRow) {
++  if (row.group && row.key) emit('toggle-group', row.key);
++  else emit('select-span', row.span);
++}
+ </script>
+ 
+ <template>
+@@ -104,10 +118,10 @@
+   <div v-else class="tr-default-list">
+     <div
+       v-for="row in nativeWaterfall"
+-      :key="`${row.span.segmentId}/${row.span.spanId}`"
++      :key="row.key ?? `${row.span.segmentId}/${row.span.spanId}`"
+       class="tr-default-row"
+-      :class="{ err: row.span.isError }"
+-      @click="emit('select-span', row.span)"
++      :class="{ err: row.span.isError, 'http-group': row.group, 'http-selected': row.selected, 'http-match': row.matched }"
++      @click="pickRow(row)"
+     >
+       <span class="svc-stripe" :style="{ background: serviceColor(row.span.serviceCode) }" />
+       <span
+@@ -172,14 +186,18 @@
+            spacer that shifts the text right. -->
+       <div class="tr-name-band">
+         <span
++          v-for="(band, index) in (row.bands ?? [row])"
++          :key="'band-'+index"
+           class="tr-name-band-bg"
+           :style="{
+-            left: nativeWaterfallDuration > 0 ? (row.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
+-            width: nativeWaterfallDuration > 0 ? Math.max(0.8, row.duration / nativeWaterfallDuration * 100) + '%' : '0%',
++            left: nativeWaterfallDuration > 0 ? (band.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
++            width: nativeWaterfallDuration > 0 ? Math.min(Math.max(0.8, band.duration / nativeWaterfallDuration * 100), Math.max(0, 100-band.startOffset/nativeWaterfallDuration*100)) + '%' : '0%',
+             background: serviceColor(row.span.serviceCode),
+             outlineColor: row.span.isError ? 'var(--sw-err)' : 'transparent',
+           }"
+         />
++        <span v-if="responseEndOffset !== undefined && nativeWaterfallDuration > 0" class="http-response-line"
++          :style="{left: Math.min(100,Math.max(0,responseEndOffset/nativeWaterfallDuration*100))+'%'}" title="HTTP 响应结束" />
+         <span
+           v-for="g in row.depth"
+           :key="g"
+@@ -187,25 +205,31 @@
+           :style="{ left: (g - 1) * 22 + 10 + 'px' }"
+         />
+         <span class="tr-name-indent" :style="{ width: row.depth * 22 + 'px' }" />
++        <button v-if="row.group" type="button" class="tr-name mono tr-group-toggle" :aria-expanded="row.group.expanded"
++          :title="row.group.label+' ×'+row.group.count" @click.stop="pickRow(row)">{{ row.group.expanded ? '▾' : '▸' }} {{row.group.label}} ×{{row.group.count}}</button>
+         <span
++          v-else
+           class="tr-name mono"
+           :title="row.span.endpointName || row.span.component || row.span.peer || '—'"
+         >{{ row.span.endpointName || row.span.component || row.span.peer || '—' }}</span>
+         <span
+-          v-if="row.span.peer"
++          v-if="!row.group && row.span.peer"
+           class="tr-peer mono"
+           :title="t('peer · {peer}', { peer: row.span.peer })"
+         >→ {{ row.span.peer }}</span>
+         <span
+-          v-if="row.span.attachedEvents && row.span.attachedEvents.length > 0"
++          v-if="!row.group && row.span.attachedEvents && row.span.attachedEvents.length > 0"
+           class="evt-badge"
+           :title="t('{n} attached events', { n: row.span.attachedEvents.length })"
+         >
+           <span class="evt-flag">⚑</span>
+           <span class="evt-count">{{ row.span.attachedEvents.length }}</span>
+         </span>
++        <span v-if="row.matched" class="http-row-note">命中</span>
++        <span v-if="row.warning" class="http-row-note" :title="row.warning">引用不确定</span>
++        <span v-if="row.after" class="http-row-note">响应后</span>
+       </div>
+-      <span class="tr-row-dur mono">{{ fmtMs(row.duration) }}</span>
++      <span class="tr-row-dur mono" :title="row.group ? '组内最慢单次耗时' : undefined">{{ row.group ? 'max ' : '' }}{{ fmtMs(row.invalidTime ? null : row.duration) }}</span>
+     </div>
+   </div>
+ </template>
+@@ -356,4 +380,11 @@
+ }
+ .status-flag.flag-ok { background: rgba(34, 197, 94, 0.14); color: var(--sw-ok); }
+ .status-flag.flag-err { background: rgba(239, 68, 68, 0.18); color: var(--sw-err); }
++.tr-group-toggle { border: 0; background: transparent; cursor: pointer; padding: 0 4px; font: inherit; font-size: 12px; font-weight: 500; text-align: left; }
++.tr-group-toggle:focus-visible { outline: 1px solid var(--sw-accent); }
++.tr-default-row.http-group { background: var(--sw-bg-2); }
++.tr-default-row.http-selected { box-shadow: inset 3px 0 0 var(--sw-accent); }
++.tr-default-row.http-match { outline: 1px solid var(--sw-accent); outline-offset: -1px; }
++.http-response-line { position: absolute; inset-block: 0; border-left: 1px dashed var(--sw-warn); pointer-events: none; }
++.http-row-note { position: relative; color: var(--sw-warn); flex: 0 0 auto; font-size: 10px; white-space: nowrap; }
+ </style>

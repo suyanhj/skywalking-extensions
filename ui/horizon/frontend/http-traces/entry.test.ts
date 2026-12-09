@@ -46,7 +46,7 @@ describe('HTTP entry analysis', () => {
 });
 
 describe('response timeline',()=>{
-  it('folds adjacent siblings but preserves errors and the complete response-after branch',()=>{
+  it('folds component siblings but preserves errors and the complete response-after branch',()=>{
     const a=span();
     const first=span({spanId:1,parentSpanId:0,type:'Exit',endpointName:'SQL',startTime:10,endTime:20});
     const second=span({spanId:2,parentSpanId:0,type:'Exit',endpointName:'SQL',startTime:30,endTime:60});
@@ -72,5 +72,34 @@ describe('response timeline',()=>{
     const rows=timelineRows(forest([a,missing,cycle]),entry,true,true,new Set());
     expect(rows).toHaveLength(3);
     expect(rows.filter(r=>r.members[0]!.warning)).toHaveLength(2);
+  });
+});
+
+describe('component grouping',()=>{
+  it('folds distinct, non-adjacent operations and single calls, without mixing different parents',()=>{
+    const root=span();
+    const redis=(id:number,op:string,start:number,extra:Partial<NativeSpan>={})=>span({spanId:id,parentSpanId:0,component:'Jedis',type:'Exit',endpointName:'Jedis/'+op,startTime:start,endTime:start+10,...extra});
+    const a=redis(1,'get',10),b=redis(3,'set',30),c=redis(5,'del',50,{parentSpanId:4});
+    const sql=span({spanId:2,parentSpanId:0,component:'Mysql',type:'Exit',endpointName:'SQL',startTime:20,endTime:25});
+    const branch=span({spanId:4,parentSpanId:0,component:'Unknown',type:'Local',startTime:40,endTime:90});
+    const bad=redis(6,'get',60,{isError:true});
+    const data=[root,a,sql,b,branch,c,bad],entry=entries([root],scope)[0]!,tree=forest(data);
+    const rows=timelineRows(tree,entry,true,true,new Set());
+    const groups=rows.filter(r=>r.group);
+    expect(groups.find(r=>r.members.length===2)?.members.map(n=>n.span.spanId)).toEqual([1,3]);
+    expect(groups.filter(r=>r.members.length===1).map(r=>r.members[0]!.span.spanId)).toEqual([2,5]);
+    expect(rows.some(r=>!r.group&&r.members[0]!.span.spanId===6)).toBe(true);
+    const group=groups.find(r=>r.members.length===2)!;
+    expect(timelineRows(tree,entry,true,true,new Set([group.key])).filter(r=>r.key.endsWith('/member')).map(r=>r.members[0]!.span.spanId)).toEqual([1,3]);
+    expect(timelineRows(tree,entry,true,false,new Set()).filter(r=>!r.group)).toHaveLength(data.length);
+  });
+  it('keeps selected entry ancestors and matched descendant paths visible',()=>{
+    const upstream=span({spanId:0,component:'Spring',type:'Local'});
+    const entrySpan=span({spanId:1,parentSpanId:0});
+    const parent=span({spanId:2,parentSpanId:1,component:'Mybatis',type:'Local'});
+    const match=span({spanId:3,parentSpanId:2,component:'Jedis',type:'Exit'});
+    const entry=entries([entrySpan],scope)[0]!;
+    const rows=timelineRows(forest([upstream,entrySpan,parent,match]),entry,true,true,new Set(),new Set([JSON.stringify(['t','s',3])]));
+    expect(rows.filter(r=>!r.group).map(r=>r.members[0]!.span.spanId)).toEqual([0,1,2,3]);
   });
 });

@@ -1,77 +1,82 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed,ref,watch } from 'vue';
+import { useI18n } from 'vue-i18n';
 import type { NativeSpan } from '@/api/client';
-import { spanKey, type Entry } from './entry';
-import { forest, maxDuration, timelineRows } from './timeline';
+import TraceWaterfallView from '@/render/widgets/TraceWaterfallView.vue';
+import { buildServiceColors,fmtDateTime,fmtMs } from '@/render/widgets/traceDetailShared';
+import { spanKey,type Entry } from './entry';
+import { forest,maxDuration,timelineRows } from './timeline';
+const {t}=useI18n({useScope:'global'});
 const props=defineProps<{spans:NativeSpan[];entry:Entry;matchKeys?:string[]}>();
-const matched=computed(()=>new Set(props.matchKeys??[]));
 const emit=defineEmits<{select:[span:NativeSpan]}>();
-const full=ref(false);
-const fold=ref(true);
+// One official waterfall. Full trace by default; response scope is only
+// a filter of that same view, not a second trace renderer.
+const responseOnly=ref(false),fold=ref(true);
 const expanded=ref(new Set<string>());
-watch(()=>props.entry.key,()=>{full.value=false;expanded.value=new Set();});
+watch(()=>props.entry.key,()=>{responseOnly.value=false;expanded.value=new Set();});
+watch([responseOnly,fold],()=>{expanded.value=new Set();});
+const matched=computed(()=>new Set(props.matchKeys??[]));
 const roots=computed(()=>forest(props.spans));
-const rows=computed(()=>timelineRows(roots.value,props.entry,full.value,fold.value,expanded.value));
-const range=computed(()=>{
+const rows=computed(()=>timelineRows(roots.value,props.entry,!responseOnly.value,fold.value,expanded.value,matched.value));
+const colors=computed(()=>buildServiceColors(props.spans));
+const valid=(s:NativeSpan)=>Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime;
+const fullRange=computed(()=>{
   let start=props.entry.span.startTime,end=props.entry.span.endTime;
-  if(full.value)for(const s of props.spans){
-    if(Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime){
-      start=Math.min(start,s.startTime);end=Math.max(end,s.endTime);
-    }
-  }
-  return {start,end,width:Math.max(1,end-start)};
+  for(const s of props.spans)if(valid(s)){start=Math.min(start,s.startTime);end=Math.max(end,s.endTime);}
+  return {start,end};
 });
-const responseEnd=computed(()=>100*(props.entry.span.endTime-range.value.start)/range.value.width);
-const percent=(value:number)=>Math.max(0,Math.min(100,100*(value-range.value.start)/range.value.width));
-function bar(s:NativeSpan){
-  if(!Number.isFinite(s.startTime)||!Number.isFinite(s.endTime)||s.endTime<s.startTime)return null;
-  const left=percent(s.startTime),right=percent(s.endTime);
-  return {left:left+'%',width:Math.max(0,right-left)+'%'};
+const range=computed(()=>responseOnly.value?{start:props.entry.span.startTime,end:props.entry.span.endTime}:fullRange.value);
+const width=computed(()=>Math.max(1,range.value.end-range.value.start));
+const responseEnd=computed(()=>props.entry.span.endTime-range.value.start);
+const afterCount=computed(()=>props.spans.filter(s=>valid(s)&&s.endTime>props.entry.span.endTime).length);
+const warningCount=computed(()=>{
+  let count=0;const pending=[...roots.value];
+  while(pending.length){const n=pending.pop()!;if(n.warning||!valid(n.span))count++;pending.push(...n.children);}
+  return count;
+});
+function band(s:NativeSpan){
+  if(!valid(s))return [];
+  const start=Math.max(range.value.start,s.startTime),end=Math.min(range.value.end,s.endTime);
+  return end<start?[]:[{startOffset:start-range.value.start,duration:end-start}];
 }
+const displayRows=computed(()=>rows.value.map(row=>{
+  const n=row.members[0]!,span=n.span;
+  const bands=row.members.flatMap(m=>band(m.span));
+  return {span,key:row.key,depth:row.depth,startOffset:bands[0]?.startOffset??0,
+    duration:row.group?maxDuration(row):valid(span)?span.endTime-span.startTime:0,
+    bands,invalidTime:!valid(span),
+    group:row.group?{label:span.component,count:row.members.length,expanded:expanded.value.has(row.key)}:undefined,
+    selected:!row.group&&spanKey(span)===props.entry.key,
+    matched:!row.group&&matched.value.has(spanKey(span)),
+    warning:n.warning,after:row.members.some(m=>valid(m.span)&&m.span.endTime>props.entry.span.endTime)};
+}));
 function toggle(key:string){
-  const next=new Set(expanded.value);
-  if(next.has(key))next.delete(key);else next.add(key);
-  expanded.value=next;
+  const next=new Set(expanded.value);if(next.has(key))next.delete(key);else next.add(key);expanded.value=next;
 }
-const clock=(ms:number)=>Number.isFinite(ms)?new Date(ms).toLocaleString():'—';
+// Turning grouping off restores every raw row, including nested groups.
 </script>
 <template>
-  <section class="timeline">
-    <div class="toolbar">
-      <button type="button" class="sw-btn" :disabled="!full" @click="full=false">响应区间</button>
-      <button type="button" class="sw-btn" :disabled="full" @click="full=true">完整链路</button>
-      <label><input v-model="fold" type="checkbox" /> 折叠重复调用</label>
-      <span>响应结束线：{{clock(entry.span.endTime)}}</span>
+  <section class="entry-waterfall">
+    <div class="tr-kpis">
+      <div><div class="kpi-label">{{t('started')}}</div><div class="kpi-val">{{fmtDateTime(entry.span.startTime)}}</div></div>
+      <div><div class="kpi-label">HTTP 响应</div><div class="kpi-val">{{fmtMs(entry.duration)}}</div></div>
+      <div><div class="kpi-label">Trace {{t('duration')}}</div><div class="kpi-val">{{fmtMs(fullRange.end-fullRange.start)}}</div></div>
+      <div><div class="kpi-label">{{t('spans')}}</div><div class="kpi-val">{{spans.length}}</div></div>
+      <div><div class="kpi-label">{{t('services')}}</div><div class="kpi-val">{{colors.size}}</div></div>
     </div>
-    <p class="hint">时间重叠不代表请求等待该调用。跨 Segment 时间基准未验证；完整链路保留缺失引用和响应后的任务。</p>
-    <p v-if="!rows.length" role="status">未能唯一定位入口，请切换完整链路。</p>
-    <div class="timeline-scroll">
-      <div class="axis"><span>{{clock(range.start)}}</span><span>{{clock(range.end)}}</span></div>
-      <div v-for="row in rows" :key="row.key" class="timeline-row" :class="{picked:spanKey(row.members[0]!.span)===entry.key,matched:row.members.some(n=>matched.has(spanKey(n.span)))}">
-        <div class="operation" :style="{paddingLeft:Math.min(row.depth,16)*12+'px'}">
-          <button v-if="row.group" type="button" class="operation-button" @click="toggle(row.key)" :aria-expanded="expanded.has(row.key)">
-            {{expanded.has(row.key)?'▾':'▸'}} {{row.members[0]!.span.endpointName}} ×{{row.members.length}}
-          </button>
-          <button v-else type="button" class="operation-button" @click="emit('select',row.members[0]!.span)">
-            {{row.members[0]!.span.endpointName||'—'}}
-          </button>
-          <small>{{row.members[0]!.span.serviceCode}} · {{row.members[0]!.span.component}}
-            <span v-if="row.members[0]!.span.isError"> · Error</span>
-            <span v-if="row.members.some(n=>matched.has(spanKey(n.span)))"> · 命中筛选</span>
-            <span v-if="row.members[0]!.warning"> · {{row.members[0]!.warning}}</span>
-          </small>
-        </div>
-        <div class="track">
-          <i class="end-line" :style="{left:responseEnd+'%'}" />
-          <i v-if="!row.group&&bar(row.members[0]!.span)" class="bar" :class="{err:row.members[0]!.span.isError}" :style="bar(row.members[0]!.span)??{}" />
-          <span v-if="!row.group&&row.members[0]!.span.endTime>entry.span.endTime" class="after">响应后</span>
-        </div>
-        <span class="elapsed">{{row.group?'最慢 ':''}}{{maxDuration(row)}} ms</span>
-      </div>
+    <div class="tr-svc-legend">
+      <span v-for="[code,color] in colors" :key="code" class="svc-chip"><span class="svc-swatch" :style="{background:color}"/><span class="mono">{{code}}</span></span>
     </div>
+    <div class="waterfall-tools">
+      <label><input v-model="fold" type="checkbox" data-testid="fold-components" /> 按组件折叠</label>
+      <label><input v-model="responseOnly" type="checkbox" data-testid="response-only" /> 仅响应区间</label>
+      <span class="hint">响应结束 {{fmtDateTime(entry.span.endTime)}} · 超出响应结束 {{afterCount}} 个 Span</span>
+      <span v-if="warningCount" class="hint">不确定引用/时间 {{warningCount}} 个</span>
+    </div>
+    <TraceWaterfallView :spans="spans" :display-rows="displayRows" :display-duration="width" :response-end-offset="responseEnd" @toggle-group="toggle" @select-span="emit('select',$event)" />
   </section>
 </template>
 <style scoped>
-.timeline{display:grid;gap:8px}.toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.hint{color:var(--sw-fg-2)}.timeline-scroll{overflow:auto}.axis{display:flex;justify-content:space-between;color:var(--sw-fg-2);min-width:680px}.timeline-row{display:grid;grid-template-columns:minmax(240px,2fr) minmax(320px,3fr) 100px;gap:8px;align-items:center;min-height:38px;border-bottom:1px solid var(--sw-line-2);min-width:680px}.picked{background:var(--sw-bg-2)}.matched{outline:1px solid var(--sw-accent);outline-offset:-1px}.operation{min-width:0;display:grid}.operation-button{background:none;border:0;color:var(--sw-accent);text-align:left;cursor:pointer;overflow-wrap:anywhere}.operation small{color:var(--sw-fg-2);overflow-wrap:anywhere}.track{position:relative;min-height:26px;background:var(--sw-bg-1)}.bar{position:absolute;top:8px;height:10px;border-radius:2px;background:var(--sw-accent);min-width:1px}.bar.err{background:var(--sw-err)}.end-line{position:absolute;inset-block:0;border-left:2px dashed var(--sw-warn);z-index:1}.after{position:absolute;right:2px;top:0;font-size:10px;color:var(--sw-warn)}.elapsed{text-align:right;font-variant-numeric:tabular-nums}
+.entry-waterfall{min-width:0}.tr-kpis{display:flex;gap:28px;padding:8px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.kpi-label{font-size:9.5px;text-transform:uppercase;letter-spacing:.06em;color:var(--sw-fg-3)}.kpi-val{font-family:var(--sw-mono);font-size:14px;color:var(--sw-fg-0);font-weight:700}.tr-svc-legend{display:flex;gap:6px;flex-wrap:wrap;padding:6px 14px;border-bottom:1px solid var(--sw-line)}.svc-chip{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;color:var(--sw-fg-1);border:1px solid var(--sw-line-2);border-radius:10px;padding:2px 7px;background:var(--sw-bg-2)}.svc-swatch{width:8px;height:8px;border-radius:2px}.mono{font-family:var(--sw-mono)}.waterfall-tools{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:7px 14px;border-bottom:1px solid var(--sw-line);font-size:11px;color:var(--sw-fg-2)}.waterfall-tools label{display:inline-flex;align-items:center;gap:5px;cursor:pointer}.hint{font-size:10.5px;color:var(--sw-fg-3)}
 </style>

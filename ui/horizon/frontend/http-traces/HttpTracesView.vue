@@ -15,7 +15,6 @@ import { httpTraceMenuRows } from './navigation';
 import TraceListPanel from '@/render/widgets/TraceListPanel.vue';
 import { useI18n } from 'vue-i18n';
 const TraceDistribution=defineAsyncComponent(()=>import('@/render/widgets/TraceDistribution.vue'));
-const NativeTraceWaterfall=defineAsyncComponent(()=>import('@/layer/traces/NativeTraceWaterfall.vue'));
 const SpanDetailModal=defineAsyncComponent(()=>import('@/render/widgets/SpanDetailModal.vue'));
 const EntryTimeline=defineAsyncComponent(()=>import('./EntryTimeline.vue'));
 const EntryMetrics=defineAsyncComponent(()=>import('./EntryMetrics.vue'));
@@ -48,9 +47,9 @@ const rosterKey=computed(()=>supported.value?layer.value:'');
 const {services,isLoading:rosterLoading,error:rosterError}=useLayerServices(rosterKey,{rideTicker:false});
 const serviceReady=computed(()=>supported.value&&services.value.some(s=>s.id===serviceId.value&&!!s.name));
 const advanced=ref(false),railOpen=ref(true);
-type DetailTab='timeline'|'scatter'|'analysis'|'metrics'|'instances'|'events'|'raw';
+type DetailTab='timeline'|'scatter'|'analysis'|'metrics'|'instances'|'events';
 const detailTab=ref<DetailTab>('timeline');
-const allTabs:{key:DetailTab;label:string}[]=[{key:'timeline',label:'响应时间线'},{key:'scatter',label:'同接口分布'},{key:'analysis',label:'调用分析'},{key:'metrics',label:'指标'},{key:'instances',label:'实例对比'},{key:'events',label:'事件'},{key:'raw',label:'完整 Trace'}];
+const allTabs:{key:DetailTab;label:string}[]=[{key:'timeline',label:'Trace'},{key:'scatter',label:'同接口分布'},{key:'analysis',label:'调用分析'},{key:'metrics',label:'指标'},{key:'instances',label:'实例对比'},{key:'events',label:'事件'}];
 const minutes=ref(15);
 const candidateOrder=ref<'BY_START_TIME'|'BY_DURATION'>('BY_START_TIME');
 const scatterBasis=ref('');
@@ -202,10 +201,6 @@ function pickPoint(row:TraceListRow){
   if(e){selected.value=e;detail.value=null;metricTarget.value=e.span;}
 }
 function openSpan(s:NativeSpan){detail.value=s;if(s.type?.toUpperCase()==='ENTRY')metricTarget.value=s;}
-function pickSpan(s:{segmentId:string;spanId:number}){
-  const found=selectedSpans.value.find(x=>x.segmentId===s.segmentId&&x.spanId===s.spanId);
-  if(found)openSpan(found);
-}
 async function share(){
   if(!query.value||!selected.value)return;
   if(!currentLayer.value)return;
@@ -313,7 +308,6 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
           <EntryMetrics v-else-if="detailTab==='metrics'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
           <InstanceComparison v-else-if="detailTab==='instances'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
           <EntryEvents v-else-if="detailTab==='events'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
-          <NativeTraceWaterfall v-else-if="detailTab==='raw'" :spans="selectedSpans" :selected-span="detail??selected.span" @select-span="pickSpan" />
         </div>
       </article>
     </section>

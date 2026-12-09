@@ -57,6 +57,8 @@ describe('HTTP request page interactions',()=>{
     await w.get('.tr-run-btn').trigger('click');await flushPromises();
     await w.get('tbody button.link').trigger('click');await flushPromises();
     expect(mocks.list).toHaveBeenCalledTimes(1);expect(mocks.endpoints).not.toHaveBeenCalled();
+    expect(w.find('[data-testid="tab-raw"]').exists()).toBe(false);
+    expect(w.findAll('[data-testid="tab-timeline"]')).toHaveLength(1);
     expect(w.find('[data-testid="tab-metrics"]').exists()).toBe(false);
     expect(w.find('[data-testid="tab-events"]').exists()).toBe(false);
     await w.get('[data-testid="tab-analysis"]').trigger('click');await flushPromises();

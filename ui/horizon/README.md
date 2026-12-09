@@ -16,7 +16,7 @@ HORIZON_IMAGE=skywalking-horizon-http:dev bash ui/horizon/build.sh --docker
 
 官方源码缓存于 `ui/horizon/target/cache/upstream/<HORIZON_COMMIT>`。固定提交不变且缓存完整时，不访问 GitHub；每次仅从本地缓存快速复制临时工作区，不覆盖开发目录。修改版本时下载新提交并保留旧缓存。缓存损坏或被编辑时提示，仅删除对应提交缓存即可重新下载。
 
-Docker 使用固定上游的多阶段 Dockerfile 加小型版本补丁，分为两个独立构建上下文：干净上游（完整官方 package 产物）与 UI 扩展（两个接入文件及扩展目录）。首次完整构建后，修改扩展仅重新构建 SPA，复用 BFF、workspace、MCP、生产依赖等原有产物；无变更时所有构建层可命中缓存。BuildKit 按目标平台保存 pnpm store，版本升级时仍可复用已有依赖。第一次冷构建需构建原版 UI 和扩展 UI，耗时不会凭空消失。不要使用 `--no-cache` 或在每次构建前执行 docker builder prune。缓存命中取决于本机 builder 是否保留缓存及基础镜像是否变化。
+Docker 使用固定上游的多阶段 Dockerfile 加小型版本补丁，分为两个独立构建上下文：干净上游（完整官方 package 产物）与 UI 扩展（版本接入文件及扩展目录）。首次完整构建后，修改扩展仅重新构建 SPA，复用 BFF、workspace、MCP、生产依赖等原有产物；无变更时所有构建层可命中缓存。BuildKit 按目标平台保存 pnpm store，版本升级时仍可复用已有依赖。第一次冷构建需构建原版 UI 和扩展 UI，耗时不会凭空消失。不要使用 `--no-cache` 或在每次构建前执行 docker builder prune。缓存命中取决于本机 builder 是否保留缓存及基础镜像是否变化。
 
 默认 Docker 工作区在退出后清理，源码缓存不清理。显式 `HORIZON_WORKDIR` 要求新目录且保留（Docker 模式包含 source、extension、Dockerfile）。`--prepare-docker` 只准备构建上下文供 CI 使用。默认镜像标签包含 Horizon 版本及扩展提交号。CI 复用 GitHub Actions 源码/原生 pnpm store 和 BuildKit GHA layer cache（cache mount 本身不跨 runner 导出），仍执行现有测试及镜像 smoke。
 
@@ -85,3 +85,7 @@ docker run -d --name horizon-http -p 8081:8081 \\
 ### 实际分页与控件精简（覆盖前述旧候选上限/常用查询说明）
 
 普通应用 GENERAL 的 Native Trace 下方使用官方服务选择，不再显示 Layer 或候选上限。只保留最新、最慢排序。每次 Run query 冻结时间窗、服务、条件；上一页/下一页直接发送对应 OAP pageNum（固定 pageSize=20），仅读取本页所需 Trace，V2 inline spans 不重复读取。V1 严格限制当前页 segmentId，避免把同 Trace 其他 Segment 入口重复列到各页。原生 TraceBrief 没有总数，Horizon 提供 hasNext；不显示虚假总条数或总页数。全局排序是 OAP Trace/Segment 顺序，页内按入口自身时间/耗时排列；入口和子调用条件在本页核验，空页仍可翻下一页。常用查询入口和浏览器存储实现移除；已有本地数据不自动删除。权限或服务不满足的分析标签隐藏；无可用基线显示原因，调用分析可直接加载对照样本。仍须进行真实浏览器和 OAP 验收。
+
+### 统一官方 Trace 瀑布图
+
+HTTP 详情仅保留一个 Trace 标签，直接使用官方 TraceWaterfallView（原 Trace 页默认瀑布图同一个组件），沿用其服务色条、状态、类型、组件图标、树缩进和耗时条。全链路默认可见，可在同一视图切换仅响应区间；响应结束线与超出响应结束标识保持。按组件折叠默认开启：同实际父节点、服务、实例、Span 类型、组件的调用（不同操作、不同 peer、非连续及单次调用均可折叠）归组，展开仍显示真实 Span，关闭折叠恢复全部原始行。异常/未知身份/不确定时间子树、入口、命中筛选及其祖先不折叠。组耗时显示 max 单次，背景条为成员实际区间，不虚构 Span。普通 Trace 页不传扩展参数，保持原行为。官方渲染器也纳入 UI overlay，不使上游 BFF/依赖缓存失效。

@@ -19,7 +19,7 @@ export interface TimelineRow {
 const validTime = (s: NativeSpan) => Number.isFinite(s.startTime) &&
   Number.isFinite(s.endTime) && s.endTime >= s.startTime;
 const sameKind = (s: NativeSpan) => JSON.stringify([
-  s.serviceCode,s.serviceInstanceName,s.component,s.endpointName,s.type,s.peer,
+  s.serviceCode,s.serviceInstanceName,s.component.trim().toLowerCase(),s.type?.toUpperCase(),
 ]);
 const duration = (s: NativeSpan) => validTime(s) ? s.endTime-s.startTime : 0;
 
@@ -68,27 +68,46 @@ export function forest(spans: NativeSpan[]): Node[] {
   }
   return roots;
 }
-export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>):TimelineRow[]{
+/** Group by component within the same actual parent/service/instance/kind.
+ * Operation, peer and adjacency are deliberately NOT grouping keys.
+ * Single calls are also collapsible. Entry/error/unknown/selected/matched
+ * paths stay visible; never fabricate a Span or rewrite the trace tree. */
+export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,expanded:ReadonlySet<string>,matched:ReadonlySet<string>=new Set()):TimelineRow[]{
   const all:Node[]=[];
   const pending=[...roots];
   while(pending.length){const n=pending.pop()!;all.push(n);for(const c of n.children)pending.push(c);}
   const matches=all.filter(n=>spanKey(n.span)===entry.key);
   const selected=matches.length===1?matches[0]:undefined;
   const start=entry.span.startTime,end=entry.span.endTime;
-  // In response view exclude post-response work; switch to full to recover
-  // every raw node, including unknown/cross-segment relations.
-  const visible=(n:Node)=>full||spanKey(n.span)===entry.key||
-    !validTime(n.span)||(n.span.startTime<=end&&n.span.endTime>=start);
+  const protectedNodes=new Set<Node>();
+  for(const n of all){
+    if(spanKey(n.span)!==entry.key&&!matched.has(spanKey(n.span)))continue;
+    for(let a:Node|null=n;a&&!protectedNodes.has(a);a=a.parent)protectedNodes.add(a);
+  }
+  const visibleNodes=new Set<Node>();
+  if(!full)for(const n of all){
+    if(spanKey(n.span)===entry.key||!validTime(n.span)||(n.span.startTime<=end&&n.span.endTime>=start)){
+      for(let a:Node|null=n;a&&!visibleNodes.has(a);a=a.parent)visibleNodes.add(a);
+    }
+  }
+  const visible=(n:Node)=>full||visibleNodes.has(n);
   const group=(nodes:Node[],depth:number):TimelineRow[]=>{
     const out:TimelineRow[]=[];
+    const groups=new Map<string,TimelineRow>();
     for(const n of nodes.filter(visible)){
-      const last=out[out.length-1];
-      const eligible=fold&&n.parent!==null&&!n.hasError&&spanKey(n.span)!==entry.key;
-      const previous=last?.members[0];
-      if(eligible&&last&&previous&&previous.parent===n.parent&&!previous.hasError&&
-          spanKey(previous.span)!==entry.key&&sameKind(previous.span)===sameKind(n.span)){
-        last.members.push(n);last.group=true;
-      }else out.push({key:n.key,depth,members:[n],group:false});
+      const component=n.span.component?.trim()??'';
+      const kind=n.span.type?.toUpperCase()??'';
+      const eligible=fold&&n.parent!==null&&!n.hasError&&!protectedNodes.has(n)&&
+        !!component&&!/^(unknown|none|undefined|null|n\/a)$/i.test(component)&&
+        !!kind&&kind!=='ENTRY'&&!kind.includes('SERVER')&&kind!=='CONSUMER';
+      if(!eligible){out.push({key:n.key,depth,members:[n],group:false});continue;}
+      const signature=sameKind(n.span);
+      let row=groups.get(signature);
+      if(!row){
+        row={key:'group:'+n.parent!.key+':'+signature,depth,members:[],group:true};
+        groups.set(signature,row);out.push(row);
+      }
+      row.members.push(n);
     }
     return out;
   };
