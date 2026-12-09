@@ -4,7 +4,7 @@
 
 ## Docker 构建（推荐，无宿主机 Node.js/npm/pnpm）
 
-宿主机只需 Git、Bash、Docker 及常用系统命令，能访问 GitHub、基础镜像仓库和构建容器内的 npm registry。
+宿主机只需 Linux 常用系统命令、Git、Bash、Docker + Buildx（BuildKit）；首次构建需要访问 GitHub、基础镜像仓库和 npm registry。
 
 ```bash
 bash ui/horizon/build.sh
@@ -14,7 +14,11 @@ bash ui/horizon/build.sh --docker
 HORIZON_IMAGE=skywalking-horizon-http:dev bash ui/horizon/build.sh --docker
 ```
 
-默认使用临时工作目录，复用官方多阶段 Dockerfile，所有 Node.js/pnpm 依赖安装及编译均在镜像构建阶段进行。成功或失败退出时清理临时源码，不删除已存在的开发工作区，支持直接重复执行；Docker 自身构建缓存保留。若显式设置 `HORIZON_WORKDIR`，必须指定新目录且构建后保留源码。默认镜像标签包含 Horizon 版本及扩展提交号。`--help` 查看用法。
+官方源码缓存于 `ui/horizon/target/cache/upstream/<HORIZON_COMMIT>`。固定提交不变且缓存完整时，不访问 GitHub；每次仅从本地缓存快速复制临时工作区，不覆盖开发目录。修改版本时下载新提交并保留旧缓存。缓存损坏或被编辑时提示，仅删除对应提交缓存即可重新下载。
+
+Docker 使用固定上游的多阶段 Dockerfile 加小型版本补丁，分为两个独立构建上下文：干净上游（完整官方 package 产物）与 UI 扩展（两个接入文件及扩展目录）。首次完整构建后，修改扩展仅重新构建 SPA，复用 BFF、workspace、MCP、生产依赖等原有产物；无变更时所有构建层可命中缓存。BuildKit 按目标平台保存 pnpm store，版本升级时仍可复用已有依赖。第一次冷构建需构建原版 UI 和扩展 UI，耗时不会凭空消失。不要使用 `--no-cache` 或在每次构建前执行 docker builder prune。缓存命中取决于本机 builder 是否保留缓存及基础镜像是否变化。
+
+默认 Docker 工作区在退出后清理，源码缓存不清理。显式 `HORIZON_WORKDIR` 要求新目录且保留（Docker 模式包含 source、extension、Dockerfile）。`--prepare-docker` 只准备构建上下文供 CI 使用。默认镜像标签包含 Horizon 版本及扩展提交号。CI 复用 GitHub Actions 源码/原生 pnpm store 和 BuildKit GHA layer cache（cache mount 本身不跨 runner 导出），仍执行现有测试及镜像 smoke。
 
 ## 本地开发（需要 Node.js/pnpm，仅用于源码热更新）
 
@@ -58,7 +62,7 @@ OAP 10.4.0/11.1.0 的 native TraceQueryCondition 均没有针对 Entry+Http 的�
 
 ## Docker CI 与联调
 
-独立 Horizon CI 在集成测试通过后构建官方 Dockerfile，检查镜像的两个提交标签；使用 readonly 模式和不可达 OAP 启动真实容器，验证健康接口、HTTP 页面深链接与原 Trace 页面 SPA fallback、打包 JS 中扩展存在、未登录事件 API 拒绝。通过后上传 amd64 Docker tar.gz、inspect.json 及 SHA256SUMS（保留 7 天，不发布仓库镜像）。此项不是浏览器登录或真实 OAP 联调。
+独立 Horizon CI 在集成测试通过后构建带缓存优化的官方 Dockerfile，检查镜像的两个提交标签；使用 readonly 模式和不可达 OAP 启动真实容器，验证健康接口、HTTP 页面深链接与原 Trace 页面 SPA fallback、打包 JS 中扩展存在、未登录事件 API 拒绝。通过后上传 amd64 Docker tar.gz、inspect.json 及 SHA256SUMS（保留 7 天，不发布仓库镜像）。此项不是浏览器登录或真实 OAP 联调。
 
 下载 CI artifact 解压外层 ZIP 后：
 

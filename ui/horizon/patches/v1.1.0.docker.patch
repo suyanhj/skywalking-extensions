@@ -1,0 +1,33 @@
+diff --git a/Dockerfile b/Dockerfile
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -45,8 +45,18 @@
+ # (node_modules, dist) out of the context so nothing arch-specific leaks in.
+ COPY . .
+ 
+-RUN pnpm install --frozen-lockfile
+-RUN pnpm package
++# Upstream-only layers are reused even when the extension changes.
++# A platform-specific store also avoids redownloading dependencies after
++# upstream upgrades. Keep the mount on package because pnpm deploy uses it.
++ARG TARGETPLATFORM
++ENV npm_config_store_dir=/pnpm/store
++RUN --mount=type=cache,id=horizon-pnpm-${TARGETPLATFORM},target=/pnpm/store,sharing=locked pnpm install --frozen-lockfile
++RUN --mount=type=cache,id=horizon-pnpm-${TARGETPLATFORM},target=/pnpm/store,sharing=locked pnpm package
++
++# Only the UI is extended; reuse upstream workspace/BFF/MCP/runtime output.
++FROM build AS http-ui
++COPY --from=horizon_extension / /src/
++RUN pnpm --filter @skywalking-horizon-ui/ui build
+ 
+ # ---- runtime stage: the shipped image — no toolchain, no network ----
+ FROM node:24-alpine
+@@ -77,7 +87,7 @@
+ COPY --from=build /src/dist/server.js              ./server.js
+ COPY --from=build /src/dist/package.json           ./package.json
+ COPY --from=build /src/dist/node_modules           ./node_modules
+-COPY --from=build /src/dist/static                 ./static
++COPY --from=http-ui /src/apps/ui/dist              ./static
+ # The fully tokenized horizon.yaml is the active config — every field is a
+ # `${HORIZON_…:default}` token, so the image runs with NO mounted file:
+ # `docker run -e HORIZON_OAP_QUERY_URL=… -e HORIZON_AUTH_LOCAL_USERS='[…]' …`

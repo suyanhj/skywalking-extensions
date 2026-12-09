@@ -14,6 +14,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ui/horizon/target/cache/upstream
+          key: horizon-source-${{ runner.os }}-${{ hashFiles('ui/horizon/versions.env') }}
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -31,6 +35,18 @@ jobs:
           if bash ui/horizon/install.sh ui/horizon/target/horizon; then exit 1; fi
           cp /tmp/horizon-menu "$path"
           bash ui/horizon/install.sh ui/horizon/target/horizon
+      - name: Verify source cache reuse without network
+        run: |
+          GIT_ALLOW_PROTOCOL=file HORIZON_WORKDIR="$RUNNER_TEMP/horizon-cache-test" bash ui/horizon/build.sh --prepare-only
+          rm -rf "$RUNNER_TEMP/horizon-cache-test"
+      - name: Resolve pnpm store
+        id: pnpm-store
+        working-directory: ui/horizon/target/horizon
+        run: echo "path=$(pnpm store path)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: horizon-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ui/horizon/target/horizon/pnpm-lock.yaml') }}
       - name: Install upstream locked dependencies
         working-directory: ui/horizon/target/horizon
         run: pnpm install --frozen-lockfile
@@ -54,11 +70,30 @@ jobs:
           bash -n ui/horizon/build.sh
           bash ui/horizon/build.sh --help
           if bash ui/horizon/build.sh --invalid; then exit 1; fi
-      - name: Build pinned upstream Dockerfile
-        run: bash ui/horizon/build.sh --docker
-      - name: Check temporary build workspace cleaned
+      - uses: actions/cache@v4
+        with:
+          path: ui/horizon/target/cache/upstream
+          key: horizon-source-${{ runner.os }}-${{ hashFiles('ui/horizon/versions.env') }}
+      - name: Prepare cached upstream and UI overlay
+        id: prepare
         run: |
-          if compgen -G 'ui/horizon/target/docker-build.*' > /dev/null; then exit 1; fi
+          HORIZON_WORKDIR="$RUNNER_TEMP/horizon-docker" bash ui/horizon/build.sh --prepare-docker
+          source ui/horizon/versions.env
+          echo "upstream=$HORIZON_COMMIT" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Build pinned Horizon with persistent layer cache
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ runner.temp }}/horizon-docker/source
+          file: ${{ runner.temp }}/horizon-docker/Dockerfile
+          build-contexts: horizon_extension=${{ runner.temp }}/horizon-docker/extension
+          load: true
+          tags: ${{ env.HORIZON_IMAGE }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            io.github.suyanhj.horizon.upstream=${{ steps.prepare.outputs.upstream }}
+          cache-from: type=gha,scope=horizon-amd64
+          cache-to: type=gha,scope=horizon-amd64,mode=max,ignore-error=true
       - name: Verify image and offline runtime smoke
         run: bash ui/horizon/smoke-image.sh "$HORIZON_IMAGE"
       - name: Export tested image
