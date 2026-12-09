@@ -7,6 +7,8 @@ import { entries, type Entry, type Scope } from './entry';
 export interface Query extends Scope {
   layer:string;serviceId:string;traceId?:string;
   order?:'BY_START_TIME'|'BY_DURATION';endpointId?:string;
+  /** Only an exact Trace ID can omit the OAP time condition. */
+  noTimeRange?:boolean;
 }
 export interface Sample {
   rows:Entry[];candidates:number;failed:number;hasNext:boolean;page:number;
@@ -14,19 +16,30 @@ export interface Sample {
 }
 export const PAGE_SIZE=20;
 
+/** A no-window lookup has no metric/comparison time axis. Use a bounded
+ *  context around the selected HTTP entry, never the current wall clock. */
+export function entryContextQuery(q:Query,entry:Entry):Query{
+  if(!q.noTimeRange)return q;
+  const startMs=Math.max(1,entry.span.startTime-15*60000);
+  const endMs=Math.min(startMs+MAX_RECORD_RANGE_MS,Math.max(startMs+1,entry.span.endTime+15*60000));
+  return {...q,noTimeRange:false,startMs,endMs};
+}
+
 /** One actual OAP page, no global cap and no invented count. V1 rows are
  * segments: only display entries belonging to those segments, not unrelated
  * entries in the full trace. V2 returns full traces inline. */
-export async function readPage(q:Query,page:number,current:()=>boolean):Promise<Sample>{
-  if(!q.serviceId||!q.service||!q.layer||!Number.isFinite(q.startMs)||
-    !Number.isFinite(q.endMs)||q.endMs<=q.startMs||q.endMs-q.startMs>MAX_RECORD_RANGE_MS||
+export async function readPage(q:Query,page:number,current:()=>boolean,knownTraces?:Map<string,NativeSpan[]>):Promise<Sample>{
+  const validTime=q.noTimeRange
+    ? !!q.traceId&&/^[^\s*?]+$/.test(q.traceId)
+    : Number.isFinite(q.startMs)&&Number.isFinite(q.endMs)&&q.endMs>q.startMs&&q.endMs-q.startMs<=MAX_RECORD_RANGE_MS;
+  if(!q.serviceId||!q.service||!q.layer||!validTime||
     !Number.isSafeInteger(page)||page<1)throw Error('Invalid service, time window or page.');
   const traces=new Map<string,NativeSpan[]>();
   const result:Sample={rows:[],candidates:0,failed:0,hasNext:false,page,traces};
   if(!current())return result;
   const res=await bffClient.trace.list(q.layer,{
     source:'native',serviceId:q.serviceId,service:q.service,
-    startMs:q.startMs,endMs:q.endMs,traceId:q.traceId||undefined,
+    ...(q.noTimeRange?{}:{startMs:q.startMs,endMs:q.endMs}),traceId:q.traceId||undefined,
     endpointId:q.endpointId||undefined,queryOrder:q.order==='BY_DURATION'?'BY_DURATION':'BY_START_TIME',
     pageNum:page,pageSize:PAGE_SIZE,
   });
@@ -46,14 +59,17 @@ export async function readPage(q:Query,page:number,current:()=>boolean):Promise<
   for(const id of segments.keys()){
     if(!current())return result;
     if(traces.has(id))continue;
+    const cached=knownTraces?.get(id);
+    if(cached){traces.set(id,cached);continue;}
     try{
-      const detail=await bffClient.trace.detail(id,'native',{startMs:q.startMs,endMs:q.endMs,step:'MINUTE'});
+      const detail=await bffClient.trace.detail(id,'native',q.noTimeRange?undefined:{startMs:q.startMs,endMs:q.endMs,step:'MINUTE'});
       if(!current())return result;
       if(!detail.native?.reachable||!detail.native.spans.length){result.failed++;continue;}
       traces.set(id,detail.native.spans);
+      knownTraces?.set(id,detail.native.spans);
     }catch{result.failed++;}
   }
-  result.rows=entries([...traces.values()].flat(),q).filter(e=>{
+  result.rows=entries([...traces.values()].flat(),q.noTimeRange?{service:q.service,startMs:-Infinity,endMs:Infinity}:q).filter(e=>{
     const keys=segments.get(e.span.traceId);
     return traces.has(e.span.traceId)&&!!keys&&(native.api==='queryTraces'||keys.has(e.span.segmentId));
   });
@@ -77,7 +93,7 @@ export async function readEntryPage(q:Query,n:number,session:EntryPaging,
   if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid HTTP page.');
   const target=n*PAGE_SIZE;
   while(current()&&!session.exhausted&&session.rows.length<target){
-    const batch=await readPage(q,session.nextCandidatePage,current);
+    const batch=await readPage(q,session.nextCandidatePage,current,q.noTimeRange?session.traces:undefined);
     if(!current())break;
     for(const entry of batch.rows){
       if(session.seen.has(entry.key))continue;

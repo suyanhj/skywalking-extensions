@@ -41,6 +41,33 @@ beforeEach(()=>{
 });
 afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
+  it('switches to no time range on Trace ID input, preserves explicit overrides and restores the former filter window',async()=>{
+    await w.get('[data-testid="time-range"]').setValue('60');
+    const id=w.get('[data-testid="trace-id"]');
+    await id.setValue('p1');
+    expect((w.get('[data-testid="time-range"]').element as HTMLSelectElement).value).toBe('0');
+    expect(mocks.list).not.toHaveBeenCalled();
+    await w.get('.tr-run-btn').trigger('click');await flushPromises();
+    expect(mocks.list.mock.calls[0]![1]).toMatchObject({serviceId:'app.1',traceId:'p1'});
+    expect(mocks.list.mock.calls[0]![1]).not.toHaveProperty('startMs');
+    expect(mocks.list.mock.calls[0]![1]).not.toHaveProperty('endMs');
+    expect(mocks.detail).toHaveBeenCalledWith('p1','native',undefined);
+    expect(w.findAll('tbody tr')).toHaveLength(1);
+    await w.get('tbody button.link').trigger('click');await flushPromises();
+    await w.get('[data-testid="tab-analysis"]').trigger('click');await flushPromises();
+    await w.get('[data-testid="load-scatter"]').trigger('click');await flushPromises();
+    const context=mocks.list.mock.calls[1]![1];
+    expect(context.endMs-context.startMs).toBe(30*60000+100);
+    expect(context.traceId).toBeUndefined();
+    await w.get('[data-testid="time-range"]').setValue('15');
+    await w.get('.tr-run-btn').trigger('click');await flushPromises();
+    const bounded=mocks.list.mock.calls[2]![1];
+    expect(bounded.endMs-bounded.startMs).toBe(15*60000);
+    await id.setValue('');
+    expect((w.get('[data-testid="time-range"]').element as HTMLSelectElement).value).toBe('60');
+    expect(w.find('[data-testid="time-range"] option[value="0"]').exists()).toBe(false);
+    expect(mocks.list).toHaveBeenCalledTimes(3);
+  });
   it('supports official presets and absolute custom windows without implicit trace reads',async()=>{
     const preset=w.get('[data-testid="time-range"]');
     expect((preset.element as HTMLSelectElement).value).toBe('30');

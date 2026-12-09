@@ -13,6 +13,7 @@ import { useLayerInstances } from '@/layer/useLayerInstances';
 import { useLayerEndpoints } from '@/layer/useLayerEndpoints';
 import TagInput from '@/components/primitives/TagInput.vue';
 import DateTimeField from '@/components/primitives/DateTimeField.vue';
+import {NO_TIME_RANGE} from '@/layer/traces/useTraceQueryMode';
 import {resolveRecordRange,recordRangeWarning,MAX_RECORD_RANGE_DAYS,SLOW_RECORD_RANGE_HOURS} from '@/utils/recordTimeRange';
 import { useLayers, layerMenuRows } from '@/shell/useLayers';
 import { entryOf, layerPath } from '@/utils/layerRoute';
@@ -33,7 +34,7 @@ import { sameRoute } from './analysis';
 import { parseShare, shareParams, type SharedEntry } from './share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
 import { coverage, filterEntries, spanKey, type Entry, type Filters } from './entry';
-import { readPage,readEntryPage,createEntryPaging,PAGE_SIZE, type Query, type Sample } from './query';
+import { readPage,readEntryPage,createEntryPaging,entryContextQuery,PAGE_SIZE, type Query, type Sample } from './query';
 const { layers } = useLayers();
 const {t}=useI18n({useScope:'global'});
 const auth=useAuthStore();
@@ -71,7 +72,7 @@ watch(isCustomRange,custom=>{
     const end=Date.now();customStart.value=localDateTime(end-30*60000);customEnd.value=localDateTime(end);
   }
 });
-function leaveCustomRange(){customStart.value=null;customEnd.value=null;timeChoice.value=30;}
+function leaveCustomRange(){customStart.value=null;customEnd.value=null;timeChoice.value=traceId.value.trim()?NO_TIME_RANGE:30;}
 const timeKey=computed(()=>JSON.stringify([timeChoice.value,isCustomRange.value?customStart.value:null,isCustomRange.value?customEnd.value:null]));
 // Preserve an unchanged shared absolute window down to milliseconds.
 const sharedBounds=shallowRef<{key:string;startMs:number;endMs:number}|null>(null);
@@ -83,10 +84,22 @@ const spanMs=computed(()=>isCustomRange.value?(typeof customRange.value==='strin
 const rangeWarning=computed(()=>recordRangeWarning(spanMs.value));
 // Suggestions are recent catalogue lookups, not historical Trace queries.
 // Keep their existing bounded lookback for long/custom trace searches.
-const minutes=computed(()=>Math.min(60,Math.max(1,Math.ceil((spanMs.value??30*60000)/60000))));
+const minutes=computed(()=>Math.min(60,Math.max(1,Math.ceil(((spanMs.value||30*60000))/60000))));
 const candidateOrder=ref<'BY_START_TIME'|'BY_DURATION'>('BY_START_TIME');
 const scatterBasis=ref('');
 const traceId=ref('');
+const noTimeRange=computed(()=>timeChoice.value===NO_TIME_RANGE&&!!traceId.value.trim());
+let previousTime:{choice:number;start:string|null;end:string|null;bounds:typeof sharedBounds.value}|null=null;
+watch(()=>traceId.value.trim(),(id,old)=>{
+  if(id&&!old){
+    previousTime={choice:timeChoice.value,start:customStart.value,end:customEnd.value,bounds:sharedBounds.value};
+    timeChoice.value=NO_TIME_RANGE;
+  }else if(!id&&old){
+    timeChoice.value=previousTime?.choice??30;
+    customStart.value=previousTime?.start??null;customEnd.value=previousTime?.end??null;
+    sharedBounds.value=previousTime?.bounds??null;previousTime=null;
+  }
+},{flush:'sync'});
 const method=ref('');
 const route=ref('');
 const instance=ref('');
@@ -191,7 +204,7 @@ const dirty=computed(()=>!!query.value&&(JSON.stringify(filters.value)!==JSON.st
   candidateOrder.value!==query.value.order||traceId.value.trim()!==(query.value.traceId??'')||timeKey.value!==appliedTimeKey.value));
 const validFilters=computed(()=>{
   const f=filters.value;
-  return !rangeError.value&&(f.minMs===undefined||Number.isFinite(f.minMs)&&f.minMs>=0)&&(f.maxMs===undefined||Number.isFinite(f.maxMs)&&f.maxMs>=0)&&
+  return !rangeError.value&&(!noTimeRange.value||/^[^\s*?]+$/.test(traceId.value.trim()))&&(f.minMs===undefined||Number.isFinite(f.minMs)&&f.minMs>=0)&&(f.maxMs===undefined||Number.isFinite(f.maxMs)&&f.maxMs>=0)&&
     (f.minMs===undefined||f.maxMs===undefined||f.minMs<=f.maxMs)&&tagParts.value.complete&&(!f.tagValue||!!f.tagKey)&&
     (child.value.minMs===null||Number.isFinite(child.value.minMs)&&child.value.minMs>=0);
 });
@@ -233,17 +246,19 @@ async function run(link?:SharedEntry){
   if(!picked||!supported.value)return;
   const custom=isCustomRange.value?customRange.value:null;
   if(typeof custom==='string')return;
-  const endMs=link?.endMs??custom?.endMs??Date.now();
-  const startMs=link?.startMs??custom?.startMs??endMs-timeChoice.value*60000;
+  const unrestricted=noTimeRange.value&&!link;
+  const endMs=unrestricted?0:link?.endMs??custom?.endMs??Date.now();
+  const startMs=unrestricted?0:link?.startMs??custom?.startMs??endMs-timeChoice.value*60000;
   reset();shared.value=null;shareNotice.value='';
   applied.value={...filters.value};appliedChild.value={...child.value,component:child.value.component.trim(),service:child.value.service.trim()};appliedTimeKey.value=timeKey.value;pendingLink.value=link??null;
-  const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs,endMs,traceId:traceId.value.trim(),order:candidateOrder.value};
+  const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs,endMs,traceId:traceId.value.trim(),order:candidateOrder.value,...(unrestricted?{noTimeRange:true}:{})};
   await fetchPage(q,1,link);
 }
 function movePage(n:number){
   if(!query.value||busy.value||n<1||n===page.value||(n>page.value&&!canNext.value))return;
   void fetchPage(query.value,n,pendingLink.value??undefined);
 }
+const detailQuery=computed(()=>query.value&&selected.value?entryContextQuery(query.value,selected.value):null);
 const selectedSpans=computed(()=>{
   if(!selected.value)return [];
   const id=selected.value.span.traceId;
@@ -269,7 +284,7 @@ function pick(row:Entry,internal=false){
 }
 function closeDetail(){selectionGeneration++;selected.value=null;detail.value=null;metricTarget.value=null;scatter.value=null;scatterBusy.value=false;brushKeys.value=[];}
 async function loadScatter(){
-  const q=query.value,row=selected.value;
+  const q=detailQuery.value,row=selected.value;
   if(!q||!row||!['scatter','analysis'].includes(detailTab.value)||scatterBusy.value)return;
   scatterError.value='';brushKeys.value=[];
   const token=++selectionGeneration;
@@ -308,7 +323,7 @@ async function copyTraceId(){
 async function share(){
   if(!query.value||!selected.value)return;
   if(!currentLayer.value)return;
-  const params=shareParams(query.value,selected.value,applied.value);
+  const params=shareParams(entryContextQuery(query.value,selected.value),selected.value,applied.value);
   const href=router.resolve({path:layerPath(entryOf(currentLayer.value),'http-traces'),query:{...params,httpService:params.service}}).href;
   try{shareNotice.value=await copyText(new URL(href,window.location.origin).toString())?'已复制入口链接（不含 Tag、路径及实例名）':'复制失败';}
   catch{shareNotice.value='复制失败';}
@@ -363,11 +378,13 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
             <button class="sw-btn small ghost" type="button" data-testid="leave-custom" :title="t('Back to presets')" @click="leaveCustomRange">×</button>
           </div>
           <select v-else v-model.number="timeChoice" class="cf-input" data-testid="time-range" :aria-label="t('Time range')">
+            <option v-if="traceId.trim()" :value="NO_TIME_RANGE">{{t('No time range')}}</option>
             <option v-for="p in timePresets" :key="p.minutes" :value="p.minutes">{{t(p.label)}}</option>
             <option :value="-1">{{t('Custom…')}}</option>
           </select>
           <span v-if="rangeError" class="cf-note cf-note--err" data-testid="range-error">{{t(rangeError,{d:MAX_RECORD_RANGE_DAYS})}}</span>
           <span v-else-if="rangeWarning" class="cf-note">{{t(rangeWarning,{h:SLOW_RECORD_RANGE_HOURS})}}</span>
+          <span v-else-if="noTimeRange" class="cf-note">按 Trace ID 查询，不发送时间范围；冷数据可能需要指定时间。</span>
         </div>
         <label class="cf"><span>HTTP Method</span><select v-model="method" data-testid="http-method" class="cf-input"><option value="">{{t('All')}}</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
         <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><TagInput kind="plain" v-model="route" test-id="endpoint-input" :options="endpointChoices" :placeholder="t('All')" description="输入精确路径，或从当前服务的 HTTP 接口建议中选择" @focus="openEndpoints" @blur="endpointFocused=false" /></label>
@@ -377,7 +394,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
         <label class="cf"><span>{{t('Order')}}</span><select v-model="candidateOrder" class="cf-input"><option value="BY_START_TIME">{{t('Newest')}}</option><option value="BY_DURATION">{{t('Slowest')}}</option></select></label>
       </div>
       <div v-if="advanced" id="http-advanced-conditions" class="tr-conditions extra">
-        <label class="cf cf-wide"><span>Trace ID</span><input v-model.trim="traceId" class="cf-input mono" /></label>
+        <label class="cf cf-wide"><span>Trace ID</span><input v-model.trim="traceId" data-testid="trace-id" class="cf-input mono" /></label>
         <label class="cf"><span>{{t('Instance')}}（精确）</span><TagInput kind="plain" v-model="instance" test-id="instance-input" :options="instanceChoices" :placeholder="t('All')" @focus="instanceOpened=true" /></label>
         <label class="cf"><span>Tag key / value</span><TagInput :key="layer+':'+serviceId+':'+minutes" v-model="tagInput" kind="trace" test-id="tag-input" :window-minutes="minutes" :disabled="!serviceReady" placeholder="key=value" title="复用官方 Trace 标签建议；实际匹配当前 HTTP 入口的一个标签" /></label>
         <label class="cf"><span>子调用组件</span><TagInput kind="plain" v-model="child.component" test-id="child-component-input" :options="observedChildChoices.components" description="手动输入或选择当前页已观测组件" /></label>
@@ -398,7 +415,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
     </section>
     </div>
     <div v-if="servicesError||error" class="banner err" role="alert">{{servicesError||error}}</div>
-    <div v-if="sample&&query" class="tr-api-banner">{{clock(query.startMs)}} – {{clock(query.endMs)}} · 第 {{page}} 页 · 本页 HTTP 请求 {{rows.length}} 条 · {{sample.hasNext?'可继续查找下一页':'没有下一页'}}<span v-if="sample.failed"> · 累计详情读取失败 {{sample.failed}} 条</span>。按 OAP 候选顺序扫描、每页最多 {{PAGE_SIZE}} 个匹配入口，页内按入口排序；总数未知。</div>
+    <div v-if="sample&&query" class="tr-api-banner">{{query.noTimeRange?'Trace ID · '+t('No time range'):clock(query.startMs)+' – '+clock(query.endMs)}} · 第 {{page}} 页 · 本页 HTTP 请求 {{rows.length}} 条 · {{sample.hasNext?'可继续查找下一页':'没有下一页'}}<span v-if="sample.failed"> · 累计详情读取失败 {{sample.failed}} 条</span>。按 OAP 候选顺序扫描、每页最多 {{PAGE_SIZE}} 个匹配入口，页内按入口排序；总数未知。</div>
     <article v-if="!selected" class="sw-card tr-list-card">
       <header class="tr-list-head"><h4>HTTP 请求</h4><span v-if="sample" class="hint">{{pageRows.length}} 条</span></header>
       <div v-if="!serviceReady" class="tr-empty">{{rosterLoading?t('Resolving service…'):t('Pick a service to run this query.')}}</div>
@@ -453,11 +470,11 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
               <CohortComparison v-if="brushKeys.length" :rows="independentComparison" :keys="brushKeys" :traces="availableTraces" />
             </template>
           </template>
-          <template v-else-if="detailTab==='analysis'&&query"><p v-if="metrics" class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p><div v-if="!scatter&&selected.method&&selected.route" class="tr-toolbar-head"><span class="hint">加载同接口样本后可推荐基线和比较实例。</span><button class="sw-btn primary tr-run-btn" type="button" :disabled="scatterBusy" data-testid="load-scatter" @click="loadScatter">{{scatterBusy?'加载中…':'加载对照样本'}}</button></div><p v-if="scatterError" class="banner err">{{scatterError}}</p><EntryAnalysis :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="query.startMs" :end-ms="query.endMs" :instance="applied.instance||''" @select="s=>detail=s" /></template>
-          <p v-else-if="(detailTab==='metrics'||detailTab==='instances')&&query&&query.endMs-query.startMs>3600000" class="hint">分钟粒度指标和实例对比暂支持不超过 1 小时的查询窗口。请缩小至当前请求附近的时间范围后重新查询。</p>
-          <EntryMetrics v-else-if="detailTab==='metrics'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
-          <InstanceComparison v-else-if="detailTab==='instances'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
-          <EntryEvents v-else-if="detailTab==='events'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
+          <template v-else-if="detailTab==='analysis'&&detailQuery"><p v-if="query?.noTimeRange" class="hint">Trace ID 无时间范围：指标、事件及对照使用所选 HTTP 入口前后各 15 分钟的有限时间窗。</p><p v-if="metrics" class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p><div v-if="!scatter&&selected.method&&selected.route" class="tr-toolbar-head"><span class="hint">加载同接口样本后可推荐基线和比较实例。</span><button class="sw-btn primary tr-run-btn" type="button" :disabled="scatterBusy" data-testid="load-scatter" @click="loadScatter">{{scatterBusy?'加载中…':'加载对照样本'}}</button></div><p v-if="scatterError" class="banner err">{{scatterError}}</p><EntryAnalysis :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="detailQuery.startMs" :end-ms="detailQuery.endMs" :instance="applied.instance||''" @select="s=>detail=s" /></template>
+          <p v-else-if="(detailTab==='metrics'||detailTab==='instances')&&detailQuery&&detailQuery.endMs-detailQuery.startMs>3600000" class="hint">分钟粒度指标和实例对比暂支持不超过 1 小时的查询窗口。请缩小至当前请求附近的时间范围后重新查询。</p>
+          <EntryMetrics v-else-if="detailTab==='metrics'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
+          <InstanceComparison v-else-if="detailTab==='instances'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
+          <EntryEvents v-else-if="detailTab==='events'&&detailQuery&&metricTarget" :query="detailQuery" :span="metricTarget" :response="selected.span" :services="services" />
         </div>
       </article>
     </section>

@@ -27,6 +27,22 @@ describe('actual OAP paging',()=>{
     expect(parseShare(params)?.endMs).toBe(endMs);
     expect(parseShare({...params,to:String(q.startMs+MAX_RECORD_RANGE_MS+1)})).toBeNull();
   });
+  it('omits both time parameters only for an exact id, preserves service scope and caches unrestricted detail',async()=>{
+    const unbounded={...q,traceId:'t',noTimeRange:true,startMs:0,endMs:0};
+    list.mockResolvedValue(page(['t'],false));
+    const cache=new Map<string,NativeSpan[]>();
+    const first=await readPage(unbounded,1,()=>true,cache);
+    expect(first.rows).toHaveLength(1);
+    expect(list.mock.calls[0]?.[1]).toMatchObject({serviceId:q.serviceId,traceId:'t'});
+    expect(list.mock.calls[0]?.[1]).not.toHaveProperty('startMs');
+    expect(list.mock.calls[0]?.[1]).not.toHaveProperty('endMs');
+    expect(detail).toHaveBeenCalledWith('t','native',undefined);
+    await readPage(unbounded,2,()=>true,cache);
+    expect(detail).toHaveBeenCalledTimes(1);
+    await expect(readPage({...unbounded,traceId:''},1,()=>true)).rejects.toThrow();
+    await expect(readPage({...unbounded,traceId:'*'},1,()=>true)).rejects.toThrow();
+    expect(list).toHaveBeenCalledTimes(2);
+  });
   it('fetches only requested page, even far beyond old limit',async()=>{
     list.mockResolvedValue(page(['t'],true));
     const result=await readPage({...q,order:'BY_DURATION'},23,()=>true);
