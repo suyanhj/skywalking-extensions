@@ -62,7 +62,10 @@ describe('response timeline',()=>{
     expect(rows.some(r=>r.members.some(n=>n.span.spanId===4))).toBe(true);
     expect(rows.some(r=>r.members.some(n=>n.span.spanId===5))).toBe(false);
     expect(timelineRows(root,entry,true,true,new Set()).some(r=>r.members.some(n=>n.span.spanId===5))).toBe(true);
-    expect(timelineRows(root,entry,false,true,new Set([group.key])).filter(r=>r.key.endsWith('/member'))).toHaveLength(2);
+    const opened=timelineRows(root,entry,false,true,new Set([group.key]));
+    expect(opened.filter(r=>!r.group&&[1,2].includes(r.members[0]!.span.spanId))).toHaveLength(2);
+    expect(opened.some(r=>r.group&&r.key===group.key)).toBe(false);
+    expect(opened.find(r=>r.members[0]!.span===first)?.expandedGroup?.key).toBe(group.key);
   });
   it('keeps invalid and ambiguous references in full view',()=>{
     const a=span();
@@ -76,7 +79,7 @@ describe('response timeline',()=>{
 });
 
 describe('component grouping',()=>{
-  it('folds consecutive operations and singles without moving across intervening siblings or parents',()=>{
+  it('leaves singleton operations visible without moving across intervening siblings or parents',()=>{
     const root=span();
     const redis=(id:number,op:string,start:number,extra:Partial<NativeSpan>={})=>span({spanId:id,parentSpanId:0,component:'Jedis',type:'Exit',endpointName:'Jedis/'+op,startTime:start,endTime:start+10,...extra});
     const a=redis(1,'get',10),b=redis(3,'set',30),c=redis(5,'del',50,{parentSpanId:4});
