@@ -6,7 +6,7 @@ import type {NativeSpan} from '@/api/client';
 const mocks=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn(),endpoints:vi.fn(),permission:vi.fn(),tagKeys:vi.fn(),tagValues:vi.fn()}));
 vi.mock('@/api/client',()=>({bffClient:{trace:{list:mocks.list,detail:mocks.detail,tagKeys:mocks.tagKeys,tagValues:mocks.tagValues},layer:{endpoints:mocks.endpoints}}}));
 vi.mock('vue-router',()=>({useRoute:()=>({query:{}}),useRouter:()=>({resolve:()=>({href:'/layer/general/http-traces'})})}));
-vi.mock('vue-i18n',()=>({useI18n:()=>({t:(s:string)=>s})}));
+vi.mock('vue-i18n',()=>({useI18n:()=>({t:(s:string)=>s,locale:ref('en')})}));
 vi.mock('@/state/auth',()=>({useAuthStore:()=>({hasVerbOnLayer:mocks.permission,hasVerb:()=>false})}));
 vi.mock('@/shell/useLayerEntry',()=>({useLayerEntryKey:()=>ref('general')}));
 vi.mock('@/layer/useSelectedService',()=>({useSelectedService:()=>({selectedId:ref('app.1'),setSelected:vi.fn()})}));
@@ -41,6 +41,25 @@ beforeEach(()=>{
 });
 afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
+  it('supports official presets and absolute custom windows without implicit trace reads',async()=>{
+    const preset=w.get('[data-testid="time-range"]');
+    expect((preset.element as HTMLSelectElement).value).toBe('30');
+    expect(preset.findAll('option').map(o=>o.attributes('value'))).toEqual(['5','15','30','60','180','360','720','1440','-1']);
+    await preset.setValue('-1');
+    const start=w.get('[data-testid="custom-start"] input'),end=w.get('[data-testid="custom-end"] input');
+    expect((start.element as HTMLInputElement).value).not.toBe('');
+    await start.setValue('2026-12-09 12:00');await end.setValue('2026-12-09 10:00');
+    expect(w.find('[data-testid="range-error"]').exists()).toBe(true);
+    expect(w.get('.tr-run-btn').attributes('disabled')).toBeDefined();
+    await start.setValue('2026-12-09 08:00');
+    expect(w.find('[data-testid="range-error"]').exists()).toBe(false);
+    expect(mocks.list).not.toHaveBeenCalled();
+    await w.get('.tr-run-btn').trigger('click');await flushPromises();
+    expect(mocks.list.mock.calls[0]![1]).toMatchObject({startMs:new Date('2026-12-09T08:00').getTime(),endMs:new Date('2026-12-09T10:00').getTime()});
+    await w.get('[data-testid="leave-custom"]').trigger('click');
+    expect((w.get('[data-testid="time-range"]').element as HTMLSelectElement).value).toBe('30');
+    expect(mocks.list).toHaveBeenCalledTimes(1);
+  });
   it('allows typed filters and lazy catalogue suggestions without querying traces',async()=>{
     const options=(id:string)=>Array.from(document.querySelectorAll('[data-testid="'+id+'-panel"] [role="option"]')).map(o=>o.textContent?.trim());
     expect(document.querySelector('[data-testid="endpoint-input-panel"]')).toBeNull();
@@ -78,7 +97,7 @@ describe('HTTP request page interactions',()=>{
     opts()[0]!.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));
     await flushPromises();
     expect((tag.element as HTMLInputElement).value).toBe('http.status_code=');
-    expect(mocks.tagValues).toHaveBeenCalledWith('http.status_code',15);
+    expect(mocks.tagValues).toHaveBeenCalledWith('http.status_code',30);
     expect(opts().map(o=>o.textContent?.trim())).toEqual(['http.status_code=200','http.status_code=500']);
     opts()[0]!.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}));
     await flushPromises();

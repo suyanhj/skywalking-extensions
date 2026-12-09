@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Entry,Filters } from './entry';
+import { MAX_RECORD_RANGE_MS } from '@/utils/recordTimeRange';
 import type { Query } from './query';
 export interface SharedEntry {
   layer:string;serviceId:string;startMs:number;endMs:number;
@@ -17,7 +18,7 @@ export function parseShare(params:Params):SharedEntry|null{
   const layer=str(params.layer),serviceId=str(params.service),traceId=str(params.trace),segmentId=str(params.segment);
   const startMs=integer(params.from),endMs=integer(params.to),spanId=integer(params.span);
   if(!layer||!serviceId||!traceId||!segmentId||startMs===null||endMs===null||spanId===null||
-      startMs<1||endMs>MAX_EPOCH||endMs<=startMs||endMs-startMs>3600000)return null;
+      startMs<1||endMs>MAX_EPOCH||endMs<=startMs||endMs-startMs>MAX_RECORD_RANGE_MS)return null;
   const method=str(params.method);
   const state=params.state==='ERROR'||params.state==='SUCCESS'?params.state:'ALL';
   const minimum=integer(params.min);

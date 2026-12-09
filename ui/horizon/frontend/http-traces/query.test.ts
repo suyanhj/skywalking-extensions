@@ -4,6 +4,8 @@ import type {NativeSpan} from '@/api/client';
 const {list,detail}=vi.hoisted(()=>({list:vi.fn(),detail:vi.fn()}));
 vi.mock('@/api/client',()=>({bffClient:{trace:{list,detail}}}));
 import {readPage,readEntryPage,createEntryPaging} from './query';
+import {parseShare} from './share';
+import {MAX_RECORD_RANGE_MS} from '@/utils/recordTimeRange';
 const q={layer:'general',serviceId:'app.1',service:'app',startMs:1000,endMs:5000};
 const span=(id:string,segment='s'+id,start=2000,end=2400):NativeSpan=>({traceId:id,segmentId:segment,spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:start,endTime:end,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]});
 const page=(ids:string[],hasNext:boolean)=>({native:{api:'queryBasicTraces',reachable:true,traces:ids.map(id=>({traceIds:[id],segmentId:'s'+id})),hasNext}});
@@ -13,6 +15,17 @@ describe('actual OAP paging',()=>{
     await expect(readPage({...q,serviceId:''},1,()=>true)).rejects.toThrow();
     await expect(readPage(q,0,()=>true)).rejects.toThrow();
     expect(list).not.toHaveBeenCalled();
+  });
+  it('accepts longer windows and enforces the official seven-day cap for queries and sharing',async()=>{
+    list.mockResolvedValue(page([],false));
+    const endMs=q.startMs+24*3600000;
+    await readPage({...q,endMs},1,()=>true);
+    expect(list.mock.calls[0]?.[1]).toMatchObject({startMs:q.startMs,endMs});
+    await expect(readPage({...q,endMs:q.startMs+MAX_RECORD_RANGE_MS+1},1,()=>true)).rejects.toThrow();
+    expect(list).toHaveBeenCalledTimes(1);
+    const params={layer:'general',service:'app.1',trace:'t',segment:'s',span:'0',from:String(q.startMs),to:String(endMs)};
+    expect(parseShare(params)?.endMs).toBe(endMs);
+    expect(parseShare({...params,to:String(q.startMs+MAX_RECORD_RANGE_MS+1)})).toBeNull();
   });
   it('fetches only requested page, even far beyond old limit',async()=>{
     list.mockResolvedValue(page(['t'],true));

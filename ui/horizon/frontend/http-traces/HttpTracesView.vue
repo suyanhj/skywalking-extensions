@@ -12,6 +12,8 @@ import { useLayerServices } from '@/layer/useLayerServices';
 import { useLayerInstances } from '@/layer/useLayerInstances';
 import { useLayerEndpoints } from '@/layer/useLayerEndpoints';
 import TagInput from '@/components/primitives/TagInput.vue';
+import DateTimeField from '@/components/primitives/DateTimeField.vue';
+import {resolveRecordRange,recordRangeWarning,MAX_RECORD_RANGE_DAYS,SLOW_RECORD_RANGE_HOURS} from '@/utils/recordTimeRange';
 import { useLayers, layerMenuRows } from '@/shell/useLayers';
 import { entryOf, layerPath } from '@/utils/layerRoute';
 import { httpTraceMenuRows } from './navigation';
@@ -57,7 +59,31 @@ const advanced=ref(true),railOpen=ref(true);
 type DetailTab='timeline'|'scatter'|'analysis'|'metrics'|'instances'|'events';
 const detailTab=ref<DetailTab>('timeline');
 const allTabs:{key:DetailTab;label:string}[]=[{key:'timeline',label:'Trace'},{key:'scatter',label:'同接口分布'},{key:'analysis',label:'调用分析'},{key:'metrics',label:'指标'},{key:'instances',label:'实例对比'},{key:'events',label:'事件'}];
-const minutes=ref(15);
+const timeChoice=ref(30),customStart=ref<string|null>(null),customEnd=ref<string|null>(null);
+const timePresets=[{minutes:5,label:'Last 5 min'},{minutes:15,label:'Last 15 min'},{minutes:30,label:'Last 30 min'},{minutes:60,label:'Last 1 hour'},{minutes:180,label:'Last 3 hours'},{minutes:360,label:'Last 6 hours'},{minutes:720,label:'Last 12 hours'},{minutes:1440,label:'Last 24 hours'}];
+const isCustomRange=computed(()=>timeChoice.value===-1);
+const localDateTime=(ms:number)=>{
+  const d=new Date(ms),pad=(n:number)=>String(n).padStart(2,'0');
+  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+};
+watch(isCustomRange,custom=>{
+  if(custom&&(!customStart.value||!customEnd.value)){
+    const end=Date.now();customStart.value=localDateTime(end-30*60000);customEnd.value=localDateTime(end);
+  }
+});
+function leaveCustomRange(){customStart.value=null;customEnd.value=null;timeChoice.value=30;}
+const timeKey=computed(()=>JSON.stringify([timeChoice.value,isCustomRange.value?customStart.value:null,isCustomRange.value?customEnd.value:null]));
+// Preserve an unchanged shared absolute window down to milliseconds.
+const sharedBounds=shallowRef<{key:string;startMs:number;endMs:number}|null>(null);
+const customRange=computed(()=>sharedBounds.value?.key===timeKey.value
+  ? {startMs:sharedBounds.value.startMs,endMs:sharedBounds.value.endMs}
+  : resolveRecordRange(customStart.value,customEnd.value));
+const rangeError=computed(()=>isCustomRange.value&&typeof customRange.value==='string'?customRange.value:'');
+const spanMs=computed(()=>isCustomRange.value?(typeof customRange.value==='string'?null:customRange.value.endMs-customRange.value.startMs):timeChoice.value*60000);
+const rangeWarning=computed(()=>recordRangeWarning(spanMs.value));
+// Suggestions are recent catalogue lookups, not historical Trace queries.
+// Keep their existing bounded lookback for long/custom trace searches.
+const minutes=computed(()=>Math.min(60,Math.max(1,Math.ceil((spanMs.value??30*60000)/60000))));
 const candidateOrder=ref<'BY_START_TIME'|'BY_DURATION'>('BY_START_TIME');
 const scatterBasis=ref('');
 const traceId=ref('');
@@ -107,7 +133,7 @@ const brushKeys=ref<string[]>([]);
 const applied=shallowRef<Filters>({});
 const appliedChild=shallowRef(emptyChildFilter());
 const pendingLink=shallowRef<SharedEntry|null>(null);
-const appliedMinutes=ref(15);
+const appliedTimeKey=ref('');
 let generation=0, selectionGeneration=0;
 function reset() {
   generation++; selectionGeneration++; brushKeys.value=[];pageBrushKeys.value=[];paging=createEntryPaging();scanProgress.value='';
@@ -124,6 +150,8 @@ watch([services,layer],()=>{
   if(serviceId.value!==link.serviceId)setSelected(link.serviceId);
   traceId.value=link.traceId;method.value=link.filters.method??'';state.value=link.filters.state??'ALL';
   minimum.value=link.filters.minMs??null;maximum.value=link.filters.maxMs??null;
+  timeChoice.value=-1;customStart.value=localDateTime(link.startMs);customEnd.value=localDateTime(link.endMs);
+  sharedBounds.value={key:timeKey.value,startMs:link.startMs,endMs:link.endMs};
 },{immediate:true});
 watch(detailTab,tab=>{if(tab!=='scatter'&&tab!=='analysis'&&scatterBusy.value){selectionGeneration++;scatterBusy.value=false;}});
 watch(supported,ok=>{if(!ok)reset();},{flush:'sync'});
@@ -160,10 +188,10 @@ const downstreamChoices=computed(()=>choices([...observedChildChoices.value.serv
 const pageRows=computed(()=>pageBrushKeys.value.length?rows.value.filter(e=>pageBrushKeys.value.includes(e.key)):rows.value);
 const canNext=computed(()=>!!sample.value?.hasNext&&!busy.value);
 const dirty=computed(()=>!!query.value&&(JSON.stringify(filters.value)!==JSON.stringify(applied.value)||JSON.stringify(child.value)!==JSON.stringify(appliedChild.value)||
-  candidateOrder.value!==query.value.order||traceId.value.trim()!==(query.value.traceId??'')||minutes.value!==appliedMinutes.value));
+  candidateOrder.value!==query.value.order||traceId.value.trim()!==(query.value.traceId??'')||timeKey.value!==appliedTimeKey.value));
 const validFilters=computed(()=>{
   const f=filters.value;
-  return (f.minMs===undefined||Number.isFinite(f.minMs)&&f.minMs>=0)&&(f.maxMs===undefined||Number.isFinite(f.maxMs)&&f.maxMs>=0)&&
+  return !rangeError.value&&(f.minMs===undefined||Number.isFinite(f.minMs)&&f.minMs>=0)&&(f.maxMs===undefined||Number.isFinite(f.maxMs)&&f.maxMs>=0)&&
     (f.minMs===undefined||f.maxMs===undefined||f.minMs<=f.maxMs)&&tagParts.value.complete&&(!f.tagValue||!!f.tagKey)&&
     (child.value.minMs===null||Number.isFinite(child.value.minMs)&&child.value.minMs>=0);
 });
@@ -203,10 +231,13 @@ async function run(link?:SharedEntry){
   if(!serviceReady.value||busy.value||!validFilters.value)return;
   const picked=services.value.find(s=>s.id===serviceId.value);
   if(!picked||!supported.value)return;
+  const custom=isCustomRange.value?customRange.value:null;
+  if(typeof custom==='string')return;
+  const endMs=link?.endMs??custom?.endMs??Date.now();
+  const startMs=link?.startMs??custom?.startMs??endMs-timeChoice.value*60000;
   reset();shared.value=null;shareNotice.value='';
-  applied.value={...filters.value};appliedChild.value={...child.value,component:child.value.component.trim(),service:child.value.service.trim()};appliedMinutes.value=minutes.value;pendingLink.value=link??null;
-  const endMs=link?.endMs??Date.now();
-  const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs:link?.startMs??endMs-minutes.value*60000,endMs,traceId:traceId.value.trim(),order:candidateOrder.value};
+  applied.value={...filters.value};appliedChild.value={...child.value,component:child.value.component.trim(),service:child.value.service.trim()};appliedTimeKey.value=timeKey.value;pendingLink.value=link??null;
+  const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs,endMs,traceId:traceId.value.trim(),order:candidateOrder.value};
   await fetchPage(q,1,link);
 }
 function movePage(n:number){
@@ -285,7 +316,7 @@ async function share(){
 function brush(keys:string[]){const valid=new Set(independentComparison.value.map(e=>e.key));brushKeys.value=keys.filter(k=>valid.has(k));}
 const selectedMatches=computed(()=>selected.value&&childFilterActive(appliedChild.value)?childMatch(linkedCalls(selectedSpans.value,selected.value).calls,selected.value,appliedChild.value):[]);
 function childMinimum(event:Event){const value=(event.target as HTMLInputElement).value;child.value.minMs=value===''?null:Math.max(0,Number(value));}
-function runConfirmed(){const link=shared.value;void run(link&&link.layer===layer.value&&link.serviceId===serviceId.value&&link.traceId===traceId.value?link:undefined);}
+function runConfirmed(){const link=shared.value;void run(link&&link.layer===layer.value&&link.serviceId===serviceId.value&&link.traceId===traceId.value&&sharedBounds.value?.key===timeKey.value?link:undefined);}
 function listRow(e:Entry):TraceListRow{return {key:e.key,endpointNames:[e.span.endpointName],duration:e.duration,start:String(e.span.startTime),isError:e.span.isError===true,errorUnknown:typeof e.span.isError!=='boolean',traceIds:[e.span.traceId]};}
 const listRows=computed(()=>pageRows.value.map(listRow));
 const pagePoints=computed(()=>rows.value.map(listRow));
@@ -323,7 +354,21 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
         <button v-if="busy" class="sw-btn small ghost" type="button" @click="reset">取消</button>
       </div>
       <div class="tr-conditions">
-        <label class="cf"><span>{{t('Time range')}}</span><select v-model.number="minutes" class="cf-input"><option :value="5">5 min</option><option :value="15">15 min</option><option :value="30">30 min</option><option :value="60">60 min</option></select></label>
+        <div class="cf" :class="{'cf-wide':isCustomRange}">
+          <span>{{t('Time range')}}</span>
+          <div v-if="isCustomRange" class="cf-range">
+            <DateTimeField v-model="customStart" class="cf-range-num" data-testid="custom-start" :aria-label="t('From')" />
+            <span class="cf-range-sep">–</span>
+            <DateTimeField v-model="customEnd" class="cf-range-num" data-testid="custom-end" :aria-label="t('To')" />
+            <button class="sw-btn small ghost" type="button" data-testid="leave-custom" :title="t('Back to presets')" @click="leaveCustomRange">×</button>
+          </div>
+          <select v-else v-model.number="timeChoice" class="cf-input" data-testid="time-range" :aria-label="t('Time range')">
+            <option v-for="p in timePresets" :key="p.minutes" :value="p.minutes">{{t(p.label)}}</option>
+            <option :value="-1">{{t('Custom…')}}</option>
+          </select>
+          <span v-if="rangeError" class="cf-note cf-note--err" data-testid="range-error">{{t(rangeError,{d:MAX_RECORD_RANGE_DAYS})}}</span>
+          <span v-else-if="rangeWarning" class="cf-note">{{t(rangeWarning,{h:SLOW_RECORD_RANGE_HOURS})}}</span>
+        </div>
         <label class="cf"><span>HTTP Method</span><select v-model="method" data-testid="http-method" class="cf-input"><option value="">{{t('All')}}</option><option v-for="m in ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS','CONNECT','TRACE']" :key="m">{{m}}</option></select></label>
         <label class="cf cf-wide"><span>{{t('Endpoint')}}（精确）</span><TagInput kind="plain" v-model="route" test-id="endpoint-input" :options="endpointChoices" :placeholder="t('All')" description="输入精确路径，或从当前服务的 HTTP 接口建议中选择" @focus="openEndpoints" @blur="endpointFocused=false" /></label>
         <label class="cf"><span>{{t('Status')}}</span><select v-model="state" class="cf-input"><option value="ALL">{{t('All')}}</option><option value="SUCCESS">{{t('Success')}}</option><option value="ERROR">{{t('Error')}}</option></select></label>
@@ -341,7 +386,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
         <div class="cf"><label><input type="checkbox" v-model="child.error" /> 子调用错误</label><label><input type="checkbox" v-model="child.entrySuccess" /> 入口成功且内部错误</label><button class="sw-btn small ghost" type="button" @click="child=emptyChildFilter()">清除子条件</button></div>
       </div>
       <div v-if="shared" class="hint">分享入口：确认服务及条件后运行查询，使用链接的绝对时间窗。</div>
-      <div v-if="!validFilters" class="banner err">请输入合法耗时范围及完整 Tag 条件。</div><div v-else-if="dirty" class="hint">条件已修改，点击运行查询生效；翻页仍使用上次确认的条件。</div>
+      <div v-if="!validFilters&&!rangeError" class="banner err">请输入合法耗时范围及完整 Tag 条件。</div><div v-else-if="dirty" class="hint">条件已修改，点击运行查询生效；翻页仍使用上次确认的条件。</div>
     </header>
     <section class="sw-card page-scatter" data-testid="http-page-scatter" aria-label="当前页 HTTP 响应耗时分布">
       <header class="page-scatter-head">
@@ -409,6 +454,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
             </template>
           </template>
           <template v-else-if="detailTab==='analysis'&&query"><p v-if="metrics" class="hint">同 Segment 覆盖 {{metrics.covered}} ms · 未覆盖 {{metrics.uncovered}} ms · 不确定引用 {{metrics.uncertain}} · 排除 {{metrics.excluded}}。未覆盖不等于 CPU、锁或 GC。</p><div v-if="!scatter&&selected.method&&selected.route" class="tr-toolbar-head"><span class="hint">加载同接口样本后可推荐基线和比较实例。</span><button class="sw-btn primary tr-run-btn" type="button" :disabled="scatterBusy" data-testid="load-scatter" @click="loadScatter">{{scatterBusy?'加载中…':'加载对照样本'}}</button></div><p v-if="scatterError" class="banner err">{{scatterError}}</p><EntryAnalysis :entry="selected" :spans="selectedSpans" :candidates="analysisCandidates" :comparison="independentComparison" :traces="availableTraces" :start-ms="query.startMs" :end-ms="query.endMs" :instance="applied.instance||''" @select="s=>detail=s" /></template>
+          <p v-else-if="(detailTab==='metrics'||detailTab==='instances')&&query&&query.endMs-query.startMs>3600000" class="hint">分钟粒度指标和实例对比暂支持不超过 1 小时的查询窗口。请缩小至当前请求附近的时间范围后重新查询。</p>
           <EntryMetrics v-else-if="detailTab==='metrics'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
           <InstanceComparison v-else-if="detailTab==='instances'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
           <EntryEvents v-else-if="detailTab==='events'&&query&&metricTarget" :query="query" :span="metricTarget" :response="selected.span" :services="services" />
@@ -421,5 +467,5 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
 </template>
 <style scoped>
 .http-page{display:flex;flex-direction:column;gap:12px;padding:4px 0 0;min-width:0;min-height:0;font-size:11.5px;color:var(--sw-fg-1)}
-.tr-top-strip{display:grid;grid-template-columns:minmax(0,4fr) minmax(250px,1fr);gap:12px;align-items:stretch;min-width:0}.tr-top-strip>.sw-card{margin:0;min-width:0}.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;display:flex;flex-direction:column;max-height:calc(100vh - 220px);overflow:hidden;gap:6px}.rail :deep(.tr-rail){position:static;top:auto;min-height:0;max-height:none;flex:1 1 auto}.rail :deep(.rail-list),.rail :deep(.rail-mini){min-height:0;overflow-y:auto}.rail-pagination{flex:0 0 auto;justify-content:center;border:1px solid var(--sw-line);border-radius:4px;box-sizing:border-box;white-space:nowrap}.page-scatter{padding:6px 10px 8px;display:flex;flex-direction:column;min-height:190px;box-sizing:border-box}.page-scatter-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:2px;flex:0 0 auto}.scatter-legend{margin-left:auto;display:inline-flex;align-items:center;gap:10px;font-size:10.5px;color:var(--sw-fg-3);white-space:nowrap}.scatter-legend .lg{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px;vertical-align:middle}.scatter-legend .ok{background:var(--sw-accent)}.scatter-legend .err{background:var(--sw-err)}.page-scatter :deep(.scatter-wrap){flex:1;min-height:0}.page-scatter :deep(.scatter-svg){flex:1;min-height:140px;height:0}.page-scatter :deep(.scatter-empty){flex:1;min-height:140px}.scatter-reset{flex:0 0 auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.identity-bar{display:flex;align-items:center;gap:8px;min-width:0;padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--sw-line)}.identity-id{max-width:300px;min-width:0;flex:0 1 260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity-bar button{flex:0 0 auto}.identity-notice{min-width:0}.identity-close{margin-left:auto}.identity-details{margin:0;padding:6px 14px 10px;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;font-size:11px;color:var(--sw-fg-2)}.identity-details dd{margin:0;overflow-wrap:anywhere}.identity-details dt{color:var(--sw-fg-3)}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.grow{flex:1}.detail-body .hint{margin:6px 0}@media(max-width:1100px){.tr-top-strip{grid-template-columns:minmax(0,1fr)}.page-scatter{height:190px}}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
+.tr-top-strip{display:grid;grid-template-columns:minmax(0,4fr) minmax(250px,1fr);gap:12px;align-items:stretch;min-width:0}.tr-top-strip>.sw-card{margin:0;min-width:0}.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.cf-range-num{flex:1;min-width:0}.cf-range-sep{color:var(--sw-fg-3);flex:0 0 auto}.cf-note{color:var(--sw-fg-3);font-size:10.5px}.cf-note--err{color:var(--sw-err)}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;display:flex;flex-direction:column;max-height:calc(100vh - 220px);overflow:hidden;gap:6px}.rail :deep(.tr-rail){position:static;top:auto;min-height:0;max-height:none;flex:1 1 auto}.rail :deep(.rail-list),.rail :deep(.rail-mini){min-height:0;overflow-y:auto}.rail-pagination{flex:0 0 auto;justify-content:center;border:1px solid var(--sw-line);border-radius:4px;box-sizing:border-box;white-space:nowrap}.page-scatter{padding:6px 10px 8px;display:flex;flex-direction:column;min-height:190px;box-sizing:border-box}.page-scatter-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:2px;flex:0 0 auto}.scatter-legend{margin-left:auto;display:inline-flex;align-items:center;gap:10px;font-size:10.5px;color:var(--sw-fg-3);white-space:nowrap}.scatter-legend .lg{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px;vertical-align:middle}.scatter-legend .ok{background:var(--sw-accent)}.scatter-legend .err{background:var(--sw-err)}.page-scatter :deep(.scatter-wrap){flex:1;min-height:0}.page-scatter :deep(.scatter-svg){flex:1;min-height:140px;height:0}.page-scatter :deep(.scatter-empty){flex:1;min-height:140px}.scatter-reset{flex:0 0 auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.identity-bar{display:flex;align-items:center;gap:8px;min-width:0;padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--sw-line)}.identity-id{max-width:300px;min-width:0;flex:0 1 260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity-bar button{flex:0 0 auto}.identity-notice{min-width:0}.identity-close{margin-left:auto}.identity-details{margin:0;padding:6px 14px 10px;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;font-size:11px;color:var(--sw-fg-2)}.identity-details dd{margin:0;overflow-wrap:anywhere}.identity-details dt{color:var(--sw-fg-3)}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.grow{flex:1}.detail-body .hint{margin:6px 0}@media(max-width:1100px){.tr-top-strip{grid-template-columns:minmax(0,1fr)}.page-scatter{height:190px}}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
 </style>

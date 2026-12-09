@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { bffClient } from '@/api/client';
+import { MAX_RECORD_RANGE_MS } from '@/utils/recordTimeRange';
 import type { NativeSpan } from '@/api/client';
 import { entries, type Entry, type Scope } from './entry';
 
@@ -18,7 +19,7 @@ export const PAGE_SIZE=20;
  * entries in the full trace. V2 returns full traces inline. */
 export async function readPage(q:Query,page:number,current:()=>boolean):Promise<Sample>{
   if(!q.serviceId||!q.service||!q.layer||!Number.isFinite(q.startMs)||
-    !Number.isFinite(q.endMs)||q.endMs<=q.startMs||q.endMs-q.startMs>3600000||
+    !Number.isFinite(q.endMs)||q.endMs<=q.startMs||q.endMs-q.startMs>MAX_RECORD_RANGE_MS||
     !Number.isSafeInteger(page)||page<1)throw Error('Invalid service, time window or page.');
   const traces=new Map<string,NativeSpan[]>();
   const result:Sample={rows:[],candidates:0,failed:0,hasNext:false,page,traces};
