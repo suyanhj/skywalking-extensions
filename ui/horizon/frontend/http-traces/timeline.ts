@@ -25,6 +25,8 @@ const sameKind = (s: NativeSpan) => JSON.stringify([
   s.segmentId,s.serviceCode,s.serviceInstanceName,s.component.trim().toLowerCase(),s.type?.toUpperCase(),
 ]);
 const duration = (s: NativeSpan) => validTime(s) ? s.endTime-s.startTime : 0;
+const isSqlSessionCall=(s:NativeSpan)=>s.component?.trim().toLowerCase()==='mybatis'&&
+  /^(?:org\.apache\.ibatis\.session\.defaults\.)?DefaultSqlSession\.(?:select\w*|insert|update|delete)(?:\(|$)/.test(s.endpointName??'');
 
 /** Port of the sibling grouping prototype, with ambiguous identities,
  * cycles and error descendants kept visible. Never mutate source spans. */
@@ -120,10 +122,17 @@ export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,
     }
   }
   const visible=(n:Node)=>full||visibleNodes.has(n);
+  // A DefaultSqlSession call is one useful SQL inspection unit. Its
+  // internal implementation steps are already a small, coherent subtree:
+  // when opened, show them verbatim, without secondary folding controls.
+  const sqlInternals=new Set<Node>();
+  for(const n of all){
+    if(n.parent&&(sqlInternals.has(n.parent)||isSqlSessionCall(n.parent.span)))sqlInternals.add(n);
+  }
   function identity(n:Node):{signature:string;label:string}|null{
     const s=n.span;
     const component=s.component?.trim()??'',kind=s.type?.toUpperCase()??'';
-    if(!fold||!n.parent||n.hasError||protectedNodes.has(n)||!component||
+    if(!fold||!n.parent||sqlInternals.has(n)||n.hasError||protectedNodes.has(n)||!component||
        /^(unknown|none|undefined|null|n\/a)$/i.test(component)||!kind)return null;
     // A wrapper is a real execution boundary, not just another Local span.
     // Never group wrappers by the generic JdkThreading component.
@@ -193,7 +202,7 @@ export function timelineRows(roots:Node[],entry:Entry,full:boolean,fold:boolean,
     }
     if(row.group){rows.push(row);continue;}
     const n=row.members[0]!,info=counts.get(n)!;
-    if(info.count)row.branch={...info,collapsed:collapsed.has(n.key)};
+    if(info.count&&!sqlInternals.has(n))row.branch={...info,collapsed:collapsed.has(n.key)};
     rows.push(row);
     if(!row.branch?.collapsed)tasks.push(...group(n.children,row.depth+1).reverse());
   }

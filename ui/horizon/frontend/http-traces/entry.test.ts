@@ -169,3 +169,29 @@ it('collapses the actual SQL node without changing its identity or sibling order
   expect(after[1]!.depth).toBe(sqlRow.depth);
   expect(timelineRows(tree,e,true,true,new Set())).toEqual(before);
 });
+
+it('treats DefaultSqlSession as one folding unit and leaves internal spans verbatim',()=>{
+  const root=span();
+  const sql=span({spanId:1,parentSpanId:0,type:'Local',component:'MyBatis',endpointName:'org.apache.ibatis.session.defaults.DefaultSqlSession.selectList(java.lang.String,java.lang.Object)'});
+  const jdbc=span({spanId:2,parentSpanId:1,type:'Local',component:'ShardingSphere',endpointName:'/ShardingSphere/JDBCRootInvoke/'});
+  const route=span({spanId:3,parentSpanId:2,type:'Local',component:'ShardingSphere',endpointName:'/ShardingSphere/routeSQL/'});
+  const rewrite=span({spanId:4,parentSpanId:2,type:'Local',component:'ShardingSphere',endpointName:'/ShardingSphere/rewriteSQL/'});
+  const execute=span({spanId:5,parentSpanId:2,type:'Local',component:'ShardingSphere',endpointName:'/ShardingSphere/executeSQL/'});
+  const db=span({spanId:6,parentSpanId:5,type:'Exit',component:'Mysql',isError:true});
+  const close=span({spanId:7,parentSpanId:1,type:'Local',component:'AlibabaDruid'});
+  const redis1=span({spanId:8,parentSpanId:0,type:'Exit',component:'Jedis'});
+  const redis2=span({spanId:9,parentSpanId:0,type:'Exit',component:'Jedis'});
+  const data=[root,sql,jdbc,route,rewrite,execute,db,close,redis1,redis2];
+  const tree=forest(data,true),e=entries([root],scope)[0]!;
+  const rows=timelineRows(tree,e,true,true,new Set());
+  expect(rows.filter(r=>r.group).map(r=>r.members.map(n=>n.span.spanId))).toEqual([[8,9]]);
+  const internal=rows.filter(r=>r.members[0]!.span.spanId>=2&&r.members[0]!.span.spanId<=7);
+  expect(internal.map(r=>r.members[0]!.span)).toEqual(data.slice(2,8));
+  expect(internal.map(r=>r.depth)).toEqual([2,3,3,3,4,2]);
+  expect(internal.every(r=>!r.group&&!r.branch)).toBe(true);
+  const sqlRow=rows.find(r=>r.members[0]!.span===sql)!;
+  expect(sqlRow.branch).toMatchObject({count:6,errors:1,collapsed:false});
+  const closed=timelineRows(tree,e,true,true,new Set(),new Set(),false,new Set([sqlRow.key]));
+  expect(closed.map(r=>r.members[0]!.span.spanId)).toEqual([0,1,8]);
+  expect(closed[1]!.branch).toMatchObject({count:6,errors:1,collapsed:true});
+});

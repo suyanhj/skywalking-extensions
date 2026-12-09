@@ -74,3 +74,27 @@ it('uses the actual MyBatis row to collapse and reopen its subtree; row click st
   await sqlRow().get('.tr-branch-toggle').trigger('click');
   expect(w.findAll('.tr-default-row')).toHaveLength(spans.length);w.unmount();
 });
+
+it('renders only the SQL root folding control, with no nested grouping or toggles',async()=>{
+  const sql:NativeSpan={...root,spanId:1,parentSpanId:0,type:'Local',component:'MyBatis',endpointName:'org.apache.ibatis.session.defaults.DefaultSqlSession.selectList(java.lang.String,java.lang.Object)'};
+  const jdbc:NativeSpan={...sql,spanId:2,parentSpanId:1,component:'ShardingSphere',endpointName:'/ShardingSphere/JDBCRootInvoke/'};
+  const route:NativeSpan={...jdbc,spanId:3,parentSpanId:2,endpointName:'/ShardingSphere/routeSQL/'};
+  const rewrite:NativeSpan={...route,spanId:4,endpointName:'/ShardingSphere/rewriteSQL/'};
+  const execute:NativeSpan={...route,spanId:5,endpointName:'/ShardingSphere/executeSQL/'};
+  const db:NativeSpan={...redis(6,'get',1010,1020,true),parentSpanId:5,component:'Mysql',endpointName:'Mysql/JDBC/PreparedStatement/execute'};
+  const spans=[root,sql,jdbc,route,rewrite,execute,db];
+  const entry=entries([root],{service:'app',startMs:0,endMs:2000})[0]!;
+  const w=mount(EntryTimeline,{props:{spans,entry}});
+  const native=mount(TraceWaterfallView,{props:{spans}});
+  const rows=()=>w.findAll('.tr-default-row');
+  const names=(x:ReturnType<typeof mount>)=>x.findAll('.tr-default-row').map(row=>[row.get('.tr-name').text(),row.get('.tr-name-indent').attributes('style')]);
+  expect(names(w)).toEqual(names(native));
+  expect(w.findAll('.tr-group-toggle')).toHaveLength(0);
+  expect(rows().slice(2).every(row=>!row.find('.tr-branch-toggle').exists())).toBe(true);
+  await rows()[1]!.get('.tr-branch-toggle').trigger('click');
+  expect(rows()).toHaveLength(2);expect(rows()[1]!.text()).toContain('+5 Span');
+  expect(rows()[1]!.text()).toContain('1 Error');
+  await rows()[1]!.get('.tr-branch-toggle').trigger('click');
+  expect(names(w)).toEqual(names(native));
+  w.unmount();native.unmount();
+});
