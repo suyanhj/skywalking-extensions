@@ -1,20 +1,26 @@
 name: Horizon extension
 on:
   pull_request:
-    paths: ['ui/horizon/**', '.github/workflows/horizon.yml', 'scripts/publish-image.sh', 'pom.xml']
+    paths: ['ui/horizon/**', '.github/workflows/horizon.yml', 'scripts/publish-image.sh', 'scripts/validate-release-tag.sh', 'pom.xml']
   push:
     branches: [main]
-    tags: ['v*']
-    paths: ['ui/horizon/**', '.github/workflows/horizon.yml']
+    paths: ['ui/horizon/**', '.github/workflows/horizon.yml', 'scripts/publish-image.sh', 'scripts/validate-release-tag.sh', 'pom.xml']
+  create:
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   integration:
+    if: github.event_name != 'create' || (github.event.ref_type == 'tag' && startsWith(github.ref_name, 'v'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate newly created release tag
+        if: github.event_name == 'create'
+        run: bash scripts/validate-release-tag.sh "$GITHUB_REF_NAME"
       - uses: actions/cache@v4
         with:
           path: ui/horizon/target/cache/upstream
@@ -74,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.event_name == 'push' && '["amd64","arm64"]' || '["amd64"]') }}
+        arch: ${{ fromJSON((github.event_name == 'push' || github.event_name == 'create') && '["amd64","arm64"]' || '["amd64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 35
     env:
@@ -115,14 +121,14 @@ jobs:
       - name: Verify image and offline runtime smoke
         run: bash ui/horizon/smoke-image.sh "$HORIZON_IMAGE"
       - name: Log in to GHCR
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'create'
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push tested architecture
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'create'
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -133,7 +139,7 @@ jobs:
 
   publish:
     needs: docker
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'create'
     runs-on: ubuntu-latest
     permissions:
       contents: read
