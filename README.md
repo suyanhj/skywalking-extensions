@@ -34,7 +34,7 @@ SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 
 离线构建可指定解压后的 `SW_AGENT_HOME` 和实际 `SW_AGENT_VERSION`，发行包及版本由使用者校验，Maven 依赖仍需可用。构建与部署的 Agent 版本必须一致，不假设二进制兼容。
 
-涉及 Agent/生成器构建输入的常规 PR/main CI 独立构建 Go 生成器一次，运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，验证真实 Agent、Demo HTTP 和配置（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项 Java 兼容性矩阵并指定候选 Agent 版本；PR 添加 `full-matrix` 标签也会触发全矩阵，后续提交保持全量验证。详见[升级指南](docs/agent-upgrade.md)。
+涉及 Agent/生成器构建输入的常规 PR/main CI 独立构建 Go 生成器一次，运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，执行真实 Agent 基础冒烟、Demo HTTP 主流程和生成器实际加载（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项 Java 兼容性矩阵并指定候选 Agent 版本；PR 添加 `full-matrix` 标签也会触发全矩阵，后续提交保持全量验证。详见[升级指南](docs/agent-upgrade.md)。
 
 ## Spring Event 插件
 
@@ -106,19 +106,21 @@ DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
 
 ## 框架版本及测试策略
 
-Agent 相关常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch、带 `full-matrix` 标签的 PR 和正式 v* 标签执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件 JAR，每个 Boot 任务上传自己的 Demo。
+Agent 相关常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch、带 `full-matrix` 标签的 PR 和正式 v* 标签执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务默认验证基础 Demo HTTP（同步/异步事件、事务提交/回滚、线程池、生成增强及业务链路）；完整矩阵的 Boot 任务使用 `--full` 执行全部 Demo 场景，并在两个生产目标执行独立 JVM 配置回归。仅 Boot 2.3/JDK 8 任务上传标准插件 JAR，每个 Boot 任务上传自己的 Demo。
 
 不修改 Demo BOM 即可测试新 Framework 版本：
 
 ```bash
 export SPRING_VERSION=7.1.0
 bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
-bash scripts/smoke-test.sh
+bash scripts/smoke-test.sh        # 基础冒烟（Framework-only 时不启动 Demo）
 ```
 
 使用对应支持的 JDK。Framework 单独测试仅覆盖标准命令式事件及只读指标，不代表完整 Boot 4 或 Reactive 事务兼容；新增分支先检查上游签名。详见 [AGENTS.md](AGENTS.md)。
 
 根 POM 管理全部 Spring/Boot 版本组合。默认 Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE，可用 `-Pboot-2.7` 或 `-Pboot-3.5` 切换（3.5 使用 JDK 21）。JAR 文件名仅使用插件名与 Agent 版本（例如 `spring-event-plugin-9.6.0.jar`），与官方插件命名风格一致；扩展项目版本由 Release Tag 与镜像标签标识，内部 Maven 开发坐标仍为 SNAPSHOT。升级时先移除旧版扩展 JAR（包括旧双版本命名），再复制新版四个 JAR，避免重复加载。每个 Agent 版本构建一套 Java 8 兼容产物：三个事件 JAR（公共、5.0–5.2、5.3+）及一个线程池 JAR，不按 Boot 版本重复打包。可用 `bash scripts/build.sh -pl demo -Pboot-3.5` 重建 Demo 后启动（匹配的插件 JAR 须已存在）。兼容性以实际 CI 为准。
+
+本地已构建插件、Demo 和生成器后，可用 `bash scripts/smoke-test.sh` 执行基础冒烟，`bash scripts/smoke-test.sh --full` 执行完整配置与 Demo 回归；无需 OAP。压测继续通过 benchmark 标签或手动 CI 独立运行。
 
 ## 兼容性目标
 
