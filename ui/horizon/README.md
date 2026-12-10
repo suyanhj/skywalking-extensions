@@ -18,7 +18,7 @@ HORIZON_IMAGE=skywalking-horizon-http:dev bash ui/horizon/build.sh --docker
 
 Docker 使用固定上游的多阶段 Dockerfile 加小型版本补丁，分为两个独立构建上下文：干净上游（完整官方 package 产物）与 UI 扩展（版本接入文件及扩展目录）。首次完整构建后，修改扩展仅重新构建 SPA，复用 BFF、workspace、MCP、生产依赖等原有产物；无变更时所有构建层可命中缓存。BuildKit 按目标平台保存 pnpm store，版本升级时仍可复用已有依赖。第一次冷构建需构建原版 UI 和扩展 UI，耗时不会凭空消失。不要使用 `--no-cache` 或在每次构建前执行 docker builder prune。缓存命中取决于本机 builder 是否保留缓存及基础镜像是否变化。
 
-默认 Docker 工作区在退出后清理，源码缓存不清理。显式 `HORIZON_WORKDIR` 要求新目录且保留（Docker 模式包含 source、extension、Dockerfile）。`--prepare-docker` 只准备构建上下文供 CI 使用。默认镜像标签包含 Horizon 版本及扩展提交号。CI 复用 GitHub Actions 源码/原生 pnpm store 和 BuildKit GHA layer cache（cache mount 本身不跨 runner 导出），仍执行现有测试及镜像 smoke。
+默认 Docker 工作区在退出后清理，源码缓存不清理。显式 `HORIZON_WORKDIR` 要求新目录且保留（Docker 模式包含 source、extension、Dockerfile）。`--prepare-docker` 只准备构建上下文供 CI 使用。默认镜像标签包含 Horizon 版本及扩展提交号。本地 Docker 构建只编译生产代码及打包，不执行 Vitest，也不将前端 `*.test.*` / `*.spec.*` 纳入镜像构建阶段的类型检查：上游测试在一次性 build stage 中移除，扩展测试不进入 Docker overlay；源码缓存及 `--prepare-only` 工作区保留完整测试。生产 Vue/TypeScript 类型检查及 Vite 构建保持开启。CI 在独立的 integration job 执行完整现有测试及编译检查，通过后才构建镜像并执行 smoke。CI 复用 GitHub Actions 源码/原生 pnpm store 和 BuildKit GHA layer cache（cache mount 本身不跨 runner 导出）。
 
 ## 本地开发（需要 Node.js/pnpm，仅用于源码热更新）
 

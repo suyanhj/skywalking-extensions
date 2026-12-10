@@ -7,7 +7,7 @@ source "$here/versions.env"
 usage() {
   cat <<'EOF'
 Usage: bash ui/horizon/build.sh [--docker | --prepare-only | --prepare-docker | --help]
-  --docker          Build a runnable image (default), with persistent source and BuildKit caches.
+  --docker          Build a runnable image (default), without unit tests, with persistent caches.
   --prepare-only    Prepare source for native development; do not build an image.
   --prepare-docker  Prepare separate upstream/extension contexts for CI; do not build.
 Environment:
@@ -87,6 +87,8 @@ for path in "${targets[@]}"; do
 done
 mkdir -p "$work/extension/$dest"
 cp -a "$work/source/$dest/." "$work/extension/$dest/"
+# Tests belong to the native integration/CI checkout, not the Docker overlay.
+find "$work/extension/$dest" -type f \( -name '*.test.*' -o -name '*.spec.*' \) -delete
 # Only restore the disposable local checkout, never a developer workspace.
 git -C "$work/source" restore -- "${targets[@]}"
 rm -rf -- "$work/source/$dest"

@@ -1,7 +1,7 @@
 diff --git a/Dockerfile b/Dockerfile
 --- a/Dockerfile
 +++ b/Dockerfile
-@@ -45,8 +45,18 @@
+@@ -45,8 +45,20 @@
  # (node_modules, dist) out of the context so nothing arch-specific leaks in.
  COPY . .
  
@@ -13,7 +13,9 @@ diff --git a/Dockerfile b/Dockerfile
 +ARG TARGETPLATFORM
 +ENV npm_config_store_dir=/pnpm/store
 +RUN --mount=type=cache,id=horizon-pnpm-${TARGETPLATFORM},target=/pnpm/store,sharing=locked pnpm install --frozen-lockfile
-+RUN --mount=type=cache,id=horizon-pnpm-${TARGETPLATFORM},target=/pnpm/store,sharing=locked pnpm package
++# Keep production type checking; do not type-check upstream unit test files in the image build.
++RUN --mount=type=cache,id=horizon-pnpm-${TARGETPLATFORM},target=/pnpm/store,sharing=locked \
++    find apps/ui/src -type f \( -name '*.test.*' -o -name '*.spec.*' \) -delete && pnpm package
 +
 +# Only the UI is extended; reuse upstream workspace/BFF/MCP/runtime output.
 +FROM build AS http-ui
@@ -22,7 +24,7 @@ diff --git a/Dockerfile b/Dockerfile
  
  # ---- runtime stage: the shipped image — no toolchain, no network ----
  FROM node:24-alpine
-@@ -77,7 +87,7 @@
+@@ -77,7 +89,7 @@
  COPY --from=build /src/dist/server.js              ./server.js
  COPY --from=build /src/dist/package.json           ./package.json
  COPY --from=build /src/dist/node_modules           ./node_modules
