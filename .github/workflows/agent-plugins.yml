@@ -98,6 +98,9 @@ jobs:
             exit 1
           fi
           echo "java=$java" >> "$GITHUB_OUTPUT"
+      - name: Test release tag and upload logic
+        working-directory: .
+        run: bash scripts/release-smoke.sh
       - uses: actions/setup-go@v5
         with:
           go-version: '1.25.x'
