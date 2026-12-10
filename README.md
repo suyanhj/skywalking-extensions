@@ -7,9 +7,9 @@ Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定
 | Spring Event Plugin | 命令式 Spring 事件追踪，兼容性以真实 Agent CI 为准 |
 | ThreadPool Monitor Plugin | 基于原生 thread_pool 的只读 Spring 线程池监控 |
 | Enhance Generator | 离线 YAML 规则生成器，复用官方 Customize Enhance（默认）与 Spring Annotation（兼容） |
-| Horizon HTTP 慢请求扩展 | 独立 UI 扩展，包含 Span 分组与折叠 |
+| Horizon 请求分析扩展 | 独立 UI 扩展，包含 Span 分组与折叠 |
 
-详见[设计与验收标准](docs/design.md)。Horizon HTTP 慢请求扩展的当前功能及构建部署见 [Horizon 扩展说明](ui/horizon/README.md)，早期规划见 [需求评审](docs/horizon-http-traces.md)。
+详见[设计与验收标准](docs/design.md)。Horizon 请求分析扩展的当前功能及构建部署见 [Horizon 扩展说明](ui/horizon/README.md)，早期规划见 [需求评审](docs/horizon-http-traces.md)。
 
 两个插件单独及同时启用时的吞吐、分配量和延迟见 [Spring 事件追踪和线程池监控压测](docs/benchmarks/2026-12/README.md)。新旧版本可通过 PR 的 benchmark 标签按需运行 [离线 CI 性能回归](docs/benchmarks/README.md)，普通 CI 不运行压测。
 

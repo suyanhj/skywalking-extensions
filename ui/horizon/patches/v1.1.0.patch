@@ -1,17 +1,18 @@
 diff --git a/apps/ui/src/shell/router/index.ts b/apps/ui/src/shell/router/index.ts
 --- a/apps/ui/src/shell/router/index.ts
 +++ b/apps/ui/src/shell/router/index.ts
-@@ -77,7 +77,8 @@
+@@ -77,7 +77,9 @@
      // trace view or the Zipkin one. Both views read the shell-level
      // service selection via `useSelectedService`, so `ownsServiceSelector`
      // stays OFF and the LayerShell Switch picker stays visible.
 -    tab('trace', traces),
 +    tab('trace', traces),
 +    tab('http-traces', () => import('@/features/http-traces/HttpTracesView.vue'), { verb: 'traces:read' }),
++    tab('outbound-traces', () => import('@/features/http-traces/OutboundTracesView.vue'), { verb: 'traces:read' }),
      // Second trace tab — only surfaced when the layer's `traces.source`
      // is `both`. Native + Zipkin spans differ in format and query
      // conditions, so they get separate tabs rather than an in-tab toggle.
-@@ -231,8 +232,13 @@
+@@ -231,8 +233,13 @@
      component: () => import('@/features/operate/explore/ExploreView.vue'),
      meta: { verb: 'inspect:read' },
    },

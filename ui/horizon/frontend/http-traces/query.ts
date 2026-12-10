@@ -3,9 +3,11 @@ import { bffClient } from '@/api/client';
 import { MAX_RECORD_RANGE_MS } from '@/utils/recordTimeRange';
 import type { NativeSpan } from '@/api/client';
 import { entries, type Entry, type Scope } from './entry';
+import { outboundEntries } from './outbound';
 
 export interface Query extends Scope {
   layer:string;serviceId:string;traceId?:string;
+  direction?:'outbound';
   order?:'BY_START_TIME'|'BY_DURATION';endpointId?:string;
   /** Only an exact Trace ID can omit the OAP time condition. */
   noTimeRange?:boolean;
@@ -40,7 +42,7 @@ export async function readPage(q:Query,page:number,current:()=>boolean,knownTrac
   const res=await bffClient.trace.list(q.layer,{
     source:'native',serviceId:q.serviceId,service:q.service,
     ...(q.noTimeRange?{}:{startMs:q.startMs,endMs:q.endMs}),traceId:q.traceId||undefined,
-    endpointId:q.endpointId||undefined,queryOrder:q.order==='BY_DURATION'?'BY_DURATION':'BY_START_TIME',
+    endpointId:q.direction==='outbound'?undefined:q.endpointId||undefined,queryOrder:q.order==='BY_DURATION'?'BY_DURATION':'BY_START_TIME',
     pageNum:page,pageSize:PAGE_SIZE,
   },signal);
   if(!current()||signal?.aborted)return result;
@@ -66,10 +68,10 @@ export async function readPage(q:Query,page:number,current:()=>boolean,knownTrac
       if(!current()||signal?.aborted)return result;
       if(!detail.native?.reachable||!detail.native.spans.length){result.failed++;continue;}
       traces.set(id,detail.native.spans);
-      knownTraces?.set(id,detail.native.spans);
+      if(q.noTimeRange)knownTraces?.set(id,detail.native.spans);
     }catch{if(!current()||signal?.aborted)return result;result.failed++;}
   }
-  result.rows=entries([...traces.values()].flat(),q.noTimeRange?{service:q.service,startMs:-Infinity,endMs:Infinity}:q).filter(e=>{
+  result.rows=(q.direction==='outbound'?outboundEntries:entries)([...traces.values()].flat(),q.noTimeRange?{service:q.service,startMs:-Infinity,endMs:Infinity}:q).filter(e=>{
     const keys=segments.get(e.span.traceId);
     return traces.has(e.span.traceId)&&!!keys&&(native.api==='queryTraces'||keys.has(e.span.segmentId));
   });
@@ -93,7 +95,7 @@ export async function readEntryPage(q:Query,n:number,session:EntryPaging,
   if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid HTTP page.');
   const target=n*PAGE_SIZE;
   while(current()&&!signal?.aborted&&!session.exhausted&&session.rows.length<target){
-    const batch=await readPage(q,session.nextCandidatePage,current,q.noTimeRange?session.traces:undefined,signal);
+    const batch=await readPage(q,session.nextCandidatePage,current,q.noTimeRange||q.direction==='outbound'?session.traces:undefined,signal);
     if(!current()||signal?.aborted)break;
     for(const entry of batch.rows){
       if(session.seen.has(entry.key))continue;

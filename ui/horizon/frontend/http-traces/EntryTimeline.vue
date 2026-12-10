@@ -8,7 +8,7 @@ import { buildServiceColors,fmtDateTime,fmtMs } from '@/render/widgets/traceDeta
 import { spanKey,type Entry } from './entry';
 import { forest,maxDuration,timelineRows,type Node } from './timeline';
 const {t}=useI18n({useScope:'global'});
-const props=defineProps<{spans:NativeSpan[];entry:Entry;matchKeys?:string[]}>();
+const props=defineProps<{spans:NativeSpan[];entry:Entry;matchKeys?:string[];outbound?:boolean}>();
 const emit=defineEmits<{select:[span:NativeSpan]}>();
 // One official waterfall. Full trace by default; response scope is only
 // a filter of that same view, not a second trace renderer.
@@ -74,7 +74,7 @@ function responseNote(members:Node[]){
   // Show the boundary of a late branch, not the same annotation on every child.
   const boundary=members.filter(n=>late(n.span)&&(!n.parent||!late(n.parent.span)));
   if(!boundary.length)return '';
-  return boundary.every(n=>n.span.startTime>=props.entry.span.endTime)?'响应后':'跨响应结束';
+  return boundary.every(n=>n.span.startTime>=props.entry.span.endTime)?(props.outbound?'调用后':'响应后'):(props.outbound?'跨调用结束':'跨响应结束');
 }
 const displayRows=computed(()=>rows.value.map(row=>{
   const n=row.members[0]!,span=n.span;
@@ -94,7 +94,7 @@ const displayRows=computed(()=>rows.value.map(row=>{
   return {span,key:row.key,depth:row.depth,startOffset:bands[0]?.startOffset??0,
     duration,bands,invalidTime:!valid(span),
     responsePercent:props.entry.duration>0?100*responseMs/props.entry.duration:undefined,
-    durationHint:(row.group?'组内覆盖 '+fmtMs(fullMs)+' · 累计 '+fmtMs(cumulative)+' · 最慢 '+fmtMs(maxDuration(row)):'完整 Span '+fmtMs(fullMs))+' · HTTP 区间覆盖 '+fmtMs(responseMs)+'（按记录时间，非阻塞耗时）',
+    durationHint:(row.group?'组内覆盖 '+fmtMs(fullMs)+' · 累计 '+fmtMs(cumulative)+' · 最慢 '+fmtMs(maxDuration(row)):'完整 Span '+fmtMs(fullMs))+' · '+(props.outbound?'调用':'HTTP')+' 区间覆盖 '+fmtMs(responseMs)+'（按记录时间，非阻塞耗时）',
     group:row.group?{label:row.label??span.component,count:row.members.length,expanded:expanded.value.has(row.key)}:undefined,
     expandedGroup:row.expandedGroup,branch:row.branch,
     selected:!row.group&&spanKey(span)===props.entry.key,
@@ -112,7 +112,7 @@ function toggleBranch(key:string){
   <section class="entry-waterfall" :class="{'fold-disabled':!fold,'response-focus':responseOnly}">
     <div class="tr-kpis">
       <div><div class="kpi-label">{{t('started')}}</div><div class="kpi-val">{{fmtDateTime(entry.span.startTime)}}</div></div>
-      <div><div class="kpi-label" title="所选 HTTP Entry Span 的结束时间减去开始时间">HTTP 响应</div><div class="kpi-val">{{fmtMs(entry.duration)}}</div></div>
+      <div><div class="kpi-label" title="所选 Span 的结束时间减去开始时间">{{outbound?'出站耗时':'HTTP 响应'}}</div><div class="kpi-val">{{fmtMs(entry.duration)}}</div></div>
       <div><div class="kpi-label">Trace {{t('duration')}}</div><div class="kpi-val">{{fmtMs(fullRange.end-fullRange.start)}}</div></div>
       <div><div class="kpi-label">{{t('spans')}}</div><div class="kpi-val">{{spans.length}}</div></div>
       <div><div class="kpi-label">{{t('services')}}</div><div class="kpi-val">{{colors.size}}</div></div>
@@ -123,10 +123,10 @@ function toggleBranch(key:string){
     <div class="waterfall-tools">
       <label title="折叠重复组件及正常 SQL 子树；关闭后展开全部调用"><input v-model="fold" type="checkbox" data-testid="fold-components" /> 按组件折叠</label>
       <label v-if="fold" title="汇总连续同级、同线程池的线程分支"><input v-model="foldThreads" type="checkbox" data-testid="fold-threads" /> 线程分支折叠</label>
-      <label title="聚焦与 HTTP 入口时间区间重叠的调用，保留跨响应 Span 的完整耗时及结束线右侧时间条"><input v-model="responseOnly" type="checkbox" data-testid="response-only" /> 仅响应区间</label>
-      <span v-if="afterCount" class="hint" :title="'按记录时间，结束晚于 HTTP 入口的 Span（含正常异步调用）：'+fmtDateTime(entry.span.endTime)">响应结束后仍有 {{afterCount}} 个 Span</span>
+      <label :title="outbound?'聚焦与所选 Exit 时间区间重叠的调用':'聚焦与 HTTP 入口时间区间重叠的调用，保留跨响应 Span 的完整耗时及结束线右侧时间条'"><input v-model="responseOnly" type="checkbox" data-testid="response-only" /> {{outbound?'仅调用区间':'仅响应区间'}}</label>
+      <span v-if="afterCount" class="hint" :title="(outbound?'按记录时间，结束晚于所选 Exit 的 Span：':'按记录时间，结束晚于 HTTP 入口的 Span（含正常异步调用）：')+fmtDateTime(entry.span.endTime)">{{outbound?'调用结束':'响应结束'}}后仍有 {{afterCount}} 个 Span</span>
       <span v-if="responseOnly&&focusTail>0" class="hint" title="左侧为 HTTP 响应区间，右侧为可见跨响应 Span 的延伸区间；两侧时间比例不同">右侧时间轴压缩</span>
-      <span class="hint" title="区间覆盖比例以 HTTP Entry 耗时为分母；并行区间去重，不代表阻塞或关键路径">耗时 · HTTP 区间占比</span>
+      <span class="hint" :title="outbound?'区间覆盖比例以所选 Exit 耗时为分母；并行区间去重，不代表阻塞或关键路径':'区间覆盖比例以 HTTP Entry 耗时为分母；并行区间去重，不代表阻塞或关键路径'">{{outbound?'耗时 · 调用区间占比':'耗时 · HTTP 区间占比'}}</span>
       <span v-if="warningCount" class="hint">不确定引用/时间 {{warningCount}} 个</span>
     </div>
     <TraceWaterfallView :spans="spans" :display-rows="displayRows" :display-duration="width" :response-end-offset="responseEnd" @toggle-group="toggle" @toggle-branch="toggleBranch" @select-span="emit('select',$event)" />

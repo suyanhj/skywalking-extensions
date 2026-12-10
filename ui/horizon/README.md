@@ -1,4 +1,4 @@
-# Horizon HTTP 慢请求扩展
+# Horizon 入站与出站请求分析扩展
 
 以 Horizon v1.1.0 固定提交为基线。前端通过原 BFF 的 native Trace API 和现有 traces:read 权限读取数据，不连接 ES/BanyanDB、不修改 OAP、Agent 或业务代码，不增加认证旁路。普通应用 Native Trace 下方菜单 `/layer/general/http-traces`（分组时保留分组路径）；复用 LayerShell 服务选择和缓存目录，旧 `/operate/http-traces` 重定向到普通应用。
 
@@ -18,7 +18,7 @@ HORIZON_IMAGE=skywalking-horizon-http:dev bash ui/horizon/build.sh --docker
 
 Docker 使用固定上游的多阶段 Dockerfile 加小型版本补丁，分为两个独立构建上下文：干净上游（完整官方 package 产物）与 UI 扩展（版本接入文件及扩展目录）。首次完整构建后，修改扩展仅重新构建 SPA，复用 BFF、workspace、MCP、生产依赖等原有产物；无变更时所有构建层可命中缓存。BuildKit 按目标平台保存 pnpm store，版本升级时仍可复用已有依赖。第一次冷构建需构建原版 UI 和扩展 UI，耗时不会凭空消失。不要使用 `--no-cache` 或在每次构建前执行 docker builder prune。缓存命中取决于本机 builder 是否保留缓存及基础镜像是否变化。
 
-默认 Docker 工作区在退出后清理，源码缓存不清理。显式 `HORIZON_WORKDIR` 要求新目录且保留（Docker 模式包含 source、extension、Dockerfile）。`--prepare-docker` 只准备构建上下文供 CI 使用。默认镜像标签包含 Horizon 版本及扩展提交号。CI 复用 GitHub Actions 源码/原生 pnpm store 和 BuildKit GHA layer cache（cache mount 本身不跨 runner 导出），仍执行现有测试及镜像 smoke。
+默认 Docker 工作区在退出后清理，源码缓存不清理。显式 `HORIZON_WORKDIR` 要求新目录且保留（Docker 模式包含 source、extension、Dockerfile）。`--prepare-docker` 只准备构建上下文供 CI 使用。默认镜像标签包含 Horizon 版本及扩展提交号。本地 Docker 构建只编译生产代码及打包，不执行 Vitest，也不将前端 `*.test.*` / `*.spec.*` 纳入镜像构建阶段的类型检查：上游测试在一次性 build stage 中移除，扩展测试不进入 Docker overlay；源码缓存及 `--prepare-only` 工作区保留完整测试。生产 Vue/TypeScript 类型检查及 Vite 构建保持开启。CI 在独立的 integration job 执行完整现有测试及编译检查，通过后才构建镜像并执行 smoke。CI 复用 GitHub Actions 源码/原生 pnpm store 和 BuildKit GHA layer cache（cache mount 本身不跨 runner 导出）。
 
 ## 本地开发（需要 Node.js/pnpm，仅用于源码热更新）
 
@@ -33,7 +33,7 @@ Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证�
 
 ## 使用与功能
 
-在普通应用中选择服务，打开 Trace 下方的 HTTP 慢请求页面。进入页面不会自动扫描 Trace，执行查询后才加载数据。
+在普通应用中选择服务，打开 Trace 下方的「入站请求分析」页面（Entry + HTTP）。进入页面不会自动扫描 Trace，执行查询后才加载数据。
 
 | 模块 | 当前能力 |
 | --- | --- |
@@ -133,3 +133,9 @@ CI 覆盖入口/子调用筛选、查询分页、时间范围与 Trace ID、分�
 功能基线已由用户在实际环境确认视觉及主要交互符合预期；新一轮代码收尾仍需 CI，并按部署环境验证权限、历史实例、虚拟实体和事件、极长 Trace 与大时间窗性能。保留上一个可用镜像，回滚只需恢复镜像并重启 UI，不迁移 OAP 数据。
 
 精确全量 HTTP Entry 排行/分页仍是查询层待研究能力。OAP 10.4.0/11.1.0 Native TraceQueryCondition 无独立入口排序字段；原生 TraceQL V2 依赖 BanyanDB，不能把它视为 ES/JDBC 的入口精确查询方案。参见 [10.4.0](https://github.com/apache/skywalking/blob/v10.4.0/docs/en/api/traceql-service.md) / [11.1.0](https://github.com/apache/skywalking/blob/v11.1.0/docs/en/api/traceql-service.md) 官方文档。
+
+## 出站请求分析（HTTP / RPC）
+
+普通应用 Trace 下新增独立出站页面，仅匹配当前服务已采集的 Exit + HTTP / RPCFramework，不将 DB/Cache/MQ 作为独立查询对象；完整 Trace 仍保留这些调用。共享候选分页、缓存、取消、时间线、散点和 Span 详情。目标 Peer/域名、操作包含、HTTP Method/状态码、组件、实例、状态、耗时、Tag、Trace ID 及下游 Entry 关联可组合；HTTP 特有条件只匹配 HTTP。列表不展示 URL 查询参数或片段。无 Entry 的后台任务只要 OAP 候选返回即可纳入。
+
+目标汇总仅计算已扫描并缓存的匹配样本，可按目标/操作细分；P95 为样本最近秩，错误状态未知独立计数。来源按可确认父引用回溯本服务最近 Entry，未确认不推断第三方；指标复用入站组件，默认分类为调用方服务/实例，另有 JVM、线程池，直接使用已授权 Exit 的服务与实例标识，不依赖 Entry、Endpoint、目标 Peer 或近期实例目录；历史实例由 OAP 返回实际数据，缺失不补零。客户端关系及已关联的真实下游服务为独立按需分类，需确认目标与权限；目标匹配失败不影响自身指标。全部指标使用 Exit 开始前后各 10 分钟，服务关系是聚合指标而非 URL 级指标。没有全局 Exit 排名保证；排除高频 DB/Cache/MQ 可减少列表结果，但底层仍扫描候选 Trace，低命中可能扫描更多。暂不新增 OAP/Agent/存储接口。
