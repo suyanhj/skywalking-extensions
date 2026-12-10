@@ -114,21 +114,20 @@ Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证�
 
 ## Docker CI 与联调
 
-独立 Horizon CI 在集成测试通过后构建带缓存优化的官方 Dockerfile，检查镜像的两个提交标签；使用 readonly 模式和不可达 OAP 启动真实容器，验证健康接口、HTTP 页面深链接与原 Trace 页面 SPA fallback、打包 JS 中扩展存在、未登录事件 API 拒绝。通过后上传 amd64 Docker tar.gz、inspect.json 及 SHA256SUMS（保留 7 天，不发布仓库镜像）。此项不是浏览器登录或真实 OAP 联调。
+独立 Horizon CI 在集成测试通过后构建带缓存优化的官方 Dockerfile，检查镜像的两个提交标签；使用 readonly 模式和不可达 OAP 启动真实容器，验证健康接口、HTTP 页面深链接与原 Trace 页面 SPA fallback、打包 JS 中扩展存在、未登录事件 API 拒绝。通过后，main 或正式版本标签在 amd64、arm64 原生 runner 分别构建与 smoke 验证，直接将已验证镜像发布到 GHCR，PR 只验证 amd64，不推送镜像。不再导出 Docker tar.gz 压缩包。此项不是浏览器登录或真实 OAP 联调。
 
-下载 CI artifact 解压外层 ZIP 后：
+正式版本发布且 Package 已设为 Public 后：
 
 ```bash
-sha256sum -c SHA256SUMS
-docker load -i horizon-http.tar.gz
+docker pull ghcr.io/suyanhj/skywalking-horizon-ui:1.1.0-0.1.0
 docker run -d --name horizon-http -p 8081:8081 \\
   -e HORIZON_TEMPLATES_MODE=readonly \\
   -e HORIZON_OAP_QUERY_URL=http://YOUR_OAP:12800 \\
   -v /path/to/horizon.yaml:/app/horizon.yaml:ro \\
-  skywalking-horizon-http:ci
+  ghcr.io/suyanhj/skywalking-horizon-ui:1.1.0-0.1.0
 ```
 
-实际配置文件需包含已配置的认证（不要复用无用户的 CI 配置）；挂载配置时以其中的有效配置为准，OAP 10.x 需 readonly。OAP 11.x 可按实际模板管理能力选 live。使用现有 OAP 验证授权账号菜单/刷新、受限账号拒绝、同入口过滤、事件/指标可用性及原 Trace 页面。保留旧镜像作为回滚。当前 CI 只针对 linux/amd64，不代表 arm64 或生产 OAP 已验收。
+实际配置文件需包含已配置的认证（不要复用无用户的 CI 配置）；挂载配置时以其中的有效配置为准，OAP 10.x 需 readonly。OAP 11.x 可按实际模板管理能力选 live。使用现有 OAP 验证授权账号菜单/刷新、受限账号拒绝、同入口过滤、事件/指标可用性及原 Trace 页面。保留旧镜像作为回滚。主线和正式发布的 Docker smoke 同时验证 linux/amd64、linux/arm64；不代表生产 OAP 已验收。
 
 ## 验收与当前限制
 
