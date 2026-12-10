@@ -38,9 +38,10 @@ for revision in baseline before after; do
     rm -f "$agent/plugins/"spring-event*-plugin-*.jar "$agent/plugins/"threadpool-monitor-plugin-*.jar
     cp "$agent/bootstrap-plugins/"apm-jdk-threadpool-plugin-*.jar "$agent/plugins/"
     case "$revision" in
-        before) jars=("$old/plugins/spring-event/target/"spring-event-plugin-*-agent-"$version".jar)
+        before) jars=("$old/plugins/spring-event/target/"spring-event-plugin-"$version".jar)
+            if [[ ${#jars[@]} -eq 0 ]]; then jars=("$old/plugins/spring-event/target/"spring-event-plugin-*-agent-"$version".jar); fi
             [[ ${#jars[@]} -eq 1 ]]; cp "${jars[@]}" "$agent/plugins/" ;;
-        after) jars=(plugins/spring-event*/target/spring-event*-plugin-*-agent-"$version".jar)
+        after) jars=(plugins/spring-event*/target/spring-event*-plugin-"$version".jar)
             [[ ${#jars[@]} -eq 3 ]]; cp "${jars[@]}" "$agent/plugins/" ;;
     esac
     (cd "$agent/plugins" && sha256sum *.jar) > "$out/$revision-plugins.sha256"
