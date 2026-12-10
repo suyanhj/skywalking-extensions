@@ -118,7 +118,7 @@ bash scripts/smoke-test.sh
 
 使用对应支持的 JDK。Framework 单独测试仅覆盖标准命令式事件及只读指标，不代表完整 Boot 4 或 Reactive 事务兼容；新增分支先检查上游签名。详见 [AGENTS.md](AGENTS.md)。
 
-根 POM 管理全部 Spring/Boot 版本组合。默认 Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE，可用 `-Pboot-2.7` 或 `-Pboot-3.5` 切换（3.5 使用 JDK 21）。JAR 文件名使用根 POM 的 `extension.artifact.version`（不含 `-SNAPSHOT`）与 Agent 版本后缀；内部 Maven 开发坐标仍为 SNAPSHOT。每个 Agent 版本构建一套 Java 8 兼容产物：三个事件 JAR（公共、5.0–5.2、5.3+）及一个线程池 JAR，不按 Boot 版本重复打包。可用 `bash scripts/build.sh -pl demo -Pboot-3.5` 重建 Demo 后启动（匹配的插件 JAR 须已存在）。兼容性以实际 CI 为准。
+根 POM 管理全部 Spring/Boot 版本组合。默认 Boot 2.3.12.RELEASE / Spring 5.2.15.RELEASE，可用 `-Pboot-2.7` 或 `-Pboot-3.5` 切换（3.5 使用 JDK 21）。JAR 文件名仅使用插件名与 Agent 版本（例如 `spring-event-plugin-9.6.0.jar`），与官方插件命名风格一致；扩展项目版本由 Release Tag 与镜像标签标识，内部 Maven 开发坐标仍为 SNAPSHOT。升级时先移除旧版扩展 JAR（包括旧双版本命名），再复制新版四个 JAR，避免重复加载。每个 Agent 版本构建一套 Java 8 兼容产物：三个事件 JAR（公共、5.0–5.2、5.3+）及一个线程池 JAR，不按 Boot 版本重复打包。可用 `bash scripts/build.sh -pl demo -Pboot-3.5` 重建 Demo 后启动（匹配的插件 JAR 须已存在）。兼容性以实际 CI 为准。
 
 ## 兼容性目标
 
