@@ -11,7 +11,7 @@ const span={traceId:'t',segmentId:'s',spanId:0,serviceCode:'app',serviceInstance
 describe('metric scope and time',()=>{
   it('groups same-unit JVM metrics without replacing gaps, missing samples or errors',()=>{
     const specs=[...metricSpecs({name:'app',normal:true},span,false,true).filter(s=>s.entity.serviceInstanceName),
-      ...instanceHealthSpecs({name:'app',normal:true},span).filter(s=>!s.expression.startsWith('service_instance_'))];
+      ...instanceHealthSpecs({name:'app',normal:true},span).filter(s=>!s.expression.includes('service_instance_'))];
     const cards:MetricCard[]=specs.map(spec=>({spec,series:[{name:'1',points:[[120000,0],[180000,null]]}]}));
     const heapMax=cards.find(c=>c.spec.expression==='instance_jvm_memory_heap_max/1048576')!;
     heapMax.series=[];heapMax.error='not reported';

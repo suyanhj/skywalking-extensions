@@ -115,7 +115,7 @@ async function load(refresh=false){
       const endpoint=await endpointKnown(service,token);if(token!==generation)return;
       const instance=await instanceKnown(service,token);if(token!==generation)return;
       specs=metricSpecs({name:service.name,normal:true},span,endpoint,false);
-      if(instance)specs.push(...instanceHealthSpecs({name:service.name,normal:true},span).filter(s=>s.expression.startsWith('service_instance_')));
+      if(instance)specs.push(...instanceHealthSpecs({name:service.name,normal:true},span).filter(s=>s.expression.includes('service_instance_')));
       notice=[!endpoint?'接口目录未确认，跳过接口指标。':'',!instance?'实例目录未确认，跳过实例指标。':''].filter(Boolean).join(' ');
     }else{
       const instance=await instanceKnown(service,token);if(token!==generation)return;
@@ -128,7 +128,7 @@ async function load(refresh=false){
         return;
       }
       specs=[...metricSpecs(svc,span,false,true).filter(s=>s.entity.serviceInstanceName),
-        ...instanceHealthSpecs(svc,span).filter(s=>!s.expression.startsWith('service_instance_'))];
+        ...instanceHealthSpecs(svc,span).filter(s=>!s.expression.includes('service_instance_'))];
     }
     const collected:MetricCard[]=[];
     for(const spec of specs){

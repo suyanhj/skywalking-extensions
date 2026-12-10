@@ -23,6 +23,17 @@ beforeEach(()=>{
   mocks.instances.mockResolvedValue({reachable:true,instances:[{name:'i'}]});
 });
 describe('request metric categories',()=>{
+  it('combines service, endpoint and instance traffic but keeps JVM metrics in their own category',async()=>{
+    const w=mount(EntryMetrics,{props});
+    await w.get('[data-testid="metric-tab-traffic"]').trigger('click');await flushPromises();
+    expect(mocks.exec).toHaveBeenCalledTimes(9);
+    expect(mocks.exec.mock.calls.some(([q])=>q.expression==='100 - service_instance_sla/100')).toBe(true);
+    expect(w.findAll('.metric-fixture')).toHaveLength(5);
+    await w.get('[data-testid="metric-tab-jvm"]').trigger('click');await flushPromises();
+    expect(mocks.exec.mock.calls.slice(9).every(([q])=>q.expression.startsWith('instance_jvm_'))).toBe(true);
+    expect(w.findAll('.metric-fixture')).toHaveLength(6);
+    w.unmount();
+  });
   it('loads only the chosen exact dependency, caches it and never guesses an unmatched peer',async()=>{
     const w=mount(EntryMetrics,{props});
     expect(mocks.exec).not.toHaveBeenCalled();
