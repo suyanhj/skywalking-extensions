@@ -231,7 +231,7 @@ jobs:
 
   agent-image:
     needs: [generator, build, framework-compatibility]
-    if: ${{ always() && github.event_name == 'push' && needs.generator.result == 'success' && needs.build.result == 'success' && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
+    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')))) }}
     permissions:
       contents: read
       packages: write
@@ -286,11 +286,13 @@ jobs:
             case "$line" in plugin.*) grep -Fxq "$line" "$RUNNER_TEMP/actual-config";; esac
           done < ../agent.config
       - uses: docker/login-action@v3
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push tested architecture
+        if: github.event_name == 'push'
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -301,6 +303,7 @@ jobs:
 
   publish-image:
     needs: agent-image
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
