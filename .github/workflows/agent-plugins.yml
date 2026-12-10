@@ -181,7 +181,13 @@ jobs:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
           DEMO_BOOT: ${{ matrix.boot }}
           SW_TEST_CONFIG: ${{ matrix.boot != '2.7' }}
-        run: bash scripts/smoke-test.sh
+          FULL_SMOKE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix')) }}
+        run: |
+          if [[ "$FULL_SMOKE" == true ]]; then
+            bash scripts/smoke-test.sh --full
+          else
+            bash scripts/smoke-test.sh
+          fi
       - name: Upload canonical plugin artifacts
         if: matrix.boot == '2.3'
         uses: actions/upload-artifact@v4
