@@ -1,9 +1,10 @@
 name: Horizon extension
 on:
   pull_request:
-    paths: ['ui/horizon/**', '.github/workflows/horizon.yml']
+    paths: ['ui/horizon/**', '.github/workflows/horizon.yml', 'scripts/publish-image.sh', 'pom.xml']
   push:
     branches: [main]
+    tags: ['v*']
     paths: ['ui/horizon/**', '.github/workflows/horizon.yml']
   workflow_dispatch:
 permissions:
@@ -67,7 +68,14 @@ jobs:
 
   docker:
     needs: integration
-    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'push' && '["amd64","arm64"]' || '["amd64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 35
     env:
       HORIZON_IMAGE: skywalking-horizon-http:ci
@@ -96,24 +104,51 @@ jobs:
           file: ${{ runner.temp }}/horizon-docker/Dockerfile
           build-contexts: horizon_extension=${{ runner.temp }}/horizon-docker/extension
           load: true
+          platforms: linux/${{ matrix.arch }}
           tags: ${{ env.HORIZON_IMAGE }}
           labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
             io.github.suyanhj.horizon.upstream=${{ steps.prepare.outputs.upstream }}
-          cache-from: type=gha,scope=horizon-amd64
-          cache-to: type=gha,scope=horizon-amd64,mode=max,ignore-error=true
+          cache-from: type=gha,scope=horizon-${{ matrix.arch }}
+          cache-to: type=gha,scope=horizon-${{ matrix.arch }},mode=max,ignore-error=true
       - name: Verify image and offline runtime smoke
         run: bash ui/horizon/smoke-image.sh "$HORIZON_IMAGE"
-      - name: Export tested image
-        run: |
-          mkdir -p ui/horizon/target/image
-          docker image inspect "$HORIZON_IMAGE" > ui/horizon/target/image/inspect.json
-          docker save "$HORIZON_IMAGE" | gzip -1 > ui/horizon/target/image/horizon-http.tar.gz
-          cd ui/horizon/target/image
-          sha256sum horizon-http.tar.gz > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - name: Log in to GHCR
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
         with:
-          name: horizon-http-amd64-${{ github.sha }}
-          path: ui/horizon/target/image/
-          retention-days: 7
-          compression-level: 0
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push tested architecture
+        if: github.event_name == 'push'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/skywalking-horizon-ui"
+          target="$image:sha-$GITHUB_SHA-$ARCH"
+          docker tag "$HORIZON_IMAGE" "$target"
+          docker push "$target"
+
+  publish:
+    needs: docker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish multi-architecture tags
+        run: |
+          source ui/horizon/versions.env
+          bash scripts/publish-image.sh skywalking-horizon-ui "${HORIZON_VERSION#v}"
