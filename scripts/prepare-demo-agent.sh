@@ -17,7 +17,7 @@ prepare_demo_agent() (
     [[ ${#threadpool[@]} -eq 1 ]] || fail "Expected one official JDK threadpool plugin in $source_agent/bootstrap-plugins"
     jars=()
     for module in spring-event spring-event-5.0-5.2 spring-event-5.3-plus threadpool-monitor; do
-        matches=(plugins/"$module"/target/"$module"-plugin-*-agent-"$version".jar)
+        matches=(plugins/"$module"/target/"$module"-plugin-"$version".jar)
         [[ ${#matches[@]} -eq 1 && -f "${matches[0]}" ]] || fail "Expected one $module plugin for Agent $version. Run bash scripts/build.sh with the matching SW_AGENT_VERSION."
         jars+=("${matches[0]}")
     done
@@ -28,6 +28,6 @@ prepare_demo_agent() (
     cp -a "$source_agent/." "$agent/"
     bash scripts/append-config.sh "$agent/config/agent.config"
     cp "${threadpool[0]}" "$agent/plugins/"
-    rm -f "$agent/plugins/"spring-event*-plugin-*-agent-*.jar "$agent/plugins/"threadpool-monitor-plugin-*-agent-*.jar
+    rm -f "$agent/plugins/"spring-event*-plugin-*.jar "$agent/plugins/"threadpool-monitor-plugin-*.jar
     cp "${jars[@]}" "$agent/plugins/"
 )
