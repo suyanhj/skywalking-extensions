@@ -188,7 +188,7 @@ jobs:
         with:
           name: extension-plugins-agent-${{ steps.agent.outputs.version }}
           path: |
-            plugins/*/target/*-plugin-*.jar
+            plugins/*/target/*-plugin-${{ steps.agent.outputs.version }}.jar
           if-no-files-found: error
       - name: Upload version-specific Demo
         uses: actions/upload-artifact@v4
@@ -264,7 +264,7 @@ jobs:
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p image-context/plugins
           for plugin in spring-event spring-event-5.0-5.2 spring-event-5.3-plus threadpool-monitor; do
-            mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*-agent-$version.jar")
+            mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-$version.jar")
             [[ ${#jars[@]} -eq 1 ]]
             cp "${jars[0]}" image-context/plugins/
           done
@@ -367,8 +367,9 @@ jobs:
         run: |
           (cd release && sha256sum -c SHA256SUMS)
           if [[ "$INCLUDE_PLUGINS" == true ]]; then
+            version="$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)"
             for plugin in spring-event spring-event-5.0-5.2 spring-event-5.3-plus threadpool-monitor; do
-              mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*.jar")
+              mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-$version.jar")
               [[ ${#jars[@]} -eq 1 ]]
               cp "${jars[0]}" release/
             done
