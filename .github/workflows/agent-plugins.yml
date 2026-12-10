@@ -4,7 +4,6 @@ on:
     types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
-    tags: ['v*', 'generator-v*']
     paths:
       - 'tools/enhance-generator/**'
       - 'plugins/**'
@@ -14,6 +13,8 @@ on:
       - 'config/**'
       - 'pom.xml'
       - '.github/workflows/agent-plugins.yml'
+  # New tag refs are created by both git push and the GitHub Release UI.
+  create:
   workflow_dispatch:
     inputs:
       agent_version:
@@ -29,7 +30,7 @@ jobs:
   changes:
     # Keep a lightweight PR check even on UI-only changes. Explicit full
     # matrix labels, manual runs, release tags and main builds still run.
-    if: github.event.action != 'labeled' || github.event.label.name == 'full-matrix'
+    if: (github.event_name != 'create' || (github.event.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'generator-v')))) && (github.event.action != 'labeled' || github.event.label.name == 'full-matrix')
     runs-on: ubuntu-latest
     outputs:
       agent: ${{ steps.scope.outputs.agent }}
@@ -77,6 +78,12 @@ jobs:
         working-directory: tools/enhance-generator
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate newly created release tag
+        if: github.event_name == 'create'
+        working-directory: .
+        run: bash scripts/validate-release-tag.sh "$GITHUB_REF_NAME"
       - name: Determine available modules
         id: modules
         working-directory: .
@@ -231,7 +238,7 @@ jobs:
 
   agent-image:
     needs: [generator, build, framework-compatibility]
-    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')))) }}
+    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -286,13 +293,13 @@ jobs:
             case "$line" in plugin.*) grep -Fxq "$line" "$RUNNER_TEMP/actual-config";; esac
           done < ../agent.config
       - uses: docker/login-action@v3
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'create'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push tested architecture
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'create'
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -303,7 +310,7 @@ jobs:
 
   publish-image:
     needs: agent-image
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || github.event_name == 'create'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -325,10 +332,10 @@ jobs:
 
   release:
     needs: [generator, build, framework-compatibility, publish-image]
-    if: ${{ always() && github.event_name == 'push' && needs.generator.result == 'success' &&
-      ((github.ref == 'refs/heads/main' && (needs.generator.outputs.java == 'false' || (needs.build.result == 'success' && needs.publish-image.result == 'success'))) ||
-      (github.ref_type == 'tag' && (startsWith(github.ref_name, 'generator-v') ||
-      (startsWith(github.ref_name, 'v') && needs.build.result == 'success' && needs.framework-compatibility.result == 'success' && needs.publish-image.result == 'success')))) }}
+    if: ${{ always() && github.event_name == 'create' && github.event.ref_type == 'tag' &&
+      needs.generator.result == 'success' && (startsWith(github.ref_name, 'generator-v') ||
+      (startsWith(github.ref_name, 'v') && needs.build.result == 'success' &&
+      needs.framework-compatibility.result == 'success' && needs.publish-image.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -338,8 +345,7 @@ jobs:
           fetch-depth: 0
       - name: Verify release commit
         run: |
-          git fetch origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          bash scripts/validate-release-tag.sh "$GITHUB_REF_NAME"
       - name: Download generator binaries
         uses: actions/download-artifact@v4
         with:
@@ -369,9 +375,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            tag="main-${GITHUB_RUN_NUMBER}-${GITHUB_SHA:0:12}"
-            gh release create "$tag" release/* --target "$GITHUB_SHA" --prerelease --latest=false --generate-notes --title "$tag"
-          else
-            gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
-          fi
+          bash scripts/publish-release.sh "$GITHUB_REF_NAME" release/*
