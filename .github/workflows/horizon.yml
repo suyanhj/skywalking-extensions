@@ -44,7 +44,7 @@ jobs:
           git -C ui/horizon/target/docker-context/source diff --exit-code
           test ! -e ui/horizon/target/docker-context/source/apps/ui/src/features/http-traces
           # The native CI checkout retains tests; the Docker overlay does not.
-          test -f ui/horizon/target/horizon/apps/ui/src/features/http-traces/outbound.test.ts
+          test -f ui/horizon/target/horizon/apps/ui/src/features/http-traces/outbound/outbound.test.ts
           test -z "$(find ui/horizon/target/docker-context/extension -type f \( -name '*.test.*' -o -name '*.spec.*' \) -print -quit)"
           rm -rf ui/horizon/target/docker-context
       - name: Resolve pnpm store

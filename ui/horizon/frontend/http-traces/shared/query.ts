@@ -2,8 +2,8 @@
 import { bffClient } from '@/api/client';
 import { MAX_RECORD_RANGE_MS } from '@/utils/recordTimeRange';
 import type { NativeSpan } from '@/api/client';
-import { entries, type Entry, type Scope } from './entry';
-import { outboundEntries } from './outbound';
+import { entries, type Entry, type Scope } from './span';
+import { outboundEntries } from './exit';
 
 export interface Query extends Scope {
   layer:string;serviceId:string;traceId?:string;

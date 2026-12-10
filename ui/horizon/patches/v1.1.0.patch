@@ -7,8 +7,8 @@ diff --git a/apps/ui/src/shell/router/index.ts b/apps/ui/src/shell/router/index.
      // stays OFF and the LayerShell Switch picker stays visible.
 -    tab('trace', traces),
 +    tab('trace', traces),
-+    tab('http-traces', () => import('@/features/http-traces/HttpTracesView.vue'), { verb: 'traces:read' }),
-+    tab('outbound-traces', () => import('@/features/http-traces/OutboundTracesView.vue'), { verb: 'traces:read' }),
++    tab('http-traces', () => import('@/features/http-traces/inbound/InboundTracesView.vue'), { verb: 'traces:read' }),
++    tab('outbound-traces', () => import('@/features/http-traces/outbound/OutboundTracesView.vue'), { verb: 'traces:read' }),
      // Second trace tab — only surfaced when the layer's `traces.source`
      // is `both`. Native + Zipkin spans differ in format and query
      // conditions, so they get separate tabs rather than an in-tab toggle.

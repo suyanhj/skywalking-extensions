@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {describe,it,expect} from 'vitest';
 import type {NativeSpan} from '@/api/client';
-import {entries} from './entry';
+import {entries} from '../shared/span';
 import {childMatch,emptyChildFilter,linkedCalls,compareCohorts} from './cohorts';
 const scope={service:'app',startMs:0,endMs:100000};
 function span(p:Partial<NativeSpan>={}):NativeSpan{return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:1000,endTime:2000,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[],...p};}

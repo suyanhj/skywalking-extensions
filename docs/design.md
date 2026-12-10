@@ -33,7 +33,7 @@ V1 只读监控 Spring ThreadPoolTaskExecutor，在 createQueue 时记录标准�
 
 ## 4. Span Grouping
 
-已由 Horizon HTTP 扩展实现，独立原型已退役。正式分组逻辑位于 `ui/horizon/frontend/http-traces/timeline.ts`，通过官方瀑布组件展示，保持原始 Span 和父子层级。组件、线程与 SQL 子树折叠的现行规则及验证边界见 [Horizon 扩展说明](../ui/horizon/README.md)。不修改 Agent、OAP、存储、采样或 Trace 协议。
+已由 Horizon HTTP 扩展实现，独立原型已退役。正式分组逻辑位于 `ui/horizon/frontend/http-traces/shared/timeline.ts`，通过官方瀑布组件展示，保持原始 Span 和父子层级。组件、线程与 SQL 子树折叠的现行规则及验证边界见 [Horizon 扩展说明](../ui/horizon/README.md)。不修改 Agent、OAP、存储、采样或 Trace 协议。
 
 ### Span 上限
 

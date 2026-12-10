@@ -2,7 +2,7 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue';
 import type {NativeSpan} from '@/api/client';
-import type {Entry} from './entry';
+import type {Entry} from '../shared/span';
 import {compareCohorts} from './cohorts';
 const props=defineProps<{rows:Entry[];keys:string[];traces:Map<string,NativeSpan[]>}>();
 const report=computed(()=>compareCohorts(props.rows,new Set(props.keys),props.traces));

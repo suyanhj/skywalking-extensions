@@ -6,7 +6,7 @@ import type {NativeSpan} from '@/api/client';
 import {bffClient} from '@/api/client';
 import {useAuthStore} from '@/state/auth';
 import {parseEntryKey} from '@/utils/layerRoute';
-import type {Query} from './query';
+import type {Query} from '../shared/query';
 import {scopedEvents,entryEventsRequest} from './events';
 const props=defineProps<{query:Query;span:NativeSpan;response:NativeSpan;services:{id:string;name:string;normal:boolean|null}[]}>();
 const auth=useAuthStore();

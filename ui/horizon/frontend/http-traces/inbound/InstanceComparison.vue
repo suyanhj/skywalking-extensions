@@ -4,9 +4,9 @@ import { computed,ref,shallowRef,watch,onBeforeUnmount } from 'vue';
 import { bffClient } from '@/api/client';
 import { useAuthStore } from '@/state/auth';
 import type { NativeSpan } from '@/api/client';
-import type { Query } from './query';
-import { instanceComparisonSpecs,combineInstanceMetrics,readMetrics,METRIC_CONTEXT_MINUTES,type MetricCard } from './metrics';
-import MetricSeries from './MetricSeries.vue';
+import type { Query } from '../shared/query';
+import { instanceComparisonSpecs,combineInstanceMetrics,readMetrics,METRIC_CONTEXT_MINUTES,type MetricCard } from '../shared/metrics';
+import MetricSeries from '../shared/components/MetricSeries.vue';
 const props=defineProps<{query:Query;span:NativeSpan;response:NativeSpan;services:{id:string;name:string;normal:boolean|null}[]}>();
 const auth=useAuthStore();
 const service=computed(()=>{

@@ -6,8 +6,8 @@ const mocks=vi.hoisted(()=>({services:vi.fn(),endpoints:vi.fn(),instances:vi.fn(
 vi.mock('@/api/client',()=>({bffClient:{layer:{services:mocks.services,endpoints:mocks.endpoints,instances:mocks.instances},mqe:{exec:mocks.exec}}}));
 vi.mock('@/state/auth',()=>({useAuthStore:()=>({hasVerbOnLayer:mocks.permission})}));
 vi.mock('./MetricSeries.vue',()=>({default:{props:['card'],template:'<div class="metric-fixture">{{card.spec.title}}</div>'}}));
-import EntryMetrics from './EntryMetrics.vue';
-import {metricContextQuery} from './metrics';
+import EntryMetrics from './SpanMetrics.vue';
+import {metricContextQuery} from '../metrics';
 const now=Date.now()-60000;
 const root:NativeSpan={traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:now,endTime:now+100,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]};
 const exit=(id:number,layer:string,peer:string):NativeSpan=>({...root,spanId:id,parentSpanId:0,type:'Exit',layer,peer});

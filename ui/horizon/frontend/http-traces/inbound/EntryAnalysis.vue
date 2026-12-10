@@ -2,8 +2,8 @@
 <script setup lang="ts">
 import { computed,ref,watch } from 'vue';
 import type { NativeSpan } from '@/api/client';
-import type { Entry } from './entry';
-import { analyzeCalls,baselineChoices,recommendBaseline,compareCalls,componentCoverage,callStatistics,type CallStatsMode } from './analysis';
+import type { Entry } from '../shared/span';
+import { analyzeCalls,baselineChoices,recommendBaseline,compareCalls,componentCoverage,callStatistics,type CallStatsMode } from '../shared/analysis';
 import TraceStatsView from '@/render/widgets/TraceStatsView.vue';
 const props=defineProps<{entry:Entry;spans:NativeSpan[];candidates:Entry[];comparison:Entry[];
   traces:Map<string,NativeSpan[]>;startMs:number;endMs:number;instance:string;loading?:boolean;loaded?:boolean;loadError?:string}>();

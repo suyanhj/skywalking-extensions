@@ -15,16 +15,17 @@ import TraceListPanel from '@/render/widgets/TraceListPanel.vue';
 import {buildServiceColors} from '@/render/widgets/traceDetailShared';
 import {NO_TIME_RANGE} from '@/layer/traces/useTraceQueryMode';
 import {resolveRecordRange,recordRangeWarning,MAX_RECORD_RANGE_DAYS,SLOW_RECORD_RANGE_HOURS} from '@/utils/recordTimeRange';
-import {httpTraceMenuRows} from './navigation';
-import {readEntryPage,createEntryPaging,PAGE_SIZE,type Query,type Sample} from './query';
-import {exitInfo,matchesExit,callSource,linkedDestination,summarizeExits,targetKey,outboundEntries,type ExitFilters} from './outbound';
-import {instanceSamples} from './analysis';
-import {metricContextQuery} from './metrics';
-import type {Entry} from './entry';
+import {httpTraceMenuRows} from '../navigation';
+import {readEntryPage,createEntryPaging,PAGE_SIZE,type Query,type Sample} from '../shared/query';
+import {exitInfo,callSource,linkedDestination,outboundEntries} from '../shared/exit';
+import {matchesExit,summarizeExits,targetKey,type ExitFilters} from './outbound';
+import {instanceSamples} from '../shared/analysis';
+import {metricContextQuery} from '../shared/metrics';
+import type {Entry} from '../shared/span';
 const TraceDistribution=defineAsyncComponent(()=>import('@/render/widgets/TraceDistribution.vue'));
-const EntryTimeline=defineAsyncComponent(()=>import('./EntryTimeline.vue'));
+const EntryTimeline=defineAsyncComponent(()=>import('../shared/components/SpanTimeline.vue'));
 const SpanDetailModal=defineAsyncComponent(()=>import('@/render/widgets/SpanDetailModal.vue'));
-const EntryMetrics=defineAsyncComponent(()=>import('./EntryMetrics.vue'));
+const EntryMetrics=defineAsyncComponent(()=>import('../shared/components/SpanMetrics.vue'));
 const {t}=useI18n({useScope:'global'}),auth=useAuthStore(),layer=useLayerEntryKey();
 const {layers}=useLayers(),{selectedId}=useSelectedService();
 const serviceId=computed(()=>selectedId.value??'');
@@ -199,5 +200,5 @@ watch(()=>selected.value?.key,()=>{copyNotice.value='';});
 </section>
 <div v-else class="sw-card tr-empty">此应用未提供 Native Trace 或当前账号无 Trace 读取权限。</div>
 </template>
-<style scoped src="./request-layout.css"></style>
+<style scoped src="../shared/request-layout.css"></style>
 <style scoped>.exit-switch{display:flex;gap:6px}.exit-switch .sw-btn{padding:4px 12px}.exit-analysis{display:grid;gap:8px}.exit-analysis h4,.exit-analysis p{margin:0}.source-path{display:flex;flex-wrap:wrap;gap:6px}.source-path button+button:before{content:'→ ';color:var(--sw-fg-3)}.source-path button{overflow-wrap:anywhere}.tr-list-head label{display:flex;align-items:center;gap:4px}.tr-list-head select{width:auto}</style>

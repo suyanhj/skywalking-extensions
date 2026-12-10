@@ -2,8 +2,8 @@
 import {describe,it,expect,vi} from 'vitest';
 import {mount} from '@vue/test-utils';
 import type {NativeSpan} from '@/api/client';
-import {entries} from './entry';
-import EntryTimeline from './EntryTimeline.vue';
+import {entries} from '../span';
+import EntryTimeline from './SpanTimeline.vue';
 import TraceWaterfallView from '@/render/widgets/TraceWaterfallView.vue';
 vi.mock('vue-i18n',()=>({useI18n:()=>({t:(s:string)=>s})}));
 vi.mock('@/layer/service-map/useTopologyIcons',()=>({componentIconOrNull:()=>null}));
