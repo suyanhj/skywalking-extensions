@@ -12,6 +12,16 @@ describe('outbound requests',()=>{
     expect(exitInfo(a)).toMatchObject({host:'pay.example',operation:'/pay',method:'POST',status:'200'});
     expect(exitInfo(span({endpointName:'GET:/pay',tags:[{key:'http.method',value:'POST'},{key:'http.status_code',value:'200'},{key:'http.response.status_code',value:'500'}]}))).toMatchObject({method:'',status:''});
   });
+  it('keeps path-only HTTP exits with no method or URL tags',()=>{
+    const a=span({endpointName:'/v2/check',tags:[]});
+    const b=span({spanId:2,endpointName:'/v2/check',tags:[{key:'http.method',value:'POST'}]});
+    const rows=outboundEntries([a,b],scope);
+    expect(rows).toHaveLength(2);
+    expect(rows.find(r=>r.span.spanId===1)).toMatchObject({method:'',route:'/v2/check'});
+    expect(rows.filter(r=>matchesExit(r,[a,b],{protocol:'ALL',operation:'/v2/check'}))).toHaveLength(2);
+    expect(rows.filter(r=>matchesExit(r,[a,b],{protocol:'HTTP',operation:'/v2/check'}))).toHaveLength(2);
+    expect(rows.filter(r=>matchesExit(r,[a,b],{protocol:'HTTP',method:'POST',operation:'/v2/check'})).map(r=>r.span.spanId)).toEqual([2]);
+  });
   it('combines conditions on one Exit; RPC never matches an HTTP method or status',()=>{
     const a=span(),b=span({spanId:2,layer:'RPCFramework',isError:true});
     const rows=outboundEntries([a,b],scope);

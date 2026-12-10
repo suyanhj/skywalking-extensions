@@ -23,6 +23,7 @@ describe('outbound page',()=>{
   it('loads only on confirm, filters by protocol and opens the actual selected Exit',async()=>{
     const w=mount(OutboundTracesView);
     expect(mocks.list).not.toHaveBeenCalled();
+    expect(w.get('[data-testid="exit-protocol"]').findAll('option').map(o=>o.text())).toEqual(['ALL','HTTP','RPC']);
     await w.get('[data-testid="run-exit"]').trigger('click');await flushPromises();
     expect(w.findAll('tbody tr')).toHaveLength(2);expect(w.text()).not.toContain('Jedis/get');
     await w.get('[data-testid="exit-protocol"]').setValue('RPC');
