@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import {describe,it,expect} from 'vitest';
 import type {NativeSpan} from '@/api/client';
-import {entries} from './entry';
+import {entries} from './span';
 import {analyzeCalls,compareCalls,baselineChoices,recommendBaseline,instanceSamples,componentCoverage,callStatistics} from './analysis';
 const scope={service:'app',startMs:0,endMs:1000000};
 function span(p:Partial<NativeSpan>={}):NativeSpan{

@@ -4,13 +4,13 @@ import {ref,shallowRef,computed,watch,onBeforeUnmount} from 'vue';
 import {bffClient} from '@/api/client';
 import {useAuthStore} from '@/state/auth';
 import type {NativeSpan} from '@/api/client';
-import type {Entry} from './entry';
-import type {Query} from './query';
+import type {Entry} from '../span';
+import type {Query} from '../query';
 import {metricSpecs,instanceHealthSpecs,readMetrics,readThreadPoolMetrics,readDatasourceMetrics,
   dependencyCandidates,confirmDependency,dependencyMetricSpecs,dependencyLayers,METRIC_CONTEXT_MINUTES,groupedMetricCards,
-  type DependencyKind,type MetricService,type MetricCard,type MetricSpec} from './metrics';
+  type DependencyKind,type MetricService,type MetricCard,type MetricSpec} from '../metrics';
 import MetricSeries from './MetricSeries.vue';
-import {confirmExitTarget,linkedDestination,protocolOf,relationSpecs} from './outbound';
+import {confirmExitTarget,linkedDestination,protocolOf,relationSpecs} from '../exit';
 type Category='traffic'|'jvm'|'pool'|'datasource'|'relation'|DependencyKind;
 interface Result {cards:MetricCard[];notice?:string;pools?:Map<string,MetricCard[]>}
 const props=defineProps<{query:Query;span:NativeSpan;response:NativeSpan;entry:Entry;spans:NativeSpan[];services:MetricService[]}>();

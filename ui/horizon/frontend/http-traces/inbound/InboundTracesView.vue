@@ -17,25 +17,25 @@ import {NO_TIME_RANGE} from '@/layer/traces/useTraceQueryMode';
 import {resolveRecordRange,recordRangeWarning,MAX_RECORD_RANGE_DAYS,SLOW_RECORD_RANGE_HOURS} from '@/utils/recordTimeRange';
 import { useLayers, layerMenuRows } from '@/shell/useLayers';
 import { entryOf, layerPath } from '@/utils/layerRoute';
-import { httpTraceMenuRows } from './navigation';
+import { httpTraceMenuRows } from '../navigation';
 import TraceListPanel from '@/render/widgets/TraceListPanel.vue';
 import { useI18n } from 'vue-i18n';
 const TraceDistribution=defineAsyncComponent(()=>import('@/render/widgets/TraceDistribution.vue'));
 const SpanDetailModal=defineAsyncComponent(()=>import('@/render/widgets/SpanDetailModal.vue'));
-const EntryTimeline=defineAsyncComponent(()=>import('./EntryTimeline.vue'));
-const EntryMetrics=defineAsyncComponent(()=>import('./EntryMetrics.vue'));
+const EntryTimeline=defineAsyncComponent(()=>import('../shared/components/SpanTimeline.vue'));
+const EntryMetrics=defineAsyncComponent(()=>import('../shared/components/SpanMetrics.vue'));
 const EntryEvents=defineAsyncComponent(()=>import('./EntryEvents.vue'));
 const EntryAnalysis=defineAsyncComponent(()=>import('./EntryAnalysis.vue'));
 const InstanceComparison=defineAsyncComponent(()=>import('./InstanceComparison.vue'));
 const CohortComparison=defineAsyncComponent(()=>import('./CohortComparison.vue'));
 import {childMatch,childFilterActive,emptyChildFilter,linkedCalls} from './cohorts';
 
-import { sameRoute,instanceSamples } from './analysis';
-import { metricContextQuery } from './metrics';
-import { parseShare, shareParams, type SharedEntry } from './share';
+import { sameRoute,instanceSamples } from '../shared/analysis';
+import { metricContextQuery } from '../shared/metrics';
+import { parseShare, shareParams, type SharedEntry } from '../shared/share';
 import { buildServiceColors } from '@/render/widgets/traceDetailShared';
-import { coverage, filterEntries, spanKey, type Entry, type Filters } from './entry';
-import { readPage,readEntryPage,createEntryPaging,entryContextQuery,PAGE_SIZE, type Query, type Sample } from './query';
+import { coverage, filterEntries, spanKey, type Entry, type Filters } from '../shared/span';
+import { readPage,readEntryPage,createEntryPaging,entryContextQuery,PAGE_SIZE, type Query, type Sample } from '../shared/query';
 const { layers } = useLayers();
 const {t}=useI18n({useScope:'global'});
 const auth=useAuthStore();
@@ -501,4 +501,4 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
   </section>
   <div v-else class="sw-card tr-empty">此应用未提供 Native Trace 或当前账号无 Trace 读取权限。</div>
 </template>
-<style scoped src="./request-layout.css"></style>
+<style scoped src="../shared/request-layout.css"></style>

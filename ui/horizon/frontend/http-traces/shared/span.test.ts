@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, it } from 'vitest';
 import type { NativeSpan } from '@/api/client';
-import { coverage, entries, filterEntries, descendants } from './entry';
+import { coverage, entries, filterEntries, descendants } from './span';
 import { forest, timelineRows, maxDuration } from './timeline';
 function span(overrides: Partial<NativeSpan> = {}): NativeSpan {
   return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',

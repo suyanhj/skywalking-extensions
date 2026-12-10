@@ -100,13 +100,17 @@ Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证�
 
 | 位置 | 用途 |
 | --- | --- |
-| frontend/http-traces/ | 独立 Vue 页面、入口/树/统计/查询算法及测试 |
+| frontend/http-traces/inbound/ | 入站页面、入口调用分析、事件及样本/实例对比 |
+| frontend/http-traces/outbound/ | 出站页面、Exit 筛选及目标汇总 |
+| frontend/http-traces/shared/ | Span 识别、查询分页、树与统计、指标、分享参数及共享样式 |
+| frontend/http-traces/shared/components/ | 共享 SpanTimeline、SpanMetrics、MetricSeries 组件 |
+| frontend/http-traces/navigation.ts | 两个请求分析页面的菜单接入 |
 | patches/v1.1.0.patch | 路由、菜单、官方瀑布/统计/标签/图表及可选 API 取消信号 |
 | versions.env | 固定官方版本、提交及全部 UI overlay 目标 |
 | build.sh / install.sh | 缓存构建、版本检查、幂等安装 |
 | patches/v1.1.0.docker.patch / smoke-image.sh | Docker 增量构建及镜像验证 |
 
-共享组件增强均为可选参数，原生调用方式不变。升级官方版本时调整固定提交和补丁，校验每个 overlay 目标与接口；不维护完整 Horizon Fork。历史需求及验收场景见 [需求评审](../../docs/horizon-http-traces.md)，其早期方案不作为当前功能说明。
+入站与出站模块仅依赖 shared 及公共导航，不互相引用；shared 不依赖具体页面。测试随所属模块存放，CI 递归运行整个扩展目录；路由、安装目标及构建命令保持不变。共享组件增强均为可选参数，原生调用方式不变。升级官方版本时调整固定提交和补丁，校验每个 overlay 目标与接口；不维护完整 Horizon Fork。历史需求及验收场景见 [需求评审](../../docs/horizon-http-traces.md)，其早期方案不作为当前功能说明。
 
 ## Docker CI 与联调
 

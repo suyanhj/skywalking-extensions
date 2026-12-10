@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 import {describe,it,expect} from 'vitest';
 import type {NativeSpan} from '@/api/client';
-import {outboundEntries,exitInfo,matchesExit,callSource,linkedDestination,summarizeExits,confirmExitTarget,relationSpecs} from './outbound';
+import {outboundEntries,exitInfo,callSource,linkedDestination,confirmExitTarget,relationSpecs} from '../shared/exit';
+import {matchesExit,summarizeExits} from './outbound';
 const scope={service:'app',startMs:1000,endMs:5000};
 function span(o:Partial<NativeSpan>={}):NativeSpan{return {traceId:'t',segmentId:'s',spanId:1,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:2000,endTime:2200,endpointName:'/pay',type:'Exit',layer:'Http',peer:'pay.example:443',component:'OkHttp',isError:false,tags:[{key:'url',value:'https://pay.example/pay?token=secret#fragment'},{key:'http.method',value:'POST'},{key:'http.status_code',value:'200'}],logs:[],attachedEvents:[],...o};}
 describe('outbound requests',()=>{

@@ -3,7 +3,7 @@ import type { MqeEntity, ExpressionResult } from '@skywalking-horizon-ui/api-cli
 import type { NativeSpan } from '@/api/client';
 import { bffClient } from '@/api/client';
 import type { Query } from './query';
-import {descendants,type Entry} from './entry';
+import {descendants,type Entry} from './span';
 
 /** Fixed minute-resolution context around the selected HTTP entry, independent
  * of the candidate query and of long-lived asynchronous spans. */

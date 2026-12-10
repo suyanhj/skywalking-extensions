@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NativeSpan } from '@/api/client';
-import { spanKey,type Entry } from './entry';
-import { forest,type Node } from './timeline';
+import { spanKey,type Entry } from '../shared/span';
+import { forest,type Node } from '../shared/timeline';
 export interface ChildFilter {component:string;service:string;minMs:number|null;error:boolean;entrySuccess:boolean}
 export const emptyChildFilter=():ChildFilter=>({component:'',service:'',minMs:null,error:false,entrySuccess:false});
 export function childFilterActive(f:ChildFilter){return !!(f.component||f.service||f.minMs!==null||f.error||f.entrySuccess);}

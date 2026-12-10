@@ -17,10 +17,10 @@ vi.mock('@/shell/useLayers',()=>({useLayers:()=>({layers:ref([{key:'general'}])}
 vi.mock('@/utils/clipboard',()=>({copyText:async()=>true}));
 vi.mock('@/render/widgets/TraceListPanel.vue',()=>({__esModule:true,default:{template:'<div />'}}));
 vi.mock('@/render/widgets/traceDetailShared',()=>({buildServiceColors:()=>new Map()}));
-vi.mock('./EntryTimeline.vue',()=>({__esModule:true,default:{template:'<div>timeline fixture</div>'}}));
+vi.mock('../shared/components/SpanTimeline.vue',()=>({__esModule:true,default:{template:'<div>timeline fixture</div>'}}));
 vi.mock('./EntryAnalysis.vue',()=>({__esModule:true,default:{emits:['load'],template:'<div>analysis fixture <button data-testid="load-scatter" @click="$emit(\'load\')">load</button></div>'}}));
 vi.mock('@/render/widgets/TraceDistribution.vue',()=>({__esModule:true,default:{template:'<div>scatter fixture</div>'}}));
-import HttpTracesView from './HttpTracesView.vue';
+import HttpTracesView from './InboundTracesView.vue';
 let w:VueWrapper;
 function span(id:string,method='GET'):NativeSpan{
  const now=Date.now()-1000;

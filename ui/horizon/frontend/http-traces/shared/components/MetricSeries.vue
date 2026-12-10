@@ -3,7 +3,7 @@
 import {computed} from 'vue';
 import TimeChart from '@/components/charts/TimeChart.vue';
 import {colorForMetric} from '@/utils/metricColor';
-import {responseBuckets,type MetricCard} from './metrics';
+import {responseBuckets,type MetricCard} from '../metrics';
 const props=defineProps<{card:MetricCard;startMs:number;endMs:number;responseStart:number;responseEnd:number}>();
 const series=computed(()=>props.card.series.map(s=>({label:s.name,data:s.points.map(p=>p[1])})));
 const labels=computed(()=>props.card.series[0]?.points.map(p=>new Date(p[0]).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',hour12:false}))??[]);

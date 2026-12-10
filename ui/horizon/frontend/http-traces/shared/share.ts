@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { Entry,Filters } from './entry';
+import type { Entry,Filters } from './span';
 import { MAX_RECORD_RANGE_MS } from '@/utils/recordTimeRange';
 import type { Query } from './query';
 export interface SharedEntry {

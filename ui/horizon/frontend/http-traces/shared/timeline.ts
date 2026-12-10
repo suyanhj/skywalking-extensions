@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NativeSpan } from '@/api/client';
-import { parentKey, spanKey, type Entry } from './entry';
+import { parentKey, spanKey, type Entry } from './span';
 
 export interface Node {
   span: NativeSpan;

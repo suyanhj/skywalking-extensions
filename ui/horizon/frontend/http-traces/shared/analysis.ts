@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { NativeSpan } from '@/api/client';
-import { spanKey, type Entry } from './entry';
+import { spanKey, type Entry } from './span';
 import { forest, type Node } from './timeline';
 
 const validTime=(s:NativeSpan)=>Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime;

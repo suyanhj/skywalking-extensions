@@ -5,7 +5,7 @@ import type { ExpressionResult } from '@skywalking-horizon-ui/api-client';
 vi.mock('@/api/client',()=>({bffClient:{}}));
 import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets,threadPoolCards,dependencyCandidates,confirmDependency,dependencyMetricSpecs,instanceHealthSpecs,datasourceCards,groupedMetricCards,type MetricCard } from './metrics';
 import { parseShare,shareParams } from './share';
-import type { Entry } from './entry';
+import type { Entry } from './span';
 const span={traceId:'t',segmentId:'s',spanId:0,serviceCode:'app',serviceInstanceName:'i',
   endpointName:'POST:/orders',startTime:120000,endTime:120263} as NativeSpan;
 describe('metric scope and time',()=>{
