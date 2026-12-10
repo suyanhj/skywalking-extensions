@@ -6,7 +6,7 @@ import type { Query } from './query';
 
 /** Fixed minute-resolution context around the selected HTTP entry, independent
  * of the candidate query and of long-lived asynchronous spans. */
-export const METRIC_CONTEXT_MINUTES=5;
+export const METRIC_CONTEXT_MINUTES=10;
 export function metricContextQuery(q:Query,response:NativeSpan):Query{
   const at=response.startTime;
   return {...q,noTimeRange:false,traceId:undefined,endpointId:undefined,
@@ -120,4 +120,52 @@ export function combineInstanceMetrics(cards:MetricCard[]):MetricCard|null{
     for(const s of card.series)series.push({...s,name:name+(card.series.length>1?' · '+s.name:'')});
   }
   return {spec:first.spec,series,error:errors.length?errors.join('；'):undefined};
+}
+
+/** One existing instance-scoped meter read. Keep unlike quantities separate,
+ * and require explicit pool_name/metric_type labels rather than guessing
+ * a pool from a thread suffix. -1 denotes an unavailable custom gauge. */
+const poolGroups=[
+  {title:'工作线程',unit:'线程',types:['active_size','pool_size','largest_pool_size']},
+  {title:'线程配置',unit:'线程',types:['core_pool_size','max_pool_size']},
+  {title:'队列',unit:'任务',types:['queue_size','queue_capacity']},
+  {title:'累计任务',unit:'任务',types:['task_count','completed_task_count']},
+];
+export interface PoolMetricResult {pools:Map<string,MetricCard[]>;error?:string}
+export function threadPoolCards(spec:MetricSpec,result:ExpressionResult,startMs:number,endMs:number):PoolMetricResult{
+  const pools=new Map<string,MetricCard[]>();
+  if(result.type!=='TIME_SERIES_VALUES'||result.error)return {pools,error:result.error||'OAP 未返回线程池时间序列'};
+  const byPool=new Map<string,Map<string,MetricSeries>>();
+  for(const row of result.results??[]){
+    const labels=row.metric?.labels??[];
+    const pool=labels.find(x=>x.key==='pool_name')?.value;
+    const type=labels.find(x=>x.key==='metric_type')?.value;
+    if(!pool||!type||!poolGroups.some(g=>g.types.includes(type)))continue;
+    const series=metricSeries({...result,results:[row]},startMs,endMs)[0];
+    if(!series)continue;
+    const points:MetricSeries['points']=series.points.map(([at,n])=>[at,n!==null&&n>=0?n:null]);
+    if(!points.some(p=>p[1]!==null))continue;
+    const metrics=byPool.get(pool)??new Map<string,MetricSeries>();
+    // An instance-scoped pool/type is expected to resolve to one series.
+    // Do not merge a duplicate identity into an invented aggregate.
+    if(!metrics.has(type))metrics.set(type,{name:type,points});
+    byPool.set(pool,metrics);
+  }
+  for(const [pool,metrics] of byPool){
+    const cards=poolGroups.flatMap(group=>{
+      const series=group.types.flatMap(type=>{const s=metrics.get(type);return s?[s]:[];});
+      return series.length?[{spec:{...spec,title:'线程池 · '+group.title,unit:group.unit},series}]:[];
+    });
+    if(cards.length)pools.set(pool,cards);
+  }
+  return {pools};
+}
+export async function readThreadPoolMetrics(service:{name:string;normal:boolean},span:NativeSpan,q:Query,signal:AbortSignal):Promise<PoolMetricResult>{
+  const pools=new Map<string,MetricCard[]>();
+  if(service.name!==span.serviceCode||!service.normal||!span.serviceInstanceName)return {pools};
+  const spec:MetricSpec={title:'线程池',expression:'meter_thread_pool',unit:'',entity:{serviceName:service.name,normal:true,serviceInstanceName:span.serviceInstanceName}};
+  try{
+    const response=await bffClient.mqe.exec({expression:spec.expression,entity:spec.entity,step:'MINUTE',startMs:q.startMs,endMs:q.endMs},signal);
+    return threadPoolCards(spec,response.result,q.startMs,q.endMs);
+  }catch(e){return {pools,error:String(e)};}
 }

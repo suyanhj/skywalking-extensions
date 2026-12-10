@@ -3,20 +3,33 @@ import { describe,expect,it,vi } from 'vitest';
 import type { NativeSpan } from '@/api/client';
 import type { ExpressionResult } from '@skywalking-horizon-ui/api-client';
 vi.mock('@/api/client',()=>({bffClient:{}}));
-import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets } from './metrics';
+import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets,threadPoolCards } from './metrics';
 import { parseShare,shareParams } from './share';
 import type { Entry } from './entry';
 const span={traceId:'t',segmentId:'s',spanId:0,serviceCode:'app',serviceInstanceName:'i',
   endpointName:'POST:/orders',startTime:120000,endTime:120263} as NativeSpan;
 describe('metric scope and time',()=>{
-  it('anchors metrics to a fixed ten-minute window regardless of search size, no-time lookup or long trace tail',()=>{
+  it('anchors metrics to a fixed twenty-minute window regardless of search size, no-time lookup or long trace tail',()=>{
     const q={layer:'general',serviceId:'a.1',service:'app',startMs:1,endMs:86400000,traceId:'t',noTimeRange:true};
     const response={...span,startTime:3600123,endTime:3600123+3000000};
-    expect(metricContextQuery(q,response)).toMatchObject({startMs:3300123,endMs:3900123,noTimeRange:false});
+    expect(metricContextQuery(q,response)).toMatchObject({startMs:3000123,endMs:4200123,noTimeRange:false});
     expect(metricContextQuery({...q,noTimeRange:false,startMs:3500000},response)).toEqual(metricContextQuery(q,response));
-    expect(responseBuckets(3300123,3900123,response.startTime,response.endTime)).toEqual({from:5,to:10,startVisible:true,endVisible:false});
-    expect(responseBuckets(3300123,3900123,response.startTime,response.startTime+200)).toEqual({from:5,to:5,startVisible:true,endVisible:true});
-    expect(responseBuckets(3300123,3900123,4200000,4300000)).toBeNull();
+    expect(responseBuckets(3000123,4200123,response.startTime,response.endTime)).toEqual({from:10,to:20,startVisible:true,endVisible:false});
+    expect(responseBuckets(3000123,4200123,response.startTime,response.startTime+200)).toEqual({from:10,to:10,startVisible:true,endVisible:true});
+    expect(responseBuckets(3000123,4200123,4300000,4400000)).toBeNull();
+  });
+  it('separates pool names and quantities, preserves zero and ignores unavailable gauges',()=>{
+    const spec={title:'线程池',expression:'meter_thread_pool',unit:'',entity:{serviceName:'app',normal:true,serviceInstanceName:'i'}};
+    const row=(pool:string,type:string,value:string)=>({metric:{labels:[{key:'pool_name',value:pool},{key:'metric_type',value:type}]},values:[{id:'120000',value}]});
+    const result:ExpressionResult={type:'TIME_SERIES_VALUES',results:[
+      row('spring:BizEvent','active_size','3'),row('spring:BizEvent','queue_size','0'),
+      row('spring:BizEvent','queue_capacity','-1'),row('spring:Other','pool_size','8'),
+      row('spring:Other','task_count','100'),row('spring:Other','unknown','9')]};
+    const data=threadPoolCards(spec,result,120000,180000);
+    expect([...data.pools.keys()]).toEqual(['spring:BizEvent','spring:Other']);
+    expect(data.pools.get('spring:BizEvent')?.map(c=>c.series.map(s=>s.name))).toEqual([['active_size'],['queue_size']]);
+    expect(data.pools.get('spring:BizEvent')?.[1]?.series[0]?.points[0]).toEqual([120000,0]);
+    expect(data.pools.get('spring:Other')?.map(c=>c.series.map(s=>s.name))).toEqual([['pool_size'],['task_count']]);
   });
   it('never reuses original service or unknown instance / endpoint',()=>{
     expect(metricSpecs({name:'other',normal:true},span,true,true)).toEqual([]);

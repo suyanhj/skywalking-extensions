@@ -5,7 +5,7 @@ import { bffClient } from '@/api/client';
 import { useAuthStore } from '@/state/auth';
 import type { NativeSpan } from '@/api/client';
 import type { Query } from './query';
-import { instanceComparisonSpecs,combineInstanceMetrics,readMetrics,type MetricCard } from './metrics';
+import { instanceComparisonSpecs,combineInstanceMetrics,readMetrics,METRIC_CONTEXT_MINUTES,type MetricCard } from './metrics';
 import MetricSeries from './MetricSeries.vue';
 const props=defineProps<{query:Query;span:NativeSpan;response:NativeSpan;services:{id:string;name:string;normal:boolean|null}[]}>();
 const auth=useAuthStore();
@@ -68,7 +68,7 @@ async function compare(){
   <section class="compare">
     <h4>同服务实例 JVM 指标对照</h4>
     <p>{{span.serviceCode}} · 当前实例 {{span.serviceInstanceName||'未知'}}</p>
-    <p class="hint">按需查询当前与一个其他实例，最多 8 次 MQE。两者使用所选 HTTP 请求开始前后各 5 分钟的固定窗口；标线表示请求所在分钟，其他实例不一定处理了此请求。</p>
+    <p class="hint">按需查询当前与一个其他实例，最多 8 次 MQE。两者使用所选 HTTP 请求开始前后各 {{METRIC_CONTEXT_MINUTES}} 分钟的固定窗口；标线表示请求所在分钟，其他实例不一定处理了此请求。</p>
     <p v-if="!eligible" class="hint">服务/实例无法确认或无指标权限，无法对照。</p>
     <div class="actions">
       <button type="button" class="sw-btn" :disabled="!eligible||busy" @click="loadRoster">读取实例目录</button>
