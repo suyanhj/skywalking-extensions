@@ -161,7 +161,7 @@ export function callStatistics(analysis:CallAnalysis,entry:Entry,mode:CallStatsM
   const groups=new Map<string,{name:string;service:string;path:string;members:NativeSpan[]}>();
   for(const g of analysis.groups)for(const s of g.members){
     if(responseOnly&&validTime(s)&&(s.startTime>entry.span.endTime||s.endTime<entry.span.startTime))continue;
-    const name=statsName(s,foldThreads);
+    const name=statsName(s,mode==='name'&&foldThreads);
     const key=JSON.stringify(mode==='name'?[s.serviceCode,name]:[g.key]);
     const item=groups.get(key)??{name,service:s.serviceCode,path:mode==='path'?g.path:'',members:[]};
     item.members.push(s);groups.set(key,item);
