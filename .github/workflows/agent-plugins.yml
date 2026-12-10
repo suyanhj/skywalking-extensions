@@ -8,6 +8,7 @@ on:
     paths:
       - 'tools/enhance-generator/**'
       - 'plugins/**'
+      - 'docker/agent/**'
       - 'demo/**'
       - 'scripts/**'
       - 'config/**'
@@ -53,7 +54,7 @@ jobs:
             git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/agent-changes"
             while IFS= read -r -d '' path; do
               case "$path" in
-                tools/enhance-generator/*|plugins/*|demo/*|scripts/*|config/*|pom.xml|.github/workflows/agent-plugins.yml)
+                tools/enhance-generator/*|plugins/*|docker/agent/*|demo/*|scripts/*|config/*|pom.xml|.github/workflows/agent-plugins.yml)
                   agent=true
                   break
                   ;;
@@ -228,12 +229,103 @@ jobs:
       - name: Smoke test with actual Agent
         run: bash scripts/smoke-test.sh
 
-  release:
+  agent-image:
     needs: [generator, build, framework-compatibility]
+    if: ${{ always() && github.event_name == 'push' && needs.generator.result == 'success' && needs.build.result == 'success' && (github.ref == 'refs/heads/main' || (startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: extension-plugins-agent-*
+          path: artifacts
+          merge-multiple: true
+      - name: Prepare verified plugin image context
+        id: prepare
+        run: |
+          version="$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p image-context/plugins
+          for plugin in spring-event spring-event-5.0-5.2 spring-event-5.3-plus threadpool-monitor; do
+            mapfile -t jars < <(find artifacts -type f -name "$plugin-plugin-*-agent-$version.jar")
+            [[ ${#jars[@]} -eq 1 ]]
+            cp "${jars[0]}" image-context/plugins/
+          done
+          cp config/agent.config image-context/
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: image-context
+          file: docker/agent/Dockerfile
+          platforms: linux/${{ matrix.arch }}
+          build-args: AGENT_VERSION=${{ steps.prepare.outputs.version }}
+          load: true
+          tags: skywalking-agent-extension:ci
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=agent-${{ matrix.arch }}
+          cache-to: type=gha,scope=agent-${{ matrix.arch }},mode=max,ignore-error=true
+      - name: Verify installed plugin bytes and configuration
+        run: |
+          image=skywalking-agent-extension:ci
+          cd image-context/plugins
+          sha256sum *.jar > "$RUNNER_TEMP/expected-jars"
+          docker run --rm --entrypoint /bin/sh "$image" -c 'cd /skywalking/agent/plugins && sha256sum "$@"' sh *.jar > "$RUNNER_TEMP/actual-jars"
+          diff -u "$RUNNER_TEMP/expected-jars" "$RUNNER_TEMP/actual-jars"
+          docker run --rm --entrypoint /bin/sh "$image" -c 'test -f /skywalking/agent/skywalking-agent.jar && cat /skywalking/agent/config/agent.config' > "$RUNNER_TEMP/actual-config"
+          while IFS= read -r line; do
+            case "$line" in plugin.*) grep -Fxq "$line" "$RUNNER_TEMP/actual-config";; esac
+          done < ../agent.config
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push tested architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/skywalking-java-agent"
+          target="$image:sha-$GITHUB_SHA-$ARCH"
+          docker tag skywalking-agent-extension:ci "$target"
+          docker push "$target"
+
+  publish-image:
+    needs: agent-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish multi-architecture tags
+        run: |
+          version="$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)"
+          bash scripts/publish-image.sh skywalking-java-agent "$version"
+
+  release:
+    needs: [generator, build, framework-compatibility, publish-image]
     if: ${{ always() && github.event_name == 'push' && needs.generator.result == 'success' &&
-      ((github.ref == 'refs/heads/main' && (needs.generator.outputs.java == 'false' || needs.build.result == 'success')) ||
+      ((github.ref == 'refs/heads/main' && (needs.generator.outputs.java == 'false' || (needs.build.result == 'success' && needs.publish-image.result == 'success'))) ||
       (github.ref_type == 'tag' && (startsWith(github.ref_name, 'generator-v') ||
-      (startsWith(github.ref_name, 'v') && needs.build.result == 'success' && needs.framework-compatibility.result == 'success')))) }}
+      (startsWith(github.ref_name, 'v') && needs.build.result == 'success' && needs.framework-compatibility.result == 'success' && needs.publish-image.result == 'success')))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
