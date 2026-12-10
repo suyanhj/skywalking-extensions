@@ -7,6 +7,7 @@ vi.mock('@/api/client',()=>({bffClient:{layer:{services:mocks.services,endpoints
 vi.mock('@/state/auth',()=>({useAuthStore:()=>({hasVerbOnLayer:mocks.permission})}));
 vi.mock('./MetricSeries.vue',()=>({default:{props:['card'],template:'<div class="metric-fixture">{{card.spec.title}}</div>'}}));
 import EntryMetrics from './EntryMetrics.vue';
+import {metricContextQuery} from './metrics';
 const now=Date.now()-60000;
 const root:NativeSpan={traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:now,endTime:now+100,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]};
 const exit=(id:number,layer:string,peer:string):NativeSpan=>({...root,spanId:id,parentSpanId:0,type:'Exit',layer,peer});
@@ -79,5 +80,67 @@ describe('request metric categories',()=>{
     expect(w.get('[data-testid="metric-tab-database"]').attributes('disabled')).toBeDefined();
     expect(mocks.services).not.toHaveBeenCalled();expect(mocks.exec).not.toHaveBeenCalled();
     w.unmount();
+  });
+});
+
+describe('outbound source metrics',()=>{
+  function outboundProps(overrides:Partial<NativeSpan>={}){
+    const startTime=Date.now()-3*86400000;
+    const span={...exit(7,'Http','api.netease.im:443'),parentSpanId:-1,endpointName:'/v2/check',startTime,endTime:startTime+32,...overrides};
+    return {...props,span,response:span,entry:{span,key:JSON.stringify([span.traceId,span.segmentId,span.spanId]),method:'',route:span.endpointName,duration:32},
+      spans:[span],query:metricContextQuery(props.query,span)};
+  }
+  it('queries historical source service and instance directly from Exit without endpoint, entry, peer directory or instance lookups',async()=>{
+    const p=outboundProps();
+    const w=mount(EntryMetrics,{props:p});
+    expect(w.get('[data-testid="metric-tab-traffic"]').text()).toBe('服务 / 实例');
+    expect(w.find('[data-testid="metric-tab-database"]').exists()).toBe(false);
+    expect(w.find('[data-testid="metric-tab-downstream"]').exists()).toBe(false);
+    await w.get('[data-testid="metric-tab-traffic"]').trigger('click');await flushPromises();
+    expect(mocks.exec).toHaveBeenCalledTimes(6);
+    expect(mocks.endpoints).not.toHaveBeenCalled();expect(mocks.instances).not.toHaveBeenCalled();expect(mocks.services).not.toHaveBeenCalled();
+    expect(mocks.exec.mock.calls.every(([q])=>q.entity.serviceName==='app'&&!q.entity.endpointName&&q.startMs===p.span.startTime-600000&&q.endMs===p.span.startTime+600000)).toBe(true);
+    expect(mocks.exec.mock.calls.filter(([q])=>q.entity.serviceInstanceName==='i')).toHaveLength(3);
+    await w.get('[data-testid="metric-tab-jvm"]').trigger('click');await flushPromises();
+    expect(w.findAll('.metric-fixture')).toHaveLength(6);
+    expect(mocks.exec.mock.calls.slice(6).every(([q])=>q.entity.serviceInstanceName==='i'&&q.expression.startsWith('instance_jvm_'))).toBe(true);
+    await w.get('[data-testid="metric-tab-pool"]').trigger('click');await flushPromises();
+    expect(mocks.exec.mock.calls.at(-1)?.[0]).toMatchObject({expression:'meter_thread_pool',entity:{serviceName:'app',serviceInstanceName:'i'}});
+    const count=mocks.exec.mock.calls.length;
+    await w.get('[data-testid="metric-tab-relation"]').trigger('click');await flushPromises();
+    expect(w.text()).toContain('未能唯一确认目标服务');expect(w.text()).toContain('api.netease.im:443');
+    expect(mocks.exec).toHaveBeenCalledTimes(count);
+    await w.get('[data-testid="metric-tab-traffic"]').trigger('click');await flushPromises();
+    expect(w.findAll('.metric-fixture')).toHaveLength(4);
+    expect(mocks.exec).toHaveBeenCalledTimes(count);w.unmount();
+  });
+  it('keeps source service metrics when the Exit has no instance identity',async()=>{
+    const w=mount(EntryMetrics,{props:outboundProps({serviceInstanceName:''})});
+    await w.get('[data-testid="metric-tab-traffic"]').trigger('click');await flushPromises();
+    expect(mocks.exec).toHaveBeenCalledTimes(3);
+    expect(w.text()).toContain('Span 未提供实例名称');
+    await w.get('[data-testid="metric-tab-jvm"]').trigger('click');await flushPromises();
+    expect(mocks.exec).toHaveBeenCalledTimes(3);w.unmount();
+  });
+  it('loads a confirmed real downstream only on demand',async()=>{
+    const p=outboundProps();
+    const child={...root,segmentId:'child',serviceCode:'payment',refs:[{traceId:'t',parentSegmentId:'s',parentSpanId:7}]} as NativeSpan;
+    mocks.services.mockResolvedValue({reachable:true,services:[{id:'payment.1',name:'payment',normal:true,group:''}]});
+    const w=mount(EntryMetrics,{props:{...p,spans:[p.span,child]}});
+    expect(mocks.services).not.toHaveBeenCalled();
+    await w.get('[data-testid="metric-tab-relation"]').trigger('click');await flushPromises();
+    expect(mocks.exec).toHaveBeenCalledTimes(4);
+    expect(mocks.exec.mock.calls.every(([q])=>q.entity.serviceName==='app'&&q.entity.destServiceName==='payment'&&q.entity.destNormal===true)).toBe(true);
+    await w.get('[data-testid="metric-tab-downstream"]').trigger('click');await flushPromises();
+    expect(mocks.exec).toHaveBeenCalledTimes(8);
+    expect(mocks.exec.mock.calls.slice(4).every(([q])=>q.entity.serviceName==='payment'&&!q.entity.destServiceName)).toBe(true);
+    expect(mocks.services).toHaveBeenCalledTimes(1);w.unmount();
+  });
+  it('does not query metrics when the calling service group is unauthorized',async()=>{
+    mocks.permission.mockImplementation((_verb:string,layer:string)=>layer!=='general/private');
+    const p=outboundProps();
+    const w=mount(EntryMetrics,{props:{...p,services:[{id:'app.1',name:'app',normal:true,group:'private'}]}});
+    expect(w.get('[data-testid="metric-tab-traffic"]').attributes('disabled')).toBeDefined();
+    expect(mocks.exec).not.toHaveBeenCalled();w.unmount();
   });
 });

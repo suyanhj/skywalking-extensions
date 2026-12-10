@@ -10,7 +10,8 @@ import {metricSpecs,instanceHealthSpecs,readMetrics,readThreadPoolMetrics,readDa
   dependencyCandidates,confirmDependency,dependencyMetricSpecs,dependencyLayers,METRIC_CONTEXT_MINUTES,groupedMetricCards,
   type DependencyKind,type MetricService,type MetricCard,type MetricSpec} from './metrics';
 import MetricSeries from './MetricSeries.vue';
-type Category='traffic'|'jvm'|'pool'|'datasource'|DependencyKind;
+import {confirmExitTarget,linkedDestination,protocolOf,relationSpecs} from './outbound';
+type Category='traffic'|'jvm'|'pool'|'datasource'|'relation'|DependencyKind;
 interface Result {cards:MetricCard[];notice?:string;pools?:Map<string,MetricCard[]>}
 const props=defineProps<{query:Query;span:NativeSpan;response:NativeSpan;entry:Entry;spans:NativeSpan[];services:MetricService[]}>();
 const auth=useAuthStore();
@@ -20,20 +21,29 @@ const error=ref(''),busy=ref(false);
 let generation=0,controller:AbortController|null=null;
 let knownEndpoint:boolean|undefined,knownInstance:boolean|undefined;
 const rosters=new Map<string,MetricService[]>();
-const deps=computed(()=>dependencyCandidates(props.spans,props.entry));
+const outbound=computed(()=>props.span.type?.toUpperCase()==='EXIT'&&!!protocolOf(props.span));
+const exitLink=computed(()=>outbound.value?linkedDestination(props.spans,props.entry):null);
+const deps=computed(()=>outbound.value?[]:dependencyCandidates(props.spans,props.entry));
 const definitions:{key:Category;label:string}[]=[
   {key:'traffic',label:'服务 / 接口'},{key:'jvm',label:'JVM'},{key:'pool',label:'线程池'},
   {key:'datasource',label:'数据库连接池'},{key:'database',label:'虚拟数据库'},
   {key:'cache',label:'虚拟缓存'},{key:'mq',label:'虚拟消息队列'},{key:'downstream',label:'下游服务'},
 ];
 const isDependency=(key:Category):key is DependencyKind=>key==='database'||key==='cache'||key==='mq'||key==='downstream';
-const tabs=computed(()=>definitions.filter(x=>isDependency(x.key)?deps.value.some(d=>d.kind===x.key):x.key==='datasource'?deps.value.some(d=>d.kind==='database'):true));
+const tabs=computed<{key:Category;label:string}[]>(()=>outbound.value?[
+  {key:'traffic',label:'服务 / 实例'},{key:'jvm',label:'JVM'},{key:'pool',label:'线程池'},
+  {key:'relation',label:'客户端关系'},
+  ...(exitLink.value?.name?[{key:'downstream' as const,label:'下游服务'}]:[]),
+]:definitions.filter(x=>isDependency(x.key)?deps.value.some(d=>d.kind===x.key):x.key==='datasource'?deps.value.some(d=>d.kind==='database'):true));
 const candidates=computed(()=>deps.value.filter(d=>d.kind===category.value));
 const candidate=computed(()=>candidates.value.find(d=>d.name===target.value));
 const selectedService=computed(()=>{const matches=props.services.filter(s=>s.name===props.span.serviceCode&&s.normal===true);return matches.length===1?matches[0]:undefined;});
-const eligible=computed(()=>auth.hasVerbOnLayer('metrics:read',props.query.layer)&&props.span.type?.toUpperCase()==='ENTRY'&&!!selectedService.value);
+const eligible=computed(()=>auth.hasVerbOnLayer('metrics:read',props.query.layer)&&
+  (props.span.type?.toUpperCase()==='ENTRY'||outbound.value)&&!!selectedService.value&&
+  (!outbound.value||auth.hasVerbOnLayer('metrics:read','general/'+encodeURIComponent(selectedService.value?.group??''))));
 function allowed(key:Category){
   if(!eligible.value)return false;
+  if(key==='relation'||(outbound.value&&key==='downstream'))return auth.hasVerbOnLayer('metrics:read','general');
   if(!isDependency(key))return true;
   if(key==='downstream'){
     // Service group grants are checked again against the matched roster row.
@@ -67,6 +77,10 @@ async function endpointKnown(service:MetricService,token:number,signal:AbortSign
   return knownEndpoint??false;
 }
 async function instanceKnown(service:MetricService,token:number,signal:AbortSignal){
+  // The selected Exit was read from the authorized source service's Trace.
+  // Its exact instance identity is sufficient even for historical records
+  // absent from the recent instance directory; OAP may return no data.
+  if(outbound.value)return !!props.span.serviceInstanceName;
   if(knownInstance!==undefined)return knownInstance;
   const lookback=Math.ceil((Date.now()-props.query.startMs)/60000);
   if(!props.span.serviceInstanceName||lookback<1||lookback>1440)return false;
@@ -80,21 +94,39 @@ async function instanceKnown(service:MetricService,token:number,signal:AbortSign
 async function load(refresh=false){
   if(busy.value)return;
   const key=cacheKey.value,tab=category.value,q=props.query,span=props.span,service=selectedService.value,dep=candidate.value;
-  if(!allowed(tab)||!service){error.value='当前账号没有对应指标读取权限，或入口服务未确认。';return;}
+  if(!allowed(tab)||!service){error.value='当前账号没有对应指标读取权限，或调用服务未确认。';return;}
   if(cache.value.has(key)&&!refresh){
     selectedPool.value=poolNames.value[0]??'';return;
   }
   if(refresh){
     const next=new Map(cache.value);next.delete(key);cache.value=next;
     knownEndpoint=undefined;knownInstance=undefined;
-    if(isDependency(tab))rosters.delete(dependencyLayers[tab]);
+    if(tab==='relation')rosters.delete('general');
+    else if(isDependency(tab))rosters.delete(dependencyLayers[tab]);
   }
   const token=++generation;
   controller=new AbortController();const signal=controller.signal;
   busy.value=true;error.value='';
   let specs:MetricSpec[]=[];let notice='';
   try{
-    if(isDependency(tab)){
+    if(outbound.value&&(tab==='relation'||tab==='downstream')){
+      let roster=rosters.get('general');
+      if(!roster){
+        const res=await bffClient.layer.services('general',signal);
+        if(token!==generation)return;
+        if(!res.reachable)throw Error(res.error||'目标服务目录不可用');
+        roster=res.services;rosters.set('general',roster);
+      }
+      const matched=confirmExitTarget(props.entry,props.spans,roster);
+      if(!matched||(tab==='downstream'&&matched.normal!==true)){
+        save(key,{cards:[],notice:'未能唯一确认目标服务（Peer：'+(span.peer||'未知')+'）。仅影响当前目标指标，自身服务、JVM、线程池仍可查询。'});return;
+      }
+      if(!auth.hasVerbOnLayer('metrics:read','general/'+encodeURIComponent(matched.group??''))){
+        save(key,{cards:[],notice:'当前账号没有目标服务组的指标权限。'});return;
+      }
+      specs=tab==='relation'?relationSpecs(service,matched):dependencyMetricSpecs('downstream',matched);
+      notice=(tab==='relation'?service.name+' → ':'')+matched.name+' · 服务聚合指标，不是当前 URL 或 RPC 方法的独占数据。';
+    }else if(isDependency(tab)){
       if(!dep){save(key,{cards:[],notice:'当前链路没有可关联的依赖。'});return;}
       const layer=dependencyLayers[tab];
       let roster=rosters.get(layer);
@@ -112,14 +144,14 @@ async function load(refresh=false){
       specs=dependencyMetricSpecs(tab,matched);
       notice='虚拟服务/下游服务的聚合访问指标，不等于当前请求的独占耗时。';
     }else if(tab==='traffic'){
-      const endpoint=await endpointKnown(service,token,signal);if(token!==generation)return;
+      const endpoint=outbound.value?false:await endpointKnown(service,token,signal);if(token!==generation)return;
       const instance=await instanceKnown(service,token,signal);if(token!==generation)return;
       specs=metricSpecs({name:service.name,normal:true},span,endpoint,false);
       if(instance)specs.push(...instanceHealthSpecs({name:service.name,normal:true},span).filter(s=>s.expression.includes('service_instance_')));
-      notice=[!endpoint?'接口目录未确认，跳过接口指标。':'',!instance?'实例目录未确认，跳过实例指标。':''].filter(Boolean).join(' ');
+      notice=[!outbound.value&&!endpoint?'接口目录未确认，跳过接口指标。':'',!instance?(outbound.value?'Span 未提供实例名称，跳过实例指标。':'实例目录未确认，跳过实例指标。'):'',outbound.value?'当前调用方自身的服务和实例聚合指标。':''].filter(Boolean).join(' ');
     }else{
       const instance=await instanceKnown(service,token,signal);if(token!==generation)return;
-      if(!instance){save(key,{cards:[],notice:'实例目录未确认，跳过实例指标。'});return;}
+      if(!instance){save(key,{cards:[],notice:outbound.value?'Span 未提供实例名称，跳过实例指标。':'实例目录未确认，跳过实例指标。'});return;}
       const svc={name:service.name,normal:true};
       if(tab==='pool'||tab==='datasource'){
         const data=tab==='pool'?await readThreadPoolMetrics(svc,span,q,signal):await readDatasourceMetrics(svc,span,q,signal);
@@ -154,10 +186,10 @@ function chooseTarget(event:Event){
 <template>
   <section class="entry-metrics">
     <div class="metric-heading">
-      <h4>请求发生时的指标</h4>
+      <h4>{{outbound?'出站调用发生时的指标':'请求发生时的指标'}}</h4>
       <button v-if="eligible" type="button" class="sw-btn small ghost" :disabled="busy||!allowed(category)" @click="load(!!result)">{{busy?'加载中…':result?'重新加载':'加载指标'}}</button>
     </div>
-    <p class="metric-object">{{span.serviceCode}} / {{span.serviceInstanceName||'未知实例'}} / {{span.endpointName||'未知接口'}}</p>
+    <p class="metric-object">{{span.serviceCode}} / {{span.serviceInstanceName||'未知实例'}}<template v-if="!outbound"> / {{span.endpointName||'未知接口'}}</template></p>
     <p class="hint">前后各 {{METRIC_CONTEXT_MINUTES}} 分钟 · {{new Date(query.startMs).toLocaleString()}} – {{new Date(query.endMs).toLocaleString()}} · MINUTE</p>
     <nav class="metric-tabs" aria-label="指标分类">
       <button v-for="tab in tabs" :key="tab.key" type="button" class="metric-tab" :class="{active:category===tab.key}" :aria-pressed="category===tab.key" :disabled="!allowed(tab.key)" :data-testid="'metric-tab-'+tab.key" @click="choose(tab.key)">{{tab.label}}</button>
@@ -178,7 +210,7 @@ function chooseTarget(event:Event){
     <div v-if="cards.length" class="metrics-grid">
       <MetricSeries v-for="card in cards" :key="card.spec.expression+card.spec.title" :card="card" :start-ms="query.startMs" :end-ms="query.endMs" :response-start="response.startTime" :response-end="response.endTime" />
     </div>
-    <p v-if="cards.length" class="hint">标线为 HTTP 请求所在分钟；指标为时间窗聚合数据，不证明因果关系。</p>
+    <p v-if="cards.length" class="hint">标线为{{outbound?'出站调用':'HTTP 请求'}}所在分钟；指标为时间窗聚合数据，不证明因果关系。</p>
   </section>
 </template>
 <style scoped>

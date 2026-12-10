@@ -16,6 +16,7 @@ vi.mock('@/render/widgets/TraceListPanel.vue',()=>({default:{template:'<div />'}
 vi.mock('@/render/widgets/traceDetailShared',()=>({buildServiceColors:()=>new Map()}));
 vi.mock('@/render/widgets/TraceDistribution.vue',()=>({__esModule:true,default:{template:'<div />'}}));
 vi.mock('./EntryTimeline.vue',()=>({__esModule:true,default:{props:{entry:Object,outbound:Boolean},template:'<div data-testid="timeline">{{entry.span.spanId}} / {{outbound}}</div>'}}));
+vi.mock('./EntryMetrics.vue',()=>({__esModule:true,default:{props:['query','span','response'],template:'<div data-testid="source-metrics">{{span.spanId}} / {{query.startMs===span.startTime-600000}} / {{query.endMs===span.startTime+600000}}</div>'}}));
 import OutboundTracesView from './OutboundTracesView.vue';
 function spans():NativeSpan[]{const now=Date.now()-1000;const root:NativeSpan={traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:now,endTime:now+100,endpointName:'GET:/root',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[]};return [root,{...root,spanId:1,parentSpanId:0,type:'Exit',peer:'api.example:443',endpointName:'/pay',component:'OkHttp'},{...root,spanId:2,parentSpanId:0,type:'Exit',layer:'RPCFramework',peer:'rpc:20880',endpointName:'Order/create',component:'Dubbo'},{...root,spanId:3,parentSpanId:0,type:'Exit',layer:'Cache',endpointName:'Jedis/get'}];}
 beforeEach(()=>{vi.resetAllMocks();mocks.permission.mockImplementation((v:string)=>v==='traces:read');mocks.list.mockResolvedValue({native:{api:'queryBasicTraces',reachable:true,hasNext:false,traces:[{traceIds:['t'],segmentId:'s'}]}});mocks.detail.mockImplementation(async()=>({native:{reachable:true,spans:spans()}}));mocks.tagKeys.mockResolvedValue({keys:[]});mocks.tagValues.mockResolvedValue({values:[]});});
@@ -31,6 +32,16 @@ describe('outbound page',()=>{
     expect(w.findAll('tbody tr')).toHaveLength(1);expect(w.text()).toContain('Order/create');
     await w.get('tbody button.link').trigger('click');await flushPromises();
     expect(w.get('[data-testid="timeline"]').text()).toBe('2 / true');
+    w.unmount();
+  });
+  it('passes the selected Exit and a fixed metric window to the shared metric panel',async()=>{
+    mocks.permission.mockReturnValue(true);
+    const w=mount(OutboundTracesView);
+    await w.get('[data-testid="run-exit"]').trigger('click');await flushPromises();
+    await w.get('tbody button.link').trigger('click');await flushPromises();
+    const button=w.findAll('nav.detail-tabs button').find(b=>b.text()==='指标');
+    expect(button).toBeDefined();await button!.trigger('click');await flushPromises();
+    expect(w.get('[data-testid="source-metrics"]').text()).toMatch(/^[12] \/ true \/ true$/);
     w.unmount();
   });
   it('supports exact Trace ID without time range',async()=>{

@@ -19,11 +19,12 @@ import {httpTraceMenuRows} from './navigation';
 import {readEntryPage,createEntryPaging,PAGE_SIZE,type Query,type Sample} from './query';
 import {exitInfo,matchesExit,callSource,linkedDestination,summarizeExits,targetKey,outboundEntries,type ExitFilters} from './outbound';
 import {instanceSamples} from './analysis';
+import {metricContextQuery} from './metrics';
 import type {Entry} from './entry';
 const TraceDistribution=defineAsyncComponent(()=>import('@/render/widgets/TraceDistribution.vue'));
 const EntryTimeline=defineAsyncComponent(()=>import('./EntryTimeline.vue'));
 const SpanDetailModal=defineAsyncComponent(()=>import('@/render/widgets/SpanDetailModal.vue'));
-const OutboundMetrics=defineAsyncComponent(()=>import('./OutboundMetrics.vue'));
+const EntryMetrics=defineAsyncComponent(()=>import('./EntryMetrics.vue'));
 const {t}=useI18n({useScope:'global'}),auth=useAuthStore(),layer=useLayerEntryKey();
 const {layers}=useLayers(),{selectedId}=useSelectedService();
 const serviceId=computed(()=>selectedId.value??'');
@@ -78,7 +79,8 @@ const instances=computed(()=>instanceSamples(related.value));
 const colors=computed(()=>buildServiceColors(traces.value));
 const maxDuration=computed(()=>Math.max(1,...rows.value.map(r=>r.duration)));
 const canNext=computed(()=>!!sample.value?.hasNext&&!busy.value);
-const canMetrics=computed(()=>auth.hasVerbOnLayer('metrics:read',layer.value)&&auth.hasVerbOnLayer('metrics:read','general'));
+const canMetrics=computed(()=>auth.hasVerbOnLayer('metrics:read',layer.value));
+const metricQuery=computed(()=>query.value&&selected.value?metricContextQuery(query.value,selected.value.span):null);
 watch(canMetrics,ok=>{if(!ok&&tab.value==='metrics')tab.value='trace';});
 const fmt=(v:number)=>v.toLocaleString(undefined,{maximumFractionDigits:2});
 const clock=(v:number)=>new Date(v).toLocaleString();
@@ -189,7 +191,7 @@ watch(()=>selected.value?.key,()=>{copyNotice.value='';});
           <h4>同目标 / 同操作样本</h4><p class="hint">当前已缓存 {{related.length}} 条；完整选中 Trace 内同服务同目标操作 {{sameTrace.length}} 条（不受列表过滤约束）。不是重试次数或全量调用量。</p>
           <div class="table-wrap"><table><thead><tr><th>调用方实例</th><th>样本数</th><th>中位耗时 ms</th><th>最大 ms</th><th>错误</th><th>未知</th></tr></thead><tbody><tr v-for="i in instances" :key="i.name"><td>{{i.name||'未知'}}</td><td>{{i.count}}</td><td>{{fmt(i.median)}}</td><td>{{i.max}}</td><td>{{i.errors}}</td><td>{{i.unknown}}</td></tr></tbody></table></div>
         </section>
-        <OutboundMetrics v-else-if="tab==='metrics'&&query&&canMetrics" :row="selected" :spans="traces" :query="query" :services="services" />
+        <EntryMetrics v-else-if="tab==='metrics'&&metricQuery&&canMetrics" :entry="selected" :span="selected.span" :response="selected.span" :spans="traces" :query="metricQuery" :services="services" />
       </div>
     </article>
   </section>
