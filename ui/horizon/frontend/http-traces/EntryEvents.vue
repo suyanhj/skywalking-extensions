@@ -14,21 +14,21 @@ const rows=shallowRef<EventRow[]>([]),busy=ref(false),loaded=ref(false),capped=r
 const layer=computed(()=>parseEntryKey(props.query.layer).layer.toUpperCase());
 // Conservative until service-group scoped event reads have been integration tested.
 const eligible=computed(()=>auth.hasVerb('events:read')&&!!props.span.serviceCode&&props.services.filter(s=>s.name===props.span.serviceCode).length===1&&props.span.type?.toUpperCase()==='ENTRY');
-let token=0;
-function reset(){token++;rows.value=[];busy.value=false;loaded.value=false;capped.value=false;error.value='';}
+let token=0,controller:AbortController|null=null;
+function reset(){token++;controller?.abort();controller=null;rows.value=[];busy.value=false;loaded.value=false;capped.value=false;error.value='';}
 watch(()=>[props.query,props.span,props.response,eligible.value],reset);
 onBeforeUnmount(reset);
 async function load(){
   reset();if(!eligible.value)return;
-  const n=token,q=props.query,span=props.span;busy.value=true;
+  const n=token,q=props.query,span=props.span;controller=new AbortController();const signal=controller.signal;busy.value=true;
   try{
-    const res=await bffClient.events.query(entryEventsRequest(span,q.startMs,q.endMs));
+    const res=await bffClient.events.query(entryEventsRequest(span,q.startMs,q.endMs),signal);
     if(n!==token)return;
     if(!res.reachable)throw Error(res.error||'OAP 事件接口不可用');
     rows.value=scopedEvents(res.events,layer.value,span,q.startMs,q.endMs);
     capped.value=res.hasNext;loaded.value=true;
   }catch(e){if(n===token)error.value=String(e);}
-  finally{if(n===token)busy.value=false;}
+  finally{if(n===token){controller=null;busy.value=false;}}
 }
 const pct=(t:number)=>Math.max(0,Math.min(100,100*(t-props.query.startMs)/(props.query.endMs-props.query.startMs)));
 const clock=(t:number|null)=>t&&t>0?new Date(t).toLocaleString():'未知';

@@ -28,7 +28,7 @@ export function entryContextQuery(q:Query,entry:Entry):Query{
 /** One actual OAP page, no global cap and no invented count. V1 rows are
  * segments: only display entries belonging to those segments, not unrelated
  * entries in the full trace. V2 returns full traces inline. */
-export async function readPage(q:Query,page:number,current:()=>boolean,knownTraces?:Map<string,NativeSpan[]>):Promise<Sample>{
+export async function readPage(q:Query,page:number,current:()=>boolean,knownTraces?:Map<string,NativeSpan[]>,signal?:AbortSignal):Promise<Sample>{
   const validTime=q.noTimeRange
     ? !!q.traceId&&/^[^\s*?]+$/.test(q.traceId)
     : Number.isFinite(q.startMs)&&Number.isFinite(q.endMs)&&q.endMs>q.startMs&&q.endMs-q.startMs<=MAX_RECORD_RANGE_MS;
@@ -36,14 +36,14 @@ export async function readPage(q:Query,page:number,current:()=>boolean,knownTrac
     !Number.isSafeInteger(page)||page<1)throw Error('Invalid service, time window or page.');
   const traces=new Map<string,NativeSpan[]>();
   const result:Sample={rows:[],candidates:0,failed:0,hasNext:false,page,traces};
-  if(!current())return result;
+  if(!current()||signal?.aborted)return result;
   const res=await bffClient.trace.list(q.layer,{
     source:'native',serviceId:q.serviceId,service:q.service,
     ...(q.noTimeRange?{}:{startMs:q.startMs,endMs:q.endMs}),traceId:q.traceId||undefined,
     endpointId:q.endpointId||undefined,queryOrder:q.order==='BY_DURATION'?'BY_DURATION':'BY_START_TIME',
     pageNum:page,pageSize:PAGE_SIZE,
-  });
-  if(!current())return result;
+  },signal);
+  if(!current()||signal?.aborted)return result;
   const native=res.native;
   if(!native?.reachable)throw Error(native?.error||'Native trace store unavailable.');
   result.candidates=native.traces.length;
@@ -57,17 +57,17 @@ export async function readPage(q:Query,page:number,current:()=>boolean,knownTrac
     }
   }
   for(const id of segments.keys()){
-    if(!current())return result;
+    if(!current()||signal?.aborted)return result;
     if(traces.has(id))continue;
     const cached=knownTraces?.get(id);
     if(cached){traces.set(id,cached);continue;}
     try{
-      const detail=await bffClient.trace.detail(id,'native',q.noTimeRange?undefined:{startMs:q.startMs,endMs:q.endMs,step:'MINUTE'});
-      if(!current())return result;
+      const detail=await bffClient.trace.detail(id,'native',q.noTimeRange?undefined:{startMs:q.startMs,endMs:q.endMs,step:'MINUTE'},signal);
+      if(!current()||signal?.aborted)return result;
       if(!detail.native?.reachable||!detail.native.spans.length){result.failed++;continue;}
       traces.set(id,detail.native.spans);
       knownTraces?.set(id,detail.native.spans);
-    }catch{result.failed++;}
+    }catch{if(!current()||signal?.aborted)return result;result.failed++;}
   }
   result.rows=entries([...traces.values()].flat(),q.noTimeRange?{service:q.service,startMs:-Infinity,endMs:Infinity}:q).filter(e=>{
     const keys=segments.get(e.span.traceId);
@@ -89,12 +89,12 @@ export function createEntryPaging():EntryPaging{
 }
 export async function readEntryPage(q:Query,n:number,session:EntryPaging,
   matches:(entry:Entry,spans:NativeSpan[])=>boolean,current:()=>boolean,
-  progress?:(session:EntryPaging)=>void):Promise<Sample>{
+  progress?:(session:EntryPaging)=>void,signal?:AbortSignal):Promise<Sample>{
   if(!Number.isSafeInteger(n)||n<1)throw Error('Invalid HTTP page.');
   const target=n*PAGE_SIZE;
-  while(current()&&!session.exhausted&&session.rows.length<target){
-    const batch=await readPage(q,session.nextCandidatePage,current,q.noTimeRange?session.traces:undefined);
-    if(!current())break;
+  while(current()&&!signal?.aborted&&!session.exhausted&&session.rows.length<target){
+    const batch=await readPage(q,session.nextCandidatePage,current,q.noTimeRange?session.traces:undefined,signal);
+    if(!current()||signal?.aborted)break;
     for(const entry of batch.rows){
       if(session.seen.has(entry.key))continue;
       const spans=batch.traces.get(entry.span.traceId)??[];

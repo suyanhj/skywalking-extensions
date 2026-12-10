@@ -23,6 +23,22 @@ beforeEach(()=>{
   mocks.instances.mockResolvedValue({reachable:true,instances:[{name:'i'}]});
 });
 describe('request metric categories',()=>{
+  it('aborts an in-flight endpoint lookup when a different category is chosen',async()=>{
+    let signal:AbortSignal|undefined;
+    let release!:()=>void;
+    mocks.endpoints.mockImplementation((_layer:string,_svc:unknown,_name:string,_limit:number,s:AbortSignal)=>{
+      signal=s;return new Promise(resolve=>{release=()=>resolve({reachable:true,endpoints:[{name:root.endpointName}]});});
+    });
+    const w=mount(EntryMetrics,{props});
+    await w.get('[data-testid="metric-tab-traffic"]').trigger('click');
+    expect(signal?.aborted).toBe(false);
+    await w.get('[data-testid="metric-tab-database"]').trigger('click');await flushPromises();
+    expect(signal?.aborted).toBe(true);
+    release();await flushPromises();
+    expect(mocks.instances).not.toHaveBeenCalled();
+    expect(mocks.exec).toHaveBeenCalledTimes(4);
+    w.unmount();
+  });
   it('combines service, endpoint and instance traffic but keeps JVM metrics in their own category',async()=>{
     const w=mount(EntryMetrics,{props});
     await w.get('[data-testid="metric-tab-traffic"]').trigger('click');await flushPromises();

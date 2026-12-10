@@ -33,16 +33,16 @@ async function loadRoster(){
   // not silently broaden historical queries beyond a bounded lookback.
   const lookback=Math.ceil((Date.now()-q.startMs)/60000);
   if(lookback<1||lookback>1440){status.value='实例目录仅按近期活动读取，本次历史窗口超过 24 小时，无法确认实例。';return;}
-  const token=version;busy.value=true;
+  const token=version;controller=new AbortController();const signal=controller.signal;busy.value=true;
   try{
-    const res=await bffClient.layer.instances(q.layer,svc,{windowMinutes:lookback});
+    const res=await bffClient.layer.instances(q.layer,svc,{windowMinutes:lookback},signal);
     if(token!==version)return;
     if(!res.reachable)throw Error(res.error||'实例目录不可用');
     roster.value=[...new Set(res.instances.map(i=>i.name).filter(Boolean))].sort();
     if(!roster.value.includes(props.span.serviceInstanceName)){roster.value=[];status.value='目录无法确认当前实例。';}
     else if(roster.value.length<2)status.value='同服务没有其他可确认实例。';
   }catch(e){if(token===version)status.value=String(e);}
-  finally{if(token===version)busy.value=false;}
+  finally{if(token===version){controller=null;busy.value=false;}}
 }
 async function compare(){
   cancel();const svc=service.value,q=props.query,current=props.span.serviceInstanceName,other=peer.value;
@@ -61,7 +61,7 @@ async function compare(){
       const card=combineInstanceMetrics(result);
       if(card)cards.value=[...cards.value,card];
     }
-  }finally{if(token===version)busy.value=false;}
+  }finally{if(token===version){controller=null;busy.value=false;}}
 }
 </script>
 <template>
@@ -87,5 +87,5 @@ async function compare(){
   </section>
 </template>
 <style scoped>
-.compare{display:grid;gap:8px}.compare h4,.compare p{margin:0}.hint{color:var(--sw-fg-2)}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions select{background:var(--sw-bg-1);color:inherit;border:1px solid var(--sw-line-2);padding:6px;max-width:100%}.compare{min-width:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;min-width:0}
+ .compare{display:grid;gap:8px;min-width:0}.compare h4,.compare p{margin:0}.hint{color:var(--sw-fg-2)}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions select{background:var(--sw-bg-1);color:inherit;border:1px solid var(--sw-line-2);padding:6px;max-width:100%}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:10px;min-width:0}
 </style>

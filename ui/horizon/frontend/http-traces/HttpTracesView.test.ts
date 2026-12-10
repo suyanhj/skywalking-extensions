@@ -41,6 +41,21 @@ beforeEach(()=>{
 });
 afterEach(()=>w.unmount());
 describe('HTTP request page interactions',()=>{
+  it('cancels an in-flight candidate request and ignores a late response',async()=>{
+    let signal:AbortSignal|undefined;
+    let release!:()=>void;
+    mocks.list.mockImplementation((_layer:string,_q:unknown,s:AbortSignal)=>{
+      signal=s;return new Promise(resolve=>{release=()=>resolve({native:{api:'queryBasicTraces',reachable:true,hasNext:true,traces:[{traceIds:['late'],segmentId:'slate'}]}});});
+    });
+    await w.get('.tr-run-btn').trigger('click');
+    expect(signal?.aborted).toBe(false);
+    await w.get('[data-testid="cancel-query"]').trigger('click');
+    expect(signal?.aborted).toBe(true);
+    release();await flushPromises();
+    expect(mocks.detail).not.toHaveBeenCalled();
+    expect(w.find('[data-testid="cancel-query"]').exists()).toBe(false);
+    expect(w.findAll('tbody tr')).toHaveLength(0);
+  });
   it('switches to no time range on Trace ID input, preserves explicit overrides and restores the former filter window',async()=>{
     await w.get('[data-testid="time-range"]').setValue('60');
     const id=w.get('[data-testid="trace-id"]');
@@ -51,7 +66,7 @@ describe('HTTP request page interactions',()=>{
     expect(mocks.list.mock.calls[0]![1]).toMatchObject({serviceId:'app.1',traceId:'p1'});
     expect(mocks.list.mock.calls[0]![1]).not.toHaveProperty('startMs');
     expect(mocks.list.mock.calls[0]![1]).not.toHaveProperty('endMs');
-    expect(mocks.detail).toHaveBeenCalledWith('p1','native',undefined);
+    expect(mocks.detail).toHaveBeenCalledWith('p1','native',undefined,expect.any(AbortSignal));
     expect(w.findAll('tbody tr')).toHaveLength(1);
     await w.get('tbody button.link').trigger('click');await flushPromises();
     await w.get('[data-testid="tab-analysis"]').trigger('click');await flushPromises();

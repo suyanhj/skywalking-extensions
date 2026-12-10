@@ -147,12 +147,15 @@ const appliedChild=shallowRef(emptyChildFilter());
 const pendingLink=shallowRef<SharedEntry|null>(null);
 const appliedTimeKey=ref('');
 let generation=0, selectionGeneration=0;
+let queryController:AbortController|null=null,comparisonController:AbortController|null=null;
+function invalidateQuery(){generation++;queryController?.abort();queryController=null;}
+function invalidateComparison(){selectionGeneration++;comparisonController?.abort();comparisonController=null;}
 function reset() {
-  generation++; selectionGeneration++; pageBrushKeys.value=[];paging=createEntryPaging();scanProgress.value='';
+  invalidateQuery();invalidateComparison();pageBrushKeys.value=[];paging=createEntryPaging();scanProgress.value='';
   sample.value=null; scatter.value=null; selected.value=null; detail.value=null; metricTarget.value=null; page.value=1;
   query.value=null; pendingLink.value=null; error.value=''; scatterError.value='';  busy.value=false; scatterBusy.value=false;
 }
-watch([layer,serviceId],()=>{reset();pendingLink.value=null;},{flush:'sync'});
+watch([layer,serviceId],reset,{flush:'sync'});
 // A share link restores conditions, but never queries until Run query.
 let restoredShare=false;
 watch([services,layer],()=>{
@@ -165,9 +168,9 @@ watch([services,layer],()=>{
   timeChoice.value=-1;customStart.value=localDateTime(link.startMs);customEnd.value=localDateTime(link.endMs);
   sharedBounds.value={key:timeKey.value,startMs:link.startMs,endMs:link.endMs};
 },{immediate:true});
-watch(detailTab,tab=>{if(tab!=='instances'&&tab!=='analysis'&&scatterBusy.value){selectionGeneration++;scatterBusy.value=false;}});
+watch(detailTab,tab=>{if(tab!=='instances'&&tab!=='analysis'&&scatterBusy.value){invalidateComparison();scatterBusy.value=false;}});
 watch(supported,ok=>{if(!ok)reset();},{flush:'sync'});
-onBeforeUnmount(()=>{generation++;selectionGeneration++;});
+onBeforeUnmount(()=>{invalidateQuery();invalidateComparison();});
 const filters=computed<Filters>(()=>({
   method:method.value,route:route.value.trim(),instance:instance.value.trim(),state:state.value,
   minMs:minimum.value===null||minimum.value===''?undefined:Number(minimum.value),
@@ -185,8 +188,11 @@ const endpointChoices=computed(()=>choices([
 const instanceChoices=computed(()=>choices([...directoryInstances.value.map(i=>i.name),...rows.value.map(e=>e.span.serviceInstanceName)]));
 // Bounded suggestions from the current page, not a new trace search.
 const observedChildChoices=computed(()=>{
-  const components=new Set<string>(),services=new Set<string>();
+  const components=new Set<string>(),services=new Set<string>(),visited=new Set<string>();
   for(const e of rows.value){
+    const key=JSON.stringify([e.span.traceId,e.span.serviceCode]);
+    if(visited.has(key))continue;
+    visited.add(key);
     const spans=sample.value?.traces.get(e.span.traceId);
     if(!spans)continue;
     for(const s of spans){
@@ -209,7 +215,8 @@ const validFilters=computed(()=>{
 });
 async function fetchPage(q:Query,n:number,link?:SharedEntry){
   if(busy.value||!serviceReady.value)return;
-  error.value='';const token=++generation;busy.value=true;scanProgress.value='';
+  error.value='';const token=++generation;queryController=new AbortController();const signal=queryController.signal;
+  busy.value=true;scanProgress.value='';
   const session=paging;
   const entryFilters={...applied.value},childFilters={...appliedChild.value};
   try{
@@ -217,7 +224,7 @@ async function fetchPage(q:Query,n:number,link?:SharedEntry){
       filterEntries([e],entryFilters).length>0&&(!childFilterActive(childFilters)||childMatch(linkedCalls(spans,e).calls,e,childFilters).length>0),
       ()=>token===generation,s=>{
         scanProgress.value='已扫描 '+(s.nextCandidatePage-1)+' 个 OAP 页 · 已匹配 '+s.rows.length+' 条 HTTP 请求 · 本页 '+Math.max(0,Math.min(PAGE_SIZE,s.rows.length-(n-1)*PAGE_SIZE))+'/'+PAGE_SIZE;
-      });
+      },signal);
     if(token!==generation)return;
     query.value=q;
     // The candidate feed may have more non-HTTP data but no next HTTP page.
@@ -237,7 +244,7 @@ async function fetchPage(q:Query,n:number,link?:SharedEntry){
       else error.value='本页未找到分享入口，可继续下一页。';
     }
   }catch(e){if(token===generation)error.value=String(e);}
-  finally{if(token===generation){busy.value=false;scanProgress.value='';}}
+  finally{if(token===generation){queryController=null;busy.value=false;scanProgress.value='';}}
 }
 async function run(link?:SharedEntry,endpointName?:string){
   if(!serviceReady.value||busy.value||!validFilters.value)return;
@@ -253,14 +260,14 @@ async function run(link?:SharedEntry,endpointName?:string){
   const q:Query={layer:layer.value,serviceId:picked.id,service:picked.name,startMs,endMs,traceId:traceId.value.trim(),order:candidateOrder.value,...(unrestricted?{noTimeRange:true}:{})};
   const exactName=endpointName||(!q.traceId&&applied.value.method&&applied.value.route?applied.value.method+':'+applied.value.route:'');
   if(exactName&&!q.traceId){
-    const token=++generation;busy.value=true;
+    const token=++generation;queryController=new AbortController();const signal=queryController.signal;busy.value=true;
     try{
-      const res=await bffClient.layer.endpoints(q.layer,picked,exactName,20);
+      const res=await bffClient.layer.endpoints(q.layer,picked,exactName,20,signal);
       if(token!==generation)return;
       const exact=res.reachable?res.endpoints.filter(e=>e.name===exactName):[];
       if(exact.length===1)q.endpointId=exact[0]!.id;
     }catch{/* Unresolved directory: retain service-scoped query. */}
-    finally{if(token===generation)busy.value=false;}
+    finally{if(token===generation){queryController=null;busy.value=false;}}
     if(token!==generation)return;
   }
   await fetchPage(q,1,link);
@@ -297,17 +304,17 @@ const canCompareMetrics=computed(()=>auth.hasVerbOnLayer('metrics:read',layer.va
 const colors=computed(()=>buildServiceColors(detail.value?availableTraces.value.get(detail.value.traceId)??selectedSpans.value:selectedSpans.value));
 function pick(row:Entry,internal=false){
   if(!query.value||(busy.value&&!internal))return;
-  selectionGeneration++;detailTab.value='timeline';
-   selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value='';  scatterBusy.value=false;
+  invalidateComparison();detailTab.value='timeline';
+  selected.value=row; detail.value=null; metricTarget.value=row.span; scatter.value=null; scatterError.value='';  scatterBusy.value=false;
 }
-function closeDetail(){selectionGeneration++;selected.value=null;detail.value=null;metricTarget.value=null;scatter.value=null;scatterBusy.value=false;}
+function closeDetail(){invalidateComparison();selected.value=null;detail.value=null;metricTarget.value=null;scatter.value=null;scatterBusy.value=false;}
 async function loadScatter(){
   const q=detailQuery.value,row=selected.value;
   if(!q||!row||!['instances','analysis'].includes(detailTab.value)||scatterBusy.value)return;
   scatterError.value='';
   const token=++selectionGeneration;
   if(!row.method||!row.route){scatterError.value='Method or route is unknown; comparison unavailable.';return;}
-  scatterBusy.value=true;
+  comparisonController=new AbortController();const signal=comparisonController.signal;scatterBusy.value=true;
   try{
     // Resolve the exact endpoint through the official scoped roster. This
     // narrows candidates only; HTTP method and entry identity still match locally.
@@ -315,16 +322,16 @@ async function loadScatter(){
     const service=services.value.find(s=>s.id===q.serviceId);
     if(service){
       try{
-        const res=await bffClient.layer.endpoints(q.layer,service,row.span.endpointName,20);
+        const res=await bffClient.layer.endpoints(q.layer,service,row.span.endpointName,20,signal);
         const exact=res.reachable?res.endpoints.filter(e=>e.name===row.span.endpointName):[];
         if(exact.length===1)endpointId=exact[0]!.id;
-      }catch{/* Fallback is explicitly labelled below. */}
+      }catch{/* Fall back to scoped service candidates; still match the exact route locally. */}
     }
     if(token!==selectionGeneration)return;
-    const result=await readPage({...q,traceId:undefined,endpointId,order:'BY_START_TIME'},1,()=>token===selectionGeneration);
+    const result=await readPage({...q,traceId:undefined,endpointId,order:'BY_START_TIME'},1,()=>token===selectionGeneration,undefined,signal);
     if(token===selectionGeneration)scatter.value=result;
   }catch(e){if(token===selectionGeneration)scatterError.value=String(e);}
-  finally{if(token===selectionGeneration)scatterBusy.value=false;}
+  finally{if(token===selectionGeneration){comparisonController=null;scatterBusy.value=false;}}
 }
 function openSpan(s:NativeSpan){detail.value=s;if(s.type?.toUpperCase()==='ENTRY')metricTarget.value=s;}
 watch(()=>selected.value?.key,()=>{showIdentity.value=false;shareNotice.value='';});
@@ -378,7 +385,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
         <button class="sw-btn small ghost" type="button" data-testid="toggle-advanced" :aria-expanded="advanced" aria-controls="http-advanced-conditions" @click="advanced=!advanced">{{advanced?'收起条件':'更多条件'}}</button>
         
         <button class="sw-btn primary tr-run-btn" type="button" :disabled="!serviceReady||busy||!validFilters" @click="runConfirmed">{{t('Run query')}}</button>
-        <button v-if="busy" class="sw-btn small ghost" type="button" @click="reset">取消</button>
+        <button v-if="busy" class="sw-btn small ghost" type="button" data-testid="cancel-query" @click="reset">取消</button>
       </div>
       <div class="tr-conditions">
         <div class="cf" :class="{'cf-wide':isCustomRange}">
@@ -496,6 +503,6 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
 </template>
 <style scoped>
 .http-page{display:flex;flex-direction:column;gap:12px;padding:4px 0 0;min-width:0;min-height:0;font-size:11.5px;color:var(--sw-fg-1)}
-.tr-top-strip{display:grid;grid-template-columns:minmax(0,4fr) minmax(250px,1fr);gap:12px;align-items:stretch;min-width:0}.tr-top-strip>.sw-card{margin:0;min-width:0}.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.cf-range-num{flex:1;min-width:0}.cf-range-sep{color:var(--sw-fg-3);flex:0 0 auto}.cf-note{color:var(--sw-fg-3);font-size:10.5px}.cf-note--err{color:var(--sw-err)}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;display:flex;flex-direction:column;max-height:calc(100vh - 220px);overflow:hidden;gap:6px}.rail :deep(.tr-rail){position:static;top:auto;min-height:0;max-height:none;flex:1 1 auto}.rail :deep(.rail-list),.rail :deep(.rail-mini){min-height:0;overflow-y:auto}.rail-pagination{flex:0 0 auto;justify-content:center;border:1px solid var(--sw-line);border-radius:4px;box-sizing:border-box;white-space:nowrap}.page-scatter{padding:6px 10px 8px;display:flex;flex-direction:column;min-height:190px;box-sizing:border-box}.page-scatter-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:2px;flex:0 0 auto}.scatter-legend{margin-left:auto;display:inline-flex;align-items:center;gap:10px;font-size:10.5px;color:var(--sw-fg-3);white-space:nowrap}.scatter-legend .lg{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px;vertical-align:middle}.scatter-legend .ok{background:var(--sw-accent)}.scatter-legend .err{background:var(--sw-err)}.page-scatter :deep(.scatter-wrap){flex:1;min-height:0}.page-scatter :deep(.scatter-svg){flex:1;min-height:140px;height:0}.page-scatter :deep(.scatter-empty){flex:1;min-height:140px}.scatter-reset{flex:0 0 auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.identity-bar{display:flex;align-items:center;gap:8px;min-width:0;padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--sw-line)}.identity-id{max-width:300px;min-width:0;flex:0 1 260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity-bar button{flex:0 0 auto}.identity-notice{min-width:0}.identity-close{margin-left:auto}.identity-details{margin:0;padding:6px 14px 10px;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;font-size:11px;color:var(--sw-fg-2)}.identity-details dd{margin:0;overflow-wrap:anywhere}.identity-details dt{color:var(--sw-fg-3)}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.grow{flex:1}.detail-body .hint{margin:6px 0}@media(max-width:1100px){.tr-top-strip{grid-template-columns:minmax(0,1fr)}.page-scatter{height:190px}}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
+.tr-top-strip{display:grid;grid-template-columns:minmax(0,4fr) minmax(250px,1fr);gap:12px;align-items:stretch;min-width:0}.tr-top-strip>.sw-card{margin:0;min-width:0}.tr-toolbar{padding:10px 12px;display:flex;flex-direction:column;gap:10px}.tr-toolbar-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.tr-run-btn{margin-left:auto}.kicker{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--sw-accent);font-weight:600}.hint{font-size:10.5px;color:var(--sw-fg-3);overflow-wrap:anywhere}.tr-conditions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px 10px}.cf{display:flex;flex-direction:column;gap:3px;font-size:11px;color:var(--sw-fg-3);font-weight:500;min-width:0}.cf-wide{grid-column:span 2}.cf-input{height:28px;padding:0 8px;background:var(--sw-bg-2);border:1px solid var(--sw-line-2);border-radius:4px;color:var(--sw-fg-0);font:inherit;font-size:11px;width:100%;min-width:0;box-sizing:border-box}.cf-range{display:flex;gap:4px;align-items:center}.cf-range-num{flex:1;min-width:0}.cf-range-sep{color:var(--sw-fg-3);flex:0 0 auto}.cf-note{color:var(--sw-fg-3);font-size:10.5px}.cf-note--err{color:var(--sw-err)}.extra{border-top:1px dashed var(--sw-line);padding-top:8px}.sw-btn.primary{background:var(--sw-accent);color:var(--sw-bg-0);border:none;height:26px;padding:0 14px;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer}.sw-btn.small{height:24px;padding:0 10px;font-size:11px}.sw-btn.ghost{background:transparent;border:1px solid var(--sw-line-2);color:var(--sw-fg-2)}.sw-btn:disabled{opacity:.5;cursor:not-allowed}.tr-list-card{padding:0;display:flex;flex-direction:column;min-height:0;overflow:hidden}.tr-list-head{display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--sw-line);flex-wrap:wrap}.tr-list-head h4{margin:0;font-size:12px;font-weight:600;color:var(--sw-fg-0);overflow-wrap:anywhere}.tr-empty{padding:24px;text-align:center;color:var(--sw-fg-3);font-size:11.5px}.tr-api-banner{padding:7px 12px;border:1px solid var(--sw-line);border-radius:6px;background:var(--sw-bg-2);color:var(--sw-fg-2);font-size:11px;line-height:1.5}.banner.err{padding:8px 12px;background:var(--sw-err-soft);border:1px solid var(--sw-err);border-radius:6px;color:var(--sw-err);font-size:11.5px}.table-wrap{overflow:auto;max-height:calc(100vh - 300px);min-height:120px}table{width:100%;border-collapse:collapse;white-space:nowrap;font-size:11.5px}th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--sw-line)}th{position:sticky;top:0;background:var(--sw-bg-2);color:var(--sw-fg-2);z-index:1;font-weight:500}tbody tr{cursor:pointer}tbody tr:hover{background:var(--sw-bg-2)}.status-ok{color:var(--sw-ok)}.status-err{color:var(--sw-err)}.duration-track{height:4px;background:var(--sw-bg-2);border-radius:3px;margin-top:4px}.duration-track i{height:4px;display:block;background:var(--sw-info);border-radius:3px}.link{background:none;border:0;color:var(--sw-info);cursor:pointer;padding:0;font:inherit;text-align:left}.mono{font-family:var(--sw-mono)}.pagination{display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:6px 12px}.tr-detail-split{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;align-items:start;min-width:0}.tr-detail-split.rail-collapsed{grid-template-columns:64px minmax(0,1fr)}.rail{min-width:0;display:flex;flex-direction:column;max-height:calc(100vh - 220px);overflow:hidden;gap:6px}.rail :deep(.tr-rail){position:static;top:auto;min-height:0;max-height:none;flex:1 1 auto}.rail :deep(.rail-list),.rail :deep(.rail-mini){min-height:0;overflow-y:auto}.rail-pagination{flex:0 0 auto;justify-content:center;border:1px solid var(--sw-line);border-radius:4px;box-sizing:border-box;white-space:nowrap}.page-scatter{padding:6px 10px 8px;display:flex;flex-direction:column;min-height:190px;box-sizing:border-box}.page-scatter-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin-bottom:2px;flex:0 0 auto}.scatter-legend{margin-left:auto;display:inline-flex;align-items:center;gap:10px;font-size:10.5px;color:var(--sw-fg-3);white-space:nowrap}.scatter-legend .lg{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:3px;vertical-align:middle}.scatter-legend .ok{background:var(--sw-accent)}.scatter-legend .err{background:var(--sw-err)}.page-scatter :deep(.scatter-wrap){flex:1;min-height:0}.page-scatter :deep(.scatter-svg){flex:1;min-height:140px;height:0}.page-scatter :deep(.scatter-empty){flex:1;min-height:140px}.scatter-reset{flex:0 0 auto}.detail{padding:0;min-width:0;overflow:hidden}.detail-meta{padding:8px 14px;color:var(--sw-fg-2);font-size:10.5px;overflow-wrap:anywhere}.identity-bar{display:flex;align-items:center;gap:8px;min-width:0;padding-block:8px;flex-wrap:wrap;border-bottom:1px solid var(--sw-line)}.identity-id{max-width:300px;min-width:0;flex:0 1 260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.identity-bar button{flex:0 0 auto}.identity-notice{min-width:0}.identity-close{margin-left:auto}.identity-details{margin:0;padding:6px 14px 10px;display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;font-size:11px;color:var(--sw-fg-2)}.identity-details dd{margin:0;overflow-wrap:anywhere}.identity-details dt{color:var(--sw-fg-3)}.detail-tabs{display:flex;gap:2px;padding:0 10px;border-bottom:1px solid var(--sw-line);overflow:auto}.detail-tabs button{background:transparent;color:var(--sw-fg-2);border:0;border-bottom:2px solid transparent;padding:8px 10px;white-space:nowrap;font:inherit;cursor:pointer}.detail-tabs button.on{border-bottom-color:var(--sw-accent);color:var(--sw-fg-0)}.detail-body{padding:12px;min-width:0;overflow:auto;max-height:calc(100vh - 260px);min-height:180px}.detail-body :deep(h4){font-size:12px;font-weight:600}.detail-body :deep(p){font-size:11px}.detail-body :deep(table){font-size:11px}.detail-body :deep(.sw-btn){font-size:11px}.detail-body .hint{margin:6px 0}@media(max-width:1100px){.tr-top-strip{grid-template-columns:minmax(0,1fr)}.page-scatter{height:190px}}@media(max-width:900px){.tr-conditions{grid-template-columns:repeat(2,minmax(0,1fr))}.tr-detail-split{grid-template-columns:minmax(0,1fr)}.tr-detail-split.rail-collapsed{grid-template-columns:minmax(0,1fr)}.rail{max-height:220px}.detail-body{max-height:none}.table-wrap{max-height:none}}
 .coverage-detail{padding:6px 0;border-bottom:1px solid var(--sw-line);margin-bottom:8px}.coverage-detail summary,.cohort-card summary{cursor:pointer;color:var(--sw-fg-2)}.cohort-card{padding:10px 12px}.cohort-card[open]>summary{margin-bottom:10px}
 </style>

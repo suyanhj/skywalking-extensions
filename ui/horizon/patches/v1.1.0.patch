@@ -593,3 +593,91 @@ diff --git a/apps/ui/src/render/widgets/TraceStatsView.vue b/apps/ui/src/render/
  .tr-table th.sortable.on .sort-ind { opacity: 1; }
 +.stat-members{white-space:normal;overflow-wrap:anywhere;min-width:120px}.stat-members summary{cursor:pointer}.stat-path{color:var(--sw-fg-3);margin:6px 0}.stat-member{display:block;background:none;border:0;color:var(--sw-accent);font:inherit;text-align:left;cursor:pointer;padding:3px 0;white-space:normal;overflow-wrap:anywhere}.stat-error{color:var(--sw-err)}
  </style>
+diff --git a/apps/ui/src/api/scopes/trace.ts b/apps/ui/src/api/scopes/trace.ts
+--- a/apps/ui/src/api/scopes/trace.ts
++++ b/apps/ui/src/api/scopes/trace.ts
+@@ -50,11 +50,14 @@
+       /** Admin preview: the operator's draft `traces` block (JSON string). */
+       previewConfig?: string;
+     } = {},
++    signal?: AbortSignal,
+   ): Promise<TraceListResponse> {
+     return this.bff.request<TraceListResponse>(
+       'POST',
+       `/api/layer/${encodeURIComponent(layerKey)}/traces`,
+       body,
++      undefined,
++      signal,
+     );
+   }
+ 
+@@ -67,6 +70,7 @@
+      *  trace ID returns null without it — and never the cold stage.
+      *  The BFF converts ms → OAP-server-TZ format. */
+     range?: { startMs: number; endMs: number; step: 'MINUTE' | 'HOUR' | 'DAY' },
++    signal?: AbortSignal,
+   ): Promise<TraceDetailResponse> {
+     const qs = new URLSearchParams({ source });
+     if (range) {
+@@ -77,6 +81,9 @@
+     return this.bff.request<TraceDetailResponse>(
+       'GET',
+       `/api/trace/${encodeURIComponent(traceId)}?${qs.toString()}`,
++      undefined,
++      undefined,
++      signal,
+     );
+   }
+ 
+diff --git a/apps/ui/src/api/scopes/layer.ts b/apps/ui/src/api/scopes/layer.ts
+--- a/apps/ui/src/api/scopes/layer.ts
++++ b/apps/ui/src/api/scopes/layer.ts
+@@ -167,6 +167,7 @@
+     service: ServiceRef,
+     query: string,
+     limit = 20,
++    signal?: AbortSignal,
+   ): Promise<{
+     layer: string;
+     service: string;
+@@ -188,6 +189,9 @@
+     return this.bff.request(
+       'GET',
+       `/api/layer/${encodeURIComponent(layerKey)}/endpoints?${qs.toString()}`,
++      undefined,
++      undefined,
++      signal,
+     );
+   }
+ 
+@@ -199,6 +203,7 @@
+     /** How far back an instance may have been active, in minutes. Omitted
+      *  means the BFF's recent default. */
+     opts: { windowMinutes?: number } = {},
++    signal?: AbortSignal,
+   ): Promise<{
+     layer: string;
+     service: string;
+@@ -217,6 +222,9 @@
+     return this.bff.request(
+       'GET',
+       `/api/layer/${encodeURIComponent(layerKey)}/instances?${qs.toString()}`,
++      undefined,
++      undefined,
++      signal,
+     );
+   }
+ 
+diff --git a/apps/ui/src/api/scopes/events.ts b/apps/ui/src/api/scopes/events.ts
+--- a/apps/ui/src/api/scopes/events.ts
++++ b/apps/ui/src/api/scopes/events.ts
+@@ -26,7 +26,7 @@
+ export class EventsApi {
+   constructor(private readonly bff: BffClient) {}
+ 
+-  query(body: EventsQueryRequest = {}): Promise<EventsResponse> {
+-    return this.bff.request<EventsResponse>('POST', '/api/events', body);
++  query(body: EventsQueryRequest = {}, signal?: AbortSignal): Promise<EventsResponse> {
++    return this.bff.request<EventsResponse>('POST', '/api/events', body, undefined, signal);
+   }
+ }

@@ -36,7 +36,7 @@ describe('actual OAP paging',()=>{
     expect(list.mock.calls[0]?.[1]).toMatchObject({serviceId:q.serviceId,traceId:'t'});
     expect(list.mock.calls[0]?.[1]).not.toHaveProperty('startMs');
     expect(list.mock.calls[0]?.[1]).not.toHaveProperty('endMs');
-    expect(detail).toHaveBeenCalledWith('t','native',undefined);
+    expect(detail).toHaveBeenCalledWith('t','native',undefined,undefined);
     await readPage(unbounded,2,()=>true,cache);
     expect(detail).toHaveBeenCalledTimes(1);
     await expect(readPage({...unbounded,traceId:''},1,()=>true)).rejects.toThrow();
@@ -78,6 +78,19 @@ describe('actual OAP paging',()=>{
     expect(detail).toHaveBeenCalledTimes(1);
     expect(detail.mock.calls[0]?.[0]).toBe('t');
     expect(result).toMatchObject({failed:1,rows:[]});
+  });
+  it('passes the abort signal through and never counts cancelled detail as a failed trace',async()=>{
+    const controller=new AbortController();
+    list.mockResolvedValue(page(['a','b'],true));
+    detail.mockImplementation(async()=>{controller.abort();throw Error('cancelled');});
+    const session=createEntryPaging();
+    await readEntryPage(q,1,session,()=>true,()=>true,undefined,controller.signal);
+    expect(list.mock.calls[0]?.[2]).toBe(controller.signal);
+    expect(detail.mock.calls[0]?.[3]).toBe(controller.signal);
+    expect(detail).toHaveBeenCalledTimes(1);
+    expect(session.nextCandidatePage).toBe(1);
+    expect(session.failed).toBe(0);
+    expect(session.rows).toEqual([]);
   });
   it('stops before detail fanout if query superseded',async()=>{
     let current=true;list.mockImplementation(async()=>{current=false;return page(['t'],true);});

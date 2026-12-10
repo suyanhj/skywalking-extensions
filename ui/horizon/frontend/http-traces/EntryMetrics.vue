@@ -56,22 +56,22 @@ function save(key:string,value:Result){
   cache.value=new Map(cache.value).set(key,value);
   selectedPool.value=[...(value.pools?.keys()??[])].sort()[0]??'';
 }
-async function endpointKnown(service:MetricService,token:number){
+async function endpointKnown(service:MetricService,token:number,signal:AbortSignal){
   if(knownEndpoint!==undefined)return knownEndpoint;
   if(!props.span.endpointName)return false;
   try{
-    const res=await bffClient.layer.endpoints(props.query.layer,service,props.span.endpointName,20);
+    const res=await bffClient.layer.endpoints(props.query.layer,service,props.span.endpointName,20,signal);
     if(token!==generation)return false;
     if(res.reachable)knownEndpoint=res.endpoints.some(e=>e.name===props.span.endpointName);
   }catch{/* unavailable remains retryable */}
   return knownEndpoint??false;
 }
-async function instanceKnown(service:MetricService,token:number){
+async function instanceKnown(service:MetricService,token:number,signal:AbortSignal){
   if(knownInstance!==undefined)return knownInstance;
   const lookback=Math.ceil((Date.now()-props.query.startMs)/60000);
   if(!props.span.serviceInstanceName||lookback<1||lookback>1440)return false;
   try{
-    const res=await bffClient.layer.instances(props.query.layer,service,{windowMinutes:lookback});
+    const res=await bffClient.layer.instances(props.query.layer,service,{windowMinutes:lookback},signal);
     if(token!==generation)return false;
     if(res.reachable)knownInstance=res.instances.some(i=>i.name===props.span.serviceInstanceName);
   }catch{/* unavailable remains retryable */}
@@ -112,13 +112,13 @@ async function load(refresh=false){
       specs=dependencyMetricSpecs(tab,matched);
       notice='虚拟服务/下游服务的聚合访问指标，不等于当前请求的独占耗时。';
     }else if(tab==='traffic'){
-      const endpoint=await endpointKnown(service,token);if(token!==generation)return;
-      const instance=await instanceKnown(service,token);if(token!==generation)return;
+      const endpoint=await endpointKnown(service,token,signal);if(token!==generation)return;
+      const instance=await instanceKnown(service,token,signal);if(token!==generation)return;
       specs=metricSpecs({name:service.name,normal:true},span,endpoint,false);
       if(instance)specs.push(...instanceHealthSpecs({name:service.name,normal:true},span).filter(s=>s.expression.includes('service_instance_')));
       notice=[!endpoint?'接口目录未确认，跳过接口指标。':'',!instance?'实例目录未确认，跳过实例指标。':''].filter(Boolean).join(' ');
     }else{
-      const instance=await instanceKnown(service,token);if(token!==generation)return;
+      const instance=await instanceKnown(service,token,signal);if(token!==generation)return;
       if(!instance){save(key,{cards:[],notice:'实例目录未确认，跳过实例指标。'});return;}
       const svc={name:service.name,normal:true};
       if(tab==='pool'||tab==='datasource'){
