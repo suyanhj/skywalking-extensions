@@ -2,7 +2,14 @@
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
 cd "$(dirname "$0")/.."
-agent="$(cd "$1" && pwd)"
+agent="$(cd "${1:?usage: demo-smoke.sh AGENT [--full]}" && pwd)"
+if [[ $# -gt 2 || (${2:-} != "" && ${2:-} != --full) ]]; then
+    echo "Usage: bash scripts/demo-smoke.sh AGENT [--full]" >&2
+    exit 2
+fi
+full=false
+if [[ ${2:-} == --full ]]; then full=true; fi
+echo "Demo smoke full: $full"
 temp="$(mktemp -d)"
 pid=""
 cleanup() {
@@ -47,8 +54,9 @@ timeout 60s java "-javaagent:$agent/skywalking-agent.jar" \
     io.github.suyanhj.skywalking.demo.EnhanceSmoke
 java "-javaagent:$agent/skywalking-agent.jar" -jar demo/target/extension-demo.jar --server.port=18081 >"$temp/demo.log" 2>&1 &
 pid=$!
-if ! python3 - <<'PY'
+if ! python3 - "$full" <<'PY'
 import json
+import sys
 import time
 import urllib.request
 base = "http://127.0.0.1:18081"
@@ -75,13 +83,18 @@ def callbacks(path, count):
         assert callback["eventType"] and callback["listener"] and callback["thread"], callback
     print(path, "passed")
     return result
-for mode, count in (("sync",2),("async",2),("nested",3),("error",2),("empty",0)):
+full = sys.argv[1] == "true"
+event_cases = [("sync", 2), ("async", 2)]
+if full:
+    event_cases += [("nested", 3), ("error", 2), ("empty", 0)]
+for mode, count in event_cases:
     callbacks("/demo/events/" + mode, count)
 for commit, count in (("true",3),("false",2)):
     callbacks("/demo/events/transactional?commit=" + commit, count)
-for async_mode in ("true","false"):
-    callbacks("/demo/events/payload?async=" + async_mode + "&condition=true", 1)
-    callbacks("/demo/events/payload?async=" + async_mode + "&condition=false", 0)
+if full:
+    for async_mode in ("true","false"):
+        callbacks("/demo/events/payload?async=" + async_mode + "&condition=true", 1)
+        callbacks("/demo/events/payload?async=" + async_mode + "&condition=false", 0)
 pool = get("/demo/threadpool/status")
 assert pool["poolName"] == "spring:DemoWorker-", pool
 assert pool["core_pool_size"] == pool["max_pool_size"] == 2 and pool["queue_capacity"] == 4, pool

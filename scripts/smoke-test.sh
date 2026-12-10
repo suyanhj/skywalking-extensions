@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 set -euo pipefail
+smoke_level=basic
+if [[ $# -gt 1 || (${1:-} != "" && ${1:-} != --full) ]]; then
+    echo "Usage: bash scripts/smoke-test.sh [--full]" >&2
+    exit 2
+fi
+if [[ ${1:-} == --full ]]; then smoke_level=full; fi
+echo "Agent smoke level: $smoke_level"
 cd "$(dirname "$0")/.."
 version="${SW_AGENT_VERSION:-$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)}"
 profile="boot-${DEMO_BOOT:-2.3}"
@@ -55,8 +62,8 @@ SW_PLUGIN_SPRINGEVENT_TRACE_ONLY_ACTIVE=true SW_PLUGIN_SPRINGEVENT_TRACE_LISTENE
 # Boot matrix only: exercise the exact HTTP endpoints used for manual OAP acceptance.
 # Framework-only jobs intentionally do not build the demo.
 if [[ -z "${SPRING_VERSION:-}" ]]; then
-    # Run full config regressions on both production targets; retain manual defaults.
-    if [[ "${SW_TEST_CONFIG:-true}" == true ]]; then
+    # Full configuration regressions run on the production Boot targets only.
+    if [[ "$smoke_level" == full && "${SW_TEST_CONFIG:-true}" == true ]]; then
         # Check the shipped config, native env placeholders, empty lists, and JVM precedence.
         event_smoke=io.github.suyanhj.skywalking.event.EventConfigSmoke
         pool_smoke=io.github.suyanhj.skywalking.threadpool.PoolConfigSmoke
@@ -87,5 +94,9 @@ if [[ -z "${SPRING_VERSION:-}" ]]; then
             SW_PLUGIN_SPRINGTHREADPOOL_EXCLUDE_NAMES='Selected-Skip-' \
             timeout 60s java "-javaagent:$agent/skywalking-agent.jar" -cp "$pool_classpath" "$pool_smoke" filters
     fi
-    bash scripts/demo-smoke.sh "$agent"
+    if [[ "$smoke_level" == full ]]; then
+        bash scripts/demo-smoke.sh "$agent" --full
+    else
+        bash scripts/demo-smoke.sh "$agent"
+    fi
 fi
