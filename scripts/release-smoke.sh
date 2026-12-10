@@ -42,5 +42,5 @@ grep -Fxq 'release create v0.1.0 example.jar SHA256SUMS --verify-tag --generate-
 export GH_TEST_EXISTS=true
 bash "$here/publish-release.sh" v0.1.0 example.jar SHA256SUMS
 grep -Fxq 'release upload v0.1.0 example.jar SHA256SUMS --clobber' "$GH_TEST_LOG"
-! grep -q 'release create' "$GH_TEST_LOG"
+if grep -q 'release create' "$GH_TEST_LOG"; then exit 1; fi
 echo 'Release validation and create/reuse paths passed.'
