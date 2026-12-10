@@ -3,19 +3,22 @@
 import { computed,ref,watch } from 'vue';
 import type { NativeSpan } from '@/api/client';
 import type { Entry } from './entry';
-import { analyzeCalls,baselineChoices,recommendBaseline,compareCalls,componentCoverage } from './analysis';
+import { analyzeCalls,baselineChoices,recommendBaseline,compareCalls,componentCoverage,callStatistics,type CallStatsMode } from './analysis';
+import TraceStatsView from '@/render/widgets/TraceStatsView.vue';
 const props=defineProps<{entry:Entry;spans:NativeSpan[];candidates:Entry[];comparison:Entry[];
   traces:Map<string,NativeSpan[]>;startMs:number;endMs:number;instance:string;loading?:boolean;loaded?:boolean;loadError?:string}>();
 const emit=defineEmits<{select:[span:NativeSpan];load:[]}>();
 const analysis=computed(()=>analyzeCalls(props.spans,props.entry));
 const components=computed(()=>componentCoverage(analysis.value,props.entry));
-const repeated=computed(()=>analysis.value.groups.filter(g=>g.count>1).sort((a,b)=>b.covered-a.covered||b.count-a.count));
+const repeated=computed(()=>analysis.value.groups.filter(g=>g.count>1));
+const statsMode=ref<CallStatsMode>('name'),responseOnly=ref(true),repeatOnly=ref(false),foldStatsThreads=ref(true);
+const stats=computed(()=>callStatistics(analysis.value,props.entry,statsMode.value,responseOnly.value,repeatOnly.value,foldStatsThreads.value));
 const choices=computed(()=>baselineChoices(props.entry,props.candidates,props.startMs,props.endMs,props.instance)
   .filter(e=>props.traces.has(e.span.traceId)));
 const recommend=computed(()=>recommendBaseline(props.entry,baselineChoices(props.entry,props.comparison,props.startMs,props.endMs,props.instance).filter(e=>props.traces.has(e.span.traceId))));
 const baselineKey=ref('');
-const repeatedLimit=ref(10),diffLimit=ref(20),componentLimit=ref(8);
-watch(()=>props.entry.key,()=>{baselineKey.value='';repeatedLimit.value=10;diffLimit.value=20;componentLimit.value=8;});
+const diffLimit=ref(20),componentLimit=ref(8);
+watch(()=>props.entry.key,()=>{baselineKey.value='';diffLimit.value=20;componentLimit.value=8;});
 watch(choices,rows=>{if(baselineKey.value&&!rows.some(e=>e.key===baselineKey.value))baselineKey.value='';});
 const baseline=computed(()=>choices.value.find(e=>e.key===baselineKey.value));
 const baselineAnalysis=computed(()=>baseline.value?analyzeCalls(props.traces.get(baseline.value.span.traceId)??[],baseline.value):null);
@@ -50,18 +53,16 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
       <button v-if="components.length>componentLimit" class="sw-btn small ghost" type="button" @click="componentLimit+=8">更多组件</button>
     </section>
     <section class="analysis-section">
-      <h4>重复调用 TOP <span class="hint">按响应覆盖排序</span></h4>
-      <p v-if="!repeated.length" class="hint">未发现可确认的重复调用。</p>
-      <div v-else class="table-scroll"><table class="repeat-table">
-        <thead><tr><th>调用</th><th>次数</th><th title="包含并行及响应后调用，不等于 HTTP 延迟">累计 ms</th><th>最慢 ms</th><th title="同 Segment 同实例响应区间并集">响应内覆盖 ms</th><th>错误</th></tr></thead>
-        <tbody><tr v-for="g in repeated.slice(0,repeatedLimit)" :key="g.key">
-          <td class="path"><details><summary :title="g.path">{{g.members[0]?.endpointName||'Unknown'}}</summary>
-            <p class="full-path">{{g.path}}</p><p class="hint">均值 {{fmt(g.mean)}} ms · 可比 {{g.comparable}}/{{g.count}} · 响应后 {{g.after}}</p>
-            <p v-if="g.serial||g.retryHint" class="hint">{{g.serial?'同父连续重复，可能循环/N+1。':''}} {{g.retryHint?'失败后成功，可能重试。':''}}</p>
-            <div v-for="(s,i) in g.members" :key="i" class="members"><button class="link" type="button" @click="emit('select',s)">{{s.endpointName}} · {{clock(s.startTime)}} · {{Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime?fmt(s.endTime-s.startTime):'—'}} ms {{s.isError?'· Error':''}}</button></div>
-          </details></td><td>{{g.count}}</td><td>{{fmt(g.total)}}</td><td><button v-if="g.max!==null" type="button" class="link" title="查看最慢 Span" @click="emit('select',g.members[0]!)">{{fmt(g.max)}}</button><span v-else>—</span></td><td>{{g.comparable?fmt(g.covered):'—'}}</td><td :class="{err:g.errors}">{{g.errors}}</td>
-        </tr></tbody></table></div>
-      <button v-if="repeated.length>repeatedLimit" type="button" class="sw-btn small ghost" @click="repeatedLimit+=10">更多重复调用</button>
+      <div class="stats-controls"><h4>调用统计 <span class="hint">{{stats.length}} 组</span></h4>
+        <div class="stats-modes"><button type="button" :class="{active:statsMode==='name'}" :aria-pressed="statsMode==='name'" @click="statsMode='name'">按名称</button><button type="button" :class="{active:statsMode==='path'}" :aria-pressed="statsMode==='path'" @click="statsMode='path'">按调用路径</button></div>
+      </div>
+      <div class="stats-controls">
+        <label title="筛选与响应区间相交的 Span，保留完整耗时；无效时间保留为未知"><input v-model="responseOnly" type="checkbox" /> 仅响应区间</label>
+        <label><input v-model="repeatOnly" type="checkbox" /> 仅重复调用</label>
+        <label v-if="statsMode==='name'" title="同名线程池的数字后缀归并，仅影响展示"><input v-model="foldStatsThreads" type="checkbox" /> 归并线程名称</label>
+      </div>
+      <p class="hint">仅已确认的子调用，不含 HTTP 入口本身；覆盖为同 Segment 同实例的响应区间并集。</p>
+      <div class="table-scroll"><TraceStatsView :key="entry.key" :spans="spans" :analysis-rows="stats" @select="s=>emit('select',s)" /></div>
     </section>
     <details class="analysis-section baseline">
       <summary><strong>当前请求与基线对比</strong> <span class="hint">{{choices.length}} 条可选样本</span></summary>
@@ -95,4 +96,5 @@ const flags=(a:typeof analysis.value)=>a.warnings||a.invalidTimes||a.unknownStat
 <style scoped>
 .analysis-panel{display:grid;gap:8px;min-width:0}.analysis-panel h4,.analysis-panel p{margin:0}.hint{color:var(--sw-fg-2)}.group{display:flex;gap:8px;align-items:start;border-bottom:1px solid var(--sw-line-2);padding:8px 0}.group details{flex:1;min-width:0;overflow-wrap:anywhere}.group summary{cursor:pointer}.members{padding:3px 8px}.link{color:var(--sw-accent);background:none;border:0;text-align:left;cursor:pointer;overflow-wrap:anywhere}.actions{display:flex;gap:8px;flex-wrap:wrap}.actions select{max-width:100%;background:var(--sw-bg-1);color:inherit;padding:6px;border:1px solid var(--sw-line-2)}.table-scroll{overflow:auto}table{width:100%;border-collapse:collapse}td,th{padding:8px;text-align:left;border-bottom:1px solid var(--sw-line-2);white-space:nowrap}.path{white-space:normal;min-width:240px;max-width:500px;overflow-wrap:anywhere}
 .analysis-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(100px,1fr));gap:8px}.analysis-kpis>div{display:grid;gap:5px;padding:8px 10px;background:var(--sw-bg-2);border:1px solid var(--sw-line);border-radius:5px}.analysis-kpis span{font-size:10px;color:var(--sw-fg-3)}.analysis-kpis strong{font-size:16px;font-family:var(--sw-mono);font-weight:600}.err{color:var(--sw-err)}.integrity,.analysis-section{padding:10px 0;border-bottom:1px solid var(--sw-line)}.analysis-section:not(details){display:grid;gap:8px}.analysis-section h4 .hint{font-weight:400;margin-left:6px}.analysis-section summary,.integrity summary{cursor:pointer}.baseline[open]>summary,.integrity[open]>summary{margin-bottom:8px}.baseline[open]>*+*{margin-top:8px}.component-grid{display:grid;gap:6px}.component-row{display:grid;grid-template-columns:minmax(80px,1fr) minmax(40px,3fr) 70px 52px 56px;gap:8px;align-items:center}.component-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cover-track{height:8px;background:var(--sw-bg-2);border-radius:3px;overflow:hidden}.cover-track i{display:block;height:100%;background:var(--sw-info);border-radius:3px}.num{text-align:right}.mono{font-family:var(--sw-mono)}.repeat-table .path{min-width:150px}.full-path{overflow-wrap:anywhere;color:var(--sw-fg-2);padding:5px 0}.analysis-section>button{justify-self:start}
+.stats-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.stats-controls h4{margin-right:auto}.stats-controls label{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}.stats-modes{display:inline-flex;border:1px solid var(--sw-line-2);border-radius:4px;overflow:hidden}.stats-modes button{background:transparent;color:var(--sw-fg-2);border:0;padding:5px 9px;font:inherit;cursor:pointer}.stats-modes button.active{background:var(--sw-accent);color:var(--sw-bg-0)}
 </style>

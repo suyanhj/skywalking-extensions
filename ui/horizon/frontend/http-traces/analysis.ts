@@ -150,3 +150,37 @@ export function componentCoverage(analysis:CallAnalysis,entry:Entry){
   return [...groups.values()].map(({intervals,...g})=>({...g,covered:union(intervals)}))
     .sort((a,b)=>b.covered-a.covered||b.count-a.count||a.name.localeCompare(b.name));
 }
+
+export type CallStatsMode='name'|'path';
+function statsName(s:NativeSpan,foldThreads:boolean){
+  const name=s.endpointName||s.component||s.peer||'—';
+  return foldThreads&&s.type?.toUpperCase()==='LOCAL'&&/^jdkthreading$/i.test(s.component??'')
+    ? name.replace(/^(SwRunnableWrapper\/.+)-\d+$/,'$1'):name;
+}
+export function callStatistics(analysis:CallAnalysis,entry:Entry,mode:CallStatsMode,responseOnly:boolean,repeatOnly:boolean,foldThreads:boolean){
+  const groups=new Map<string,{name:string;service:string;path:string;members:NativeSpan[]}>();
+  for(const g of analysis.groups)for(const s of g.members){
+    if(responseOnly&&validTime(s)&&(s.startTime>entry.span.endTime||s.endTime<entry.span.startTime))continue;
+    const name=statsName(s,foldThreads);
+    const key=JSON.stringify(mode==='name'?[s.serviceCode,name]:[g.key]);
+    const item=groups.get(key)??{name,service:s.serviceCode,path:mode==='path'?g.path:'',members:[]};
+    item.members.push(s);groups.set(key,item);
+  }
+  return [...groups.entries()].flatMap(([key,g])=>{
+    if(repeatOnly&&g.members.length<2)return [];
+    const members=[...g.members].sort((a,b)=>(elapsed(b)??-1)-(elapsed(a)??-1)||spanKey(a).localeCompare(spanKey(b)));
+    const times=members.flatMap(s=>{const n=elapsed(s);return n===null?[]:[n];});
+    const local=members.filter(s=>validTime(s)&&s.segmentId===entry.span.segmentId&&s.serviceCode===entry.span.serviceCode&&s.serviceInstanceName===entry.span.serviceInstanceName);
+    const intervals:[number,number][]=[];
+    for(const s of local){const a=Math.max(s.startTime,entry.span.startTime),b=Math.min(s.endTime,entry.span.endTime);if(b>a)intervals.push([a,b]);}
+    const total=times.length?times.reduce((a,b)=>a+b,0):null;
+    const covered=local.length?union(intervals):null;
+    const counts=new Map<string,number>();
+    for(const s of members)if(s.component)counts.set(s.component,(counts.get(s.component)??0)+1);
+    return [{key,name:g.name,service:g.service,path:g.path,members,count:members.length,
+      total,avg:total===null?null:total/times.length,max:times.length?times.reduce((a,b)=>Math.max(a,b)):null,
+      covered,percent:covered!==null&&entry.duration>0?100*covered/entry.duration:null,
+      errors:members.filter(s=>s.isError===true).length,unknownStatus:members.filter(s=>typeof s.isError!=='boolean').length,
+      components:[...counts].map(([name,count])=>({name,count})).sort((a,b)=>b.count-a.count).slice(0,3)}];
+  });
+}

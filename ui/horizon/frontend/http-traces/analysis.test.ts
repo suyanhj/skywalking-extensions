@@ -2,7 +2,7 @@
 import {describe,it,expect} from 'vitest';
 import type {NativeSpan} from '@/api/client';
 import {entries} from './entry';
-import {analyzeCalls,compareCalls,baselineChoices,recommendBaseline,instanceSamples,componentCoverage} from './analysis';
+import {analyzeCalls,compareCalls,baselineChoices,recommendBaseline,instanceSamples,componentCoverage,callStatistics} from './analysis';
 const scope={service:'app',startMs:0,endMs:1000000};
 function span(p:Partial<NativeSpan>={}):NativeSpan{
   return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',
@@ -14,6 +14,24 @@ function sql(id:number,start:number,end:number,error=false,p:Partial<NativeSpan>
     component:'Mysql',endpointName:'SQL',peer:'db',isError:error,tags:[{key:'db.statement',value:'select ?'}],...p});
 }
 describe('call analysis',()=>{
+  it('rolls up exact names across paths, preserves full crossing duration and filters response-only members',()=>{
+    const root=span(),entry=entries([root],scope)[0]!;
+    const a=analyzeCalls([root,sql(1,1100,1600),sql(2,1400,2400,true,{tags:[{key:'db.statement',value:'other'}]}),sql(3,2100,2500),sql(4,1700,1700,false,{endpointName:'zero'})],entry);
+    const rows=callStatistics(a,entry,'name',true,false,true);
+    expect(rows.find(g=>g.name==='SQL')).toMatchObject({count:2,total:1500,avg:750,max:1000,covered:900,percent:90,errors:1});
+    expect(rows.find(g=>g.name==='zero')).toMatchObject({count:1,total:0,covered:0});
+    expect(callStatistics(a,entry,'name',false,true,true)[0]).toMatchObject({count:3,total:1900});
+    expect(callStatistics(a,entry,'path',true,false,true)).toHaveLength(3);
+  });
+  it('folds only numbered local JdkThreading wrappers by pool name and retains concrete members',()=>{
+    const root=span(),entry=entries([root],scope)[0]!;
+    const worker=(id:number,name:string,component='JdkThreading')=>span({spanId:id,parentSpanId:0,type:'Local',component,endpointName:name,startTime:1200,endTime:1300});
+    const a=analyzeCalls([root,worker(1,'SwRunnableWrapper/BizEventExecutor-94'),worker(2,'SwRunnableWrapper/BizEventExecutor-129'),worker(3,'SwRunnableWrapper/OkHttp TaskRunner'),worker(4,'SwRunnableWrapper/BizEventExecutor-7','Other')],entry);
+    const grouped=callStatistics(a,entry,'name',true,false,true);
+    expect(grouped.find(g=>g.name==='SwRunnableWrapper/BizEventExecutor')).toMatchObject({count:2,total:200,covered:100});
+    expect(grouped).toHaveLength(3);
+    expect(callStatistics(a,entry,'name',true,false,false)).toHaveLength(4);
+  });
   it('unions component coverage across distinct paths and excludes response tails',()=>{
     const root=span(),entry=entries([root],scope)[0]!;
     const a=analyzeCalls([root,sql(1,1100,1600),sql(2,1400,1900,false,{tags:[{key:'db.statement',value:'other'}]}),sql(3,1900,2400)],entry);

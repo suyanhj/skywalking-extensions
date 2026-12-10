@@ -6,6 +6,20 @@ import {childMatch,emptyChildFilter,linkedCalls,compareCohorts} from './cohorts'
 const scope={service:'app',startMs:0,endMs:100000};
 function span(p:Partial<NativeSpan>={}):NativeSpan{return {traceId:'t',segmentId:'s',spanId:0,parentSpanId:-1,refs:[],serviceCode:'app',serviceInstanceName:'i',startTime:1000,endTime:2000,endpointName:'GET:/a',type:'Entry',layer:'Http',peer:'',component:'SpringMVC',isError:false,tags:[],logs:[],attachedEvents:[],...p};}
 describe('child query',()=>{
+  it('distinguishes child failure from a successful entry with internal failure, including asynchronous tails',()=>{
+    for(const status of [false,true,undefined]){
+      const root=span();Object.assign(root,{isError:status});
+      const e=entries([root],scope)[0]!;
+      const failed=span({spanId:1,parentSpanId:0,isError:true,startTime:2100,endTime:2200});
+      const ok=span({spanId:2,parentSpanId:0,isError:false});
+      const orphan=span({spanId:3,parentSpanId:99,isError:true});
+      const calls=linkedCalls([root,failed,ok,orphan],e).calls;
+      expect(childMatch(calls,e,{...emptyChildFilter(),error:true})).toEqual([failed]);
+      expect(childMatch(calls,e,{...emptyChildFilter(),entrySuccess:true})).toEqual(status===false?[failed]:[]);
+      expect(childMatch(calls,e,{...emptyChildFilter(),error:true,entrySuccess:true})).toEqual(status===false?[failed]:[]);
+      expect(childMatch([ok],e,{...emptyChildFilter(),error:true})).toEqual([]);
+    }
+  });
   it('requires service and duration on the same confirmed call',()=>{
     const root=span(),e=entries([root],scope)[0]!;
     const payment=span({spanId:1,parentSpanId:0,serviceCode:'payment',endTime:1080,isError:true});

@@ -412,7 +412,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
         <label class="cf"><span>子调用组件</span><TagInput kind="plain" v-model="child.component" test-id="child-component-input" :options="observedChildChoices.components" description="手动输入或选择当前页已观测组件" /></label>
         <label class="cf"><span>下游服务</span><TagInput kind="plain" v-model="child.service" test-id="child-service-input" :options="downstreamChoices" description="手动输入或选择已加载服务目录及当前页已观测服务" /></label>
         <label class="cf"><span>子调用最小耗时 ms</span><input type="number" min="0" :value="child.minMs??''" class="cf-input" @input="childMinimum" /></label>
-        <div class="cf"><label><input type="checkbox" v-model="child.error" /> 子调用错误</label><label><input type="checkbox" v-model="child.entrySuccess" /> 入口成功且内部错误</label><button class="sw-btn small ghost" type="button" @click="child=emptyChildFilter()">清除子条件</button></div>
+        <div class="cf"><label title="当前入口已确认关联的任意子孙 Span 标记 isError=true；包括响应后的异步任务"><input type="checkbox" v-model="child.error" /> 子调用错误</label><label title="HTTP Entry 标记 isError=false，且存在满足其他子条件的错误子孙 Span"><input type="checkbox" v-model="child.entrySuccess" /> 入口成功且内部错误</label><button class="sw-btn small ghost" type="button" @click="child=emptyChildFilter()">清除子条件</button></div>
       </div>
       <div v-if="shared" class="hint">分享入口：确认服务及条件后运行查询，使用链接的绝对时间窗。</div>
       <div v-if="!validFilters&&!rangeError" class="banner err">请输入合法耗时范围及完整 Tag 条件。</div><div v-else-if="dirty" class="hint">条件已修改，点击运行查询生效；翻页仍使用上次确认的条件。</div>

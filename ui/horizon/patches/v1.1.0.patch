@@ -475,3 +475,121 @@ diff --git a/apps/ui/src/components/charts/TimeChart.vue b/apps/ui/src/component
    () => props.unit,
    () => chart?.setOption(buildOption()),
  );
+diff --git a/apps/ui/src/render/widgets/TraceStatsView.vue b/apps/ui/src/render/widgets/TraceStatsView.vue
+--- a/apps/ui/src/render/widgets/TraceStatsView.vue
++++ b/apps/ui/src/render/widgets/TraceStatsView.vue
+@@ -29,12 +29,13 @@
+ 
+ const { t } = useI18n({ useScope: 'global' });
+ 
+-const props = defineProps<{ spans: NativeSpan[] }>();
++const props = defineProps<{ spans: NativeSpan[]; analysisRows?: StatRow[] }>();
++const emit = defineEmits<{ select: [span: NativeSpan] }>();
+ 
+ const serviceColors = computed(() => buildServiceColors(props.spans));
+ function serviceColor(c: string): string { return serviceColorFrom(serviceColors.value, c); }
+ 
+-type StatSortKey = 'total' | 'avg' | 'max';
++type StatSortKey = 'total' | 'avg' | 'max' | 'count' | 'covered';
+ const statSortKey = ref<StatSortKey>('total');
+ const statSortDir = ref<'asc' | 'desc'>('desc');
+ function toggleStatSort(key: StatSortKey): void {
+@@ -50,15 +51,30 @@
+   name: string;
+   service: string;
+   count: number;
+-  total: number;
+-  avg: number;
+-  max: number;
++  total: number | null;
++  avg: number | null;
++  max: number | null;
++  key?: string;
++  path?: string;
++  members?: NativeSpan[];
++  covered?: number | null;
++  percent?: number | null;
++  errors?: number;
++  unknownStatus?: number;
+   components: Array<{ name: string; count: number }>;
+ }
+ function spanGroupName(s: NativeSpan): string {
+   return s.endpointName || s.component || s.peer || '—';
+ }
+ const nativeStats = computed<StatRow[]>(() => {
++  if (props.analysisRows) {
++    const k = statSortKey.value, dir = statSortDir.value === 'asc' ? 1 : -1;
++    return [...props.analysisRows].sort((a,b) => {
++      const x=a[k],y=b[k];
++      if(x==null||y==null)return x==null?(y==null?0:1):-1;
++      return (x-y)*dir || a.name.localeCompare(b.name);
++    });
++  }
+   const spans = props.spans;
+   const groups = new Map<string, {
+     service: string;
+@@ -99,9 +115,10 @@
+   });
+   const k = statSortKey.value;
+   const dir = statSortDir.value === 'asc' ? 1 : -1;
+-  rows.sort((a, b) => (a[k] - b[k]) * dir);
++  rows.sort((a, b) => ((a[k] ?? 0) - (b[k] ?? 0)) * dir);
+   return rows;
+ });
++const showMs=(n:number|null|undefined)=>n==null?'—':fmtMs(n);
+ </script>
+ 
+ <template>
+@@ -112,7 +129,8 @@
+         <th class="endpoint-col">{{ t('Span name') }}</th>
+         <th>{{ t('Service') }}</th>
+         <th>{{ t('Components') }}</th>
+-        <th class="num">{{ t('Count') }}</th>
++        <th v-if="analysisRows" class="num sortable" :class="{on:statSortKey==='count'}" @click="toggleStatSort('count')">{{ t('Count') }} <span class="sort-ind">{{statSortKey==='count'?(statSortDir==='desc'?'↓':'↑'):'↕'}}</span></th>
++        <th v-else class="num">{{ t('Count') }}</th>
+         <th
+           class="num sortable"
+           :class="{ on: statSortKey === 'total' }"
+@@ -137,11 +155,18 @@
+           {{ t('Max') }}
+           <span class="sort-ind">{{ statSortKey === 'max' ? (statSortDir === 'desc' ? '↓' : '↑') : '↕' }}</span>
+         </th>
++        <th v-if="analysisRows" class="num sortable" title="同 Segment 同实例 HTTP 响应区间并集" :class="{on:statSortKey==='covered'}" @click="toggleStatSort('covered')">响应内覆盖 <span class="sort-ind">{{statSortKey==='covered'?(statSortDir==='desc'?'↓':'↑'):'↕'}}</span></th>
++        <th v-if="analysisRows" class="num">占比</th><th v-if="analysisRows" class="num">错误</th>
+       </tr>
+     </thead>
+     <tbody>
+-      <tr v-for="(r, i) in nativeStats" :key="i">
+-        <td class="mono endpoint-col" :title="r.name">{{ r.name }}</td>
++      <tr v-for="(r, i) in nativeStats" :key="r.key??i">
++        <td class="mono endpoint-col" :title="r.path||r.name">
++          <details v-if="analysisRows&&r.members" class="stat-members"><summary>{{r.name}}</summary>
++            <div v-if="r.path" class="stat-path">{{r.path}}</div>
++            <button v-for="(s,j) in r.members" :key="j" type="button" class="stat-member" @click="emit('select',s)">{{s.endpointName||s.component||'—'}} · {{showMs(Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime?s.endTime-s.startTime:null)}}{{s.isError===true?' · Error':''}}</button>
++          </details><template v-else>{{r.name}}</template>
++        </td>
+         <td class="mono" :style="{ color: serviceColor(r.service) }" :title="r.service">
+           <span class="svc-swatch inline" :style="{ background: serviceColor(r.service) }" />
+           {{ r.service }}
+@@ -170,9 +195,12 @@
+           </span>
+         </td>
+         <td class="num mono">{{ r.count }}</td>
+-        <td class="num mono">{{ fmtMs(r.total) }}</td>
+-        <td class="num mono">{{ fmtMs(r.avg) }}</td>
+-        <td class="num mono">{{ fmtMs(r.max) }}</td>
++        <td class="num mono">{{ showMs(r.total) }}</td>
++        <td class="num mono">{{ showMs(r.avg) }}</td>
++        <td class="num mono"><button v-if="analysisRows&&r.members?.length&&r.max!==null" class="stat-member" type="button" @click="emit('select',r.members[0]!)">{{showMs(r.max)}}</button><template v-else>{{showMs(r.max)}}</template></td>
++        <td v-if="analysisRows" class="num mono">{{showMs(r.covered)}}</td>
++        <td v-if="analysisRows" class="num mono">{{r.percent==null?'—':r.percent.toFixed(1)+'%'}}</td>
++        <td v-if="analysisRows" class="num mono" :class="{ 'stat-error':r.errors }" :title="'状态未知 '+(r.unknownStatus??0)">{{r.errors??0}}</td>
+       </tr>
+     </tbody>
+   </table>
+@@ -267,4 +295,5 @@
+   opacity: 0.7;
+ }
+ .tr-table th.sortable.on .sort-ind { opacity: 1; }
++.stat-members{white-space:normal;overflow-wrap:anywhere;min-width:120px}.stat-members summary{cursor:pointer}.stat-path{color:var(--sw-fg-3);margin:6px 0}.stat-member{display:block;background:none;border:0;color:var(--sw-accent);font:inherit;text-align:left;cursor:pointer;padding:3px 0;white-space:normal;overflow-wrap:anywhere}.stat-error{color:var(--sw-err)}
+ </style>
