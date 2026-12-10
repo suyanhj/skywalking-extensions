@@ -228,7 +228,7 @@ export function instanceHealthSpecs(service:{name:string;normal:boolean},span:Na
   const entity={serviceName:service.name,normal:true,serviceInstanceName:span.serviceInstanceName};
   const data=[
     ['实例 · 请求量','service_instance_cpm','RPM'],['实例 · 平均延迟','service_instance_resp_time','ms'],
-    ['实例 · 成功率','service_instance_sla/100','%'],
+    ['实例 · 错误率','100 - service_instance_sla/100','%'],
     ['JVM Heap 上限','instance_jvm_memory_heap_max/1048576','MiB'],
     ['JVM Non-heap','instance_jvm_memory_noheap/1048576','MiB'],
     ['JVM Non-heap 上限','instance_jvm_memory_noheap_max/1048576','MiB'],
@@ -268,4 +268,68 @@ export async function readDatasourceMetrics(service:{name:string;normal:boolean}
     const response=await bffClient.mqe.exec({expression:spec.expression,entity:spec.entity,step:'MINUTE',startMs:q.startMs,endMs:q.endMs},signal);
     return datasourceCards(spec,response.result,q.startMs,q.endMs);
   }catch(e){return {pools,error:String(e)};}
+}
+
+type ChartGroup={title:string;members:readonly (readonly [string,string])[]};
+const percentiles=(prefix:string)=>prefix+"_percentile{p='50,75,90,95,99'}";
+const chartGroups:Record<string,ChartGroup[]>={
+  traffic:[
+    {title:'请求量',members:[['service_cpm','服务'],['endpoint_cpm','接口'],['service_instance_cpm','实例']]},
+    {title:'错误率',members:[['100 - service_sla/100','服务'],['100 - endpoint_sla/100','接口'],['100 - service_instance_sla/100','实例']]},
+  ],
+  jvm:[
+    {title:'JVM 内存',members:[['instance_jvm_memory_heap/1048576','Heap'],['instance_jvm_memory_heap_max/1048576','Heap 上限'],['instance_jvm_memory_noheap/1048576','Non-heap'],['instance_jvm_memory_noheap_max/1048576','Non-heap 上限']]},
+    {title:'GC 次数',members:[['instance_jvm_young_gc_count','Young GC'],['instance_jvm_old_gc_count','Old GC']]},
+    {title:'GC 耗时',members:[['instance_jvm_young_gc_time','Young GC'],['instance_jvm_old_gc_time','Old GC']]},
+    {title:'JVM 线程数量',members:[['instance_jvm_thread_live_count','Live'],['instance_jvm_thread_daemon_count','Daemon'],['instance_jvm_thread_peak_count','Peak']]},
+    {title:'JVM 线程状态',members:[['instance_jvm_thread_runnable_state_thread_count','Runnable'],['instance_jvm_thread_blocked_state_thread_count','Blocked'],['instance_jvm_thread_waiting_state_thread_count','Waiting'],['instance_jvm_thread_timed_waiting_state_thread_count','Timed waiting']]},
+  ],
+  database:[
+    {title:'数据库 · 响应延迟',members:[['database_access_resp_time','平均'],[percentiles('database_access'),'分位数']]},
+  ],
+  cache:[
+    {title:'缓存 · 请求量',members:[['cache_access_cpm','总访问'],['cache_read_cpm','读'],['cache_write_cpm','写']]},
+    {title:'缓存 · 平均延迟',members:[['cache_access_resp_time','总访问'],['cache_read_resp_time','读'],['cache_write_resp_time','写']]},
+    {title:'缓存 · 成功率',members:[['cache_access_sla/100','总访问'],['cache_read_sla/100','读'],['cache_write_sla/100','写']]},
+  ],
+  mq:[
+    {title:'MQ · 消息流量',members:[['mq_service_produce_cpm','生产'],['mq_service_consume_cpm','消费']]},
+    {title:'MQ · 成功率',members:[['mq_service_produce_sla/100','生产'],['mq_service_consume_sla/100','消费']]},
+    {title:'MQ · 传输延迟',members:[['mq_service_consume_latency','平均'],[percentiles('mq_service_consume'),'分位数']]},
+  ],
+  downstream:[
+    {title:'下游服务 · 响应延迟',members:[['service_resp_time','平均'],[percentiles('service'),'分位数']]},
+  ],
+};
+/** Display-only grouping of explicitly comparable metrics; no sums, no extra
+ * queries and no unit conversion. A missing member remains missing, not zero.
+ * Each input is aligned to the same minute buckets by metricSeries(). */
+export function groupedMetricCards(category:string,cards:readonly MetricCard[]):MetricCard[]{
+  const groups=chartGroups[category]??[];
+  const byExpression=new Map(cards.map(c=>[c.spec.expression,c]));
+  const used=new Set<MetricCard>();
+  const result:MetricCard[]=[];
+  for(const card of cards){
+    if(used.has(card))continue;
+    const group=groups.find(g=>g.members.some(([expression])=>expression===card.spec.expression));
+    if(!group){result.push(card);continue;}
+    const members=group.members.flatMap(([expression,label])=>{
+      const c=byExpression.get(expression);
+      return c&&c.spec.unit===card.spec.unit&&!used.has(c)?[{card:c,label}]:[];
+    });
+    if(members.length<2){result.push(card);continue;}
+    const series:MetricSeries[]=[];const errors:string[]=[];const missing:string[]=[];
+    for(const {card:c,label} of members){
+      used.add(c);
+      if(c.error)errors.push(label+'：'+c.error);
+      if(!c.series.length&&!c.error)missing.push(label);
+      for(const s of c.series){
+        const multi=c.spec.expression.includes('_percentile{')||c.series.length>1;
+        series.push({...s,name:multi?label+' · '+s.name:label});
+      }
+    }
+    if(series.length&&missing.length)errors.push('无有效样本：'+missing.join('、'));
+    result.push({spec:{...card.spec,title:group.title,expression:members.map(m=>m.card.spec.expression).join(' ; ')},series,error:errors.length?errors.join('；'):undefined});
+  }
+  return result;
 }

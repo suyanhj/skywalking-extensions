@@ -7,13 +7,13 @@ import {bffClient} from '@/api/client';
 import {useAuthStore} from '@/state/auth';
 import {parseEntryKey} from '@/utils/layerRoute';
 import type {Query} from './query';
-import {scopedEvents} from './events';
+import {scopedEvents,entryEventsRequest} from './events';
 const props=defineProps<{query:Query;span:NativeSpan;response:NativeSpan;services:{id:string;name:string;normal:boolean|null}[]}>();
 const auth=useAuthStore();
 const rows=shallowRef<EventRow[]>([]),busy=ref(false),loaded=ref(false),capped=ref(false),error=ref('');
 const layer=computed(()=>parseEntryKey(props.query.layer).layer.toUpperCase());
 // Conservative until service-group scoped event reads have been integration tested.
-const eligible=computed(()=>auth.hasVerb('events:read')&&props.services.filter(s=>s.name===props.span.serviceCode).length===1&&props.span.type?.toUpperCase()==='ENTRY');
+const eligible=computed(()=>auth.hasVerb('events:read')&&!!props.span.serviceCode&&props.services.filter(s=>s.name===props.span.serviceCode).length===1&&props.span.type?.toUpperCase()==='ENTRY');
 let token=0;
 function reset(){token++;rows.value=[];busy.value=false;loaded.value=false;capped.value=false;error.value='';}
 watch(()=>[props.query,props.span,props.response,eligible.value],reset);
@@ -22,8 +22,7 @@ async function load(){
   reset();if(!eligible.value)return;
   const n=token,q=props.query,span=props.span;busy.value=true;
   try{
-    const res=await bffClient.events.query({layer:layer.value,service:span.serviceCode,
-      startMs:q.startMs,endMs:q.endMs,page:1,pageSize:100,order:'DES'});
+    const res=await bffClient.events.query(entryEventsRequest(span,q.startMs,q.endMs));
     if(n!==token)return;
     if(!res.reachable)throw Error(res.error||'OAP 事件接口不可用');
     rows.value=scopedEvents(res.events,layer.value,span,q.startMs,q.endMs);
@@ -42,8 +41,8 @@ function width(e:EventRow){return e.startTime>0&&e.endTime!==null?Math.max(0,pct
     <p>{{span.serviceCode}} / {{span.serviceInstanceName||'未知实例'}} · {{clock(query.startMs)}} – {{clock(query.endMs)}}</p>
     <p class="hint">来源：OAP queryEvents。只展示已报告的事件名称、类型、所属对象及时间，不根据指标波动推断发布、重启或告警。开放事件只显示已知时间点；告警记录库和未上报的 GC 事件不在此查询内。</p>
     <p v-if="!eligible" class="hint">需要全局 events:read 权限及已确认的服务。暂不对仅有分组事件权限的账号开放此查询。</p>
-    <p v-if="error" role="alert">{{error}}</p>
-    <p v-if="loaded">{{rows.length}} 条匹配事件 · {{capped?'OAP 候选页已截断':'候选页未报告更多'}}。最多请求 100 条候选；没有匹配事件不代表没有发生变更。</p>
+    <div v-if="error" role="alert" class="event-error"><p>事件查询失败，请检查 OAP 事件接口及存储状态。</p><details><summary>错误详情</summary><pre>{{error}}</pre></details></div>
+    <p v-if="loaded">{{rows.length}} 条匹配事件 · {{capped?'OAP 候选页已截断':'候选页未报告更多'}}。按服务和时间读取最多 100 条候选，再匹配 Layer、实例及接口；没有匹配事件不代表没有发生变更。</p>
     <div v-if="loaded&&rows.length" class="scroll">
       <div class="event-row axis"><span>事件 / 对象</span><span>{{clock(query.startMs)}} → {{clock(query.endMs)}}</span><span>事件起止</span></div>
       <div v-for="e in rows" :key="e.uuid" class="event-row">
@@ -58,4 +57,5 @@ function width(e:EventRow){return e.startTime>0&&e.endTime!==null?Math.max(0,pct
 </template>
 <style scoped>
 .events{display:grid;gap:8px}.events h4,.events p{margin:0}.head{display:flex;justify-content:space-between;align-items:center}.hint,.event-row small{color:var(--sw-fg-2)}.scroll{overflow:auto}.event-row{display:grid;grid-template-columns:minmax(220px,1fr) minmax(300px,2fr) 190px;gap:8px;min-width:740px;padding:8px;border-bottom:1px solid var(--sw-line-2);align-items:center;overflow-wrap:anywhere}.event-row small{display:block}.track{position:relative;height:24px;background:var(--sw-bg-1)}.response,.mark{position:absolute;inset-block:2px;min-width:2px}.response{background:var(--sw-accent);opacity:.25}.mark{inset-block:8px;background:var(--sw-accent);min-width:4px}.mark.err{background:var(--sw-err)}.axis{font-size:12px}
+.event-error{color:var(--sw-err);min-width:0}.event-error summary{cursor:pointer;font-size:12px}.event-error pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:180px;overflow:auto;font-size:11px}
 </style>

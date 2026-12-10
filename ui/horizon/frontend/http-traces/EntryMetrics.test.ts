@@ -31,6 +31,7 @@ describe('request metric categories',()=>{
     expect(mocks.services).toHaveBeenCalledTimes(1);
     expect(mocks.services.mock.calls[0]?.[0]).toBe('virtual_database');
     expect(mocks.exec).toHaveBeenCalledTimes(4);
+    expect(w.findAll('.metric-fixture')).toHaveLength(3);
     expect(mocks.exec.mock.calls.every(([q])=>q.entity.serviceName==='db:3306'&&q.entity.normal===false)).toBe(true);
     await w.get('#metric-dependency').setValue('db:3307');await flushPromises();
     expect(w.text()).toContain('未能唯一确认');
@@ -39,6 +40,7 @@ describe('request metric categories',()=>{
     expect(mocks.exec).toHaveBeenCalledTimes(4);
     await w.get('[data-testid="metric-tab-cache"]').trigger('click');await flushPromises();
     expect(mocks.exec).toHaveBeenCalledTimes(16);
+    expect(w.findAll('.metric-fixture')).toHaveLength(6);
     await w.get('[data-testid="metric-tab-database"]').trigger('click');await flushPromises();
     expect(mocks.exec).toHaveBeenCalledTimes(16);
     expect(mocks.services).toHaveBeenCalledTimes(2);

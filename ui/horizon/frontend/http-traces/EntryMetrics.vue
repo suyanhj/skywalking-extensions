@@ -7,7 +7,7 @@ import type {NativeSpan} from '@/api/client';
 import type {Entry} from './entry';
 import type {Query} from './query';
 import {metricSpecs,instanceHealthSpecs,readMetrics,readThreadPoolMetrics,readDatasourceMetrics,
-  dependencyCandidates,confirmDependency,dependencyMetricSpecs,dependencyLayers,METRIC_CONTEXT_MINUTES,
+  dependencyCandidates,confirmDependency,dependencyMetricSpecs,dependencyLayers,METRIC_CONTEXT_MINUTES,groupedMetricCards,
   type DependencyKind,type MetricService,type MetricCard,type MetricSpec} from './metrics';
 import MetricSeries from './MetricSeries.vue';
 type Category='traffic'|'jvm'|'pool'|'datasource'|DependencyKind;
@@ -44,7 +44,7 @@ function allowed(key:Category){
 const cacheKey=computed(()=>JSON.stringify([category.value,isDependency(category.value)?target.value:'']));
 const result=computed(()=>cache.value.get(cacheKey.value));
 const poolNames=computed(()=>[...(result.value?.pools?.keys()??[])].sort());
-const cards=computed(()=>result.value?.pools?result.value.pools.get(selectedPool.value)??[]:result.value?.cards??[]);
+const cards=computed(()=>result.value?.pools?result.value.pools.get(selectedPool.value)??[]:groupedMetricCards(category.value,result.value?.cards??[]));
 function cancel(){generation++;controller?.abort();controller=null;busy.value=false;error.value='';}
 function clear(){
   cancel();cache.value=new Map();rosters.clear();knownEndpoint=undefined;knownInstance=undefined;

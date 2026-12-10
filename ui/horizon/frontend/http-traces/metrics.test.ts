@@ -3,12 +3,37 @@ import { describe,expect,it,vi } from 'vitest';
 import type { NativeSpan } from '@/api/client';
 import type { ExpressionResult } from '@skywalking-horizon-ui/api-client';
 vi.mock('@/api/client',()=>({bffClient:{}}));
-import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets,threadPoolCards,dependencyCandidates,confirmDependency,dependencyMetricSpecs,instanceHealthSpecs,datasourceCards } from './metrics';
+import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets,threadPoolCards,dependencyCandidates,confirmDependency,dependencyMetricSpecs,instanceHealthSpecs,datasourceCards,groupedMetricCards,type MetricCard } from './metrics';
 import { parseShare,shareParams } from './share';
 import type { Entry } from './entry';
 const span={traceId:'t',segmentId:'s',spanId:0,serviceCode:'app',serviceInstanceName:'i',
   endpointName:'POST:/orders',startTime:120000,endTime:120263} as NativeSpan;
 describe('metric scope and time',()=>{
+  it('groups same-unit JVM metrics without replacing gaps, missing samples or errors',()=>{
+    const specs=[...metricSpecs({name:'app',normal:true},span,false,true).filter(s=>s.entity.serviceInstanceName),
+      ...instanceHealthSpecs({name:'app',normal:true},span).filter(s=>!s.expression.startsWith('service_instance_'))];
+    const cards:MetricCard[]=specs.map(spec=>({spec,series:[{name:'1',points:[[120000,0],[180000,null]]}]}));
+    const heapMax=cards.find(c=>c.spec.expression==='instance_jvm_memory_heap_max/1048576')!;
+    heapMax.series=[];heapMax.error='not reported';
+    const grouped=groupedMetricCards('jvm',cards);
+    expect(grouped).toHaveLength(6);
+    const memory=grouped.find(c=>c.spec.title==='JVM 内存')!;
+    expect(memory.series.map(s=>s.name)).toEqual(['Heap','Non-heap','Non-heap 上限']);
+    expect(memory.series[0]?.points).toEqual([[120000,0],[180000,null]]);
+    expect(memory.error).toContain('Heap 上限：not reported');
+    expect(grouped.find(c=>c.spec.title==='GC 次数')?.spec.unit).toBe('次');
+    expect(grouped.find(c=>c.spec.title==='GC 耗时')?.spec.unit).toBe('ms');
+    expect(cards.find(c=>c.spec.expression==='instance_jvm_memory_heap/1048576')?.series[0]?.name).toBe('1');
+  });
+  it('combines virtual metric charts without discarding percentile labels',()=>{
+    const svc={id:'db',name:'db:3306',normal:false};
+    const make=(kind:'database'|'cache'|'mq'):MetricCard[]=>dependencyMetricSpecs(kind,svc).map(spec=>({spec,series:[{name:spec.expression.includes('_percentile')?'p=95':'1',points:[[120000,7]]}]}));
+    expect(groupedMetricCards('cache',make('cache'))).toHaveLength(6);
+    expect(groupedMetricCards('mq',make('mq'))).toHaveLength(3);
+    const db=groupedMetricCards('database',make('database'));
+    expect(db).toHaveLength(3);
+    expect(db.find(c=>c.spec.title==='数据库 · 响应延迟')?.series.map(s=>s.name)).toEqual(['平均','分位数 · p=95']);
+  });
   it('discovers only linked dependencies and requires exact layer catalogue identity',()=>{
     const entry={span,key:JSON.stringify(['t','s',0]),method:'POST',route:'/orders',duration:263};
     const exit=(id:number,layer:string,peer:string,parent=0):NativeSpan=>({...span,spanId:id,parentSpanId:parent,layer,peer,type:'Exit',refs:[]});
