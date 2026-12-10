@@ -1,6 +1,6 @@
 # 仓库开发规范
 
-- 当前范围：Spring Event、只读 Spring ThreadPoolTaskExecutor 指标及离线增强配置生成器。Span Grouping 独立原型保留；Horizon HTTP 分析按 docs/horizon-http-traces.md 分阶段实施，复用官方 BFF 权限和现有 OAP，不开发其他中间件监听器或自研运行时业务追踪器。
+- 当前范围：Spring Event、只读 Spring ThreadPoolTaskExecutor 指标及离线增强配置生成器。Span Grouping 已集成 Horizon HTTP 分析，旧独立原型不再维护；当前实现见 ui/horizon/README.md，复用官方 BFF 权限和现有 OAP，不开发其他中间件监听器或自研运行时业务追踪器。
 - 遵循 [官方 Java Agent 插件开发 Skill](https://skywalking.apache.org/docs/skywalking-java/latest/en/setup/service-agent/java-agent/claude-skills/)，具体 API 和匹配规则以目标 Agent、框架版本源码为准。
 - 使用 V2 增强及拦截 API、字符串类名和参数类型匹配，必要时使用原生构造方法拦截。禁止反射访问私有字段或非公开成员，使用构造参数、公开 API 或安全降级；实例元数据使用 EnhancedInstance，不使用实例键 Map。Span 同线程创建和结束，异步生命周期复用官方 API；依赖使用 provided，保留插件定义。
 - 复用官方 Agent API 和插件，不 Fork Agent，不修改 OAP 或业务代码；Horizon 扩展仅在独立 ui/horizon 模块及固定版本接入补丁中维护，不增强 JDK、不包装任务、不重复传播上下文。
@@ -8,7 +8,7 @@
 - 部署环境固定，按实际需求保持设计简洁，不为不存在的部署场景增加额外机制。
 - 生成器采用独立纯 Go CLI，二进制由 CI 构建及上传，不提交源码仓库，不依赖 Java/Maven。仅负责官方 Spring Annotation 和 Customize Enhance 的离线配置转换、匹配与生成；不承担全局插件冲突检查、配置漂移检测或运行时管理，也不扩展官方插件的运行时能力。官方原生配置可独立使用。
 - 配置模板采用只追加缺失项及官方环境变量占位符，保持合理默认值、CI 与 Demo 一致，不覆盖官方配置。生成器独立于 Agent 安装和其他插件状态，不读取或定义其他插件开关。
-- 常规 PR/main CI 独立构建一次 Go 生成器，Java 仅跑 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21（真实 Agent、Demo HTTP、配置回归），复用生成器产物。合并增强点、兼容逻辑、Agent/框架版本、JDK 支持变更前，必须对候选提交运行完整 Spring 小版本矩阵（手动 workflow_dispatch 或 PR 标签 full-matrix；该标签保留期间每次更新均跑全矩阵）。main 构建相关变更通过常规 CI 后自动发布预发布版本；正式 v* 标签自动执行完整矩阵，验证通过才发布，详见[发布指南](docs/release.md)。每个 Agent 版本仅保留一套标准插件产物。
+- Agent 构建相关 PR/main CI 独立构建一次 Go 生成器，Java 仅跑 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21（真实 Agent、Demo HTTP、配置回归），复用生成器产物。纯 UI/文档 PR 跳过 Java/Go 构建（full-matrix 除外）。合并增强点、兼容逻辑、Agent/框架版本、JDK 支持变更前，必须对候选提交运行完整 Spring 小版本矩阵（手动 workflow_dispatch 或 PR 标签 full-matrix；该标签保留期间每次更新均跑全矩阵）。main 构建相关变更通过常规 CI 后自动发布预发布版本；正式 v* 标签自动执行完整矩阵，验证通过才发布，详见[发布指南](docs/release.md)。每个 Agent 版本仅保留一套标准插件产物。
 - 版本集中管理，验证现网 Boot 2.3/JDK 8、升级目标 Boot 3.5/JDK 21 和代表性 Spring 5.x 至最新稳定分支；Agent 升级不能只验证编译。
 - 保持业务行为、MDC、异常、采样、Span 上限及引用关系；限制指标基数，不采集敏感载荷，不宣称未经验证的覆盖范围或零开销。
 - 维护共用 Demo，用户可见场景应提供可复现接口、预期结果及 Trace ID 或指标对比；内部增强断言留在自动化测试。测试务实、文档简洁且统一中文、示例使用合成数据，不提交私有部署标识、业务代码或凭据。合并前审查 PR。

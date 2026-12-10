@@ -28,7 +28,7 @@ const duration = (s: NativeSpan) => validTime(s) ? s.endTime-s.startTime : 0;
 const isSqlSessionCall=(s:NativeSpan)=>s.component?.trim().toLowerCase()==='mybatis'&&
   /^(?:org\.apache\.ibatis\.session\.defaults\.)?DefaultSqlSession\.(?:select\w*|insert|update|delete)(?:\(|$)/.test(s.endpointName??'');
 
-/** Port of the sibling grouping prototype, with ambiguous identities,
+/** Trace tree and grouping implementation, with ambiguous identities,
  * cycles and error descendants kept visible. Never mutate source spans. */
 export function forest(spans: NativeSpan[], nativeDisplay = false): Node[] {
   const nodes=spans.map((span,index):Node=>({
