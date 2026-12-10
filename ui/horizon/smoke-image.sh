@@ -31,7 +31,7 @@ cmp "$tmp/root" "$tmp/http-traces"
 cmp "$tmp/root" "$tmp/original-traces"
 cmp "$tmp/root" "$tmp/outbound-traces"
 # Verify the extension is in the packaged JS, not just the source worktree.
-docker exec "$cid" sh -c "grep -rl 'HTTP 慢请求' /app/static/assets | grep -q ."
+docker exec "$cid" sh -c "grep -rl '入站请求分析' /app/static/assets | grep -q ."
 docker exec "$cid" sh -c "grep -rl '出站请求分析' /app/static/assets | grep -q ."
 code="$(curl -sS -o "$tmp/denied" -w '%{http_code}' -H 'Content-Type: application/json' -d '{"layer":"GENERAL","service":"fixture"}' "$base/api/events")"
 [[ "$code" == 401 || "$code" == 403 ]]

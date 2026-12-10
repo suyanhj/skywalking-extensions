@@ -379,7 +379,7 @@ const clock=(ms:number)=>new Date(ms).toLocaleString();
     <div class="tr-top-strip">
     <header class="tr-toolbar sw-card">
       <div class="tr-toolbar-head">
-        <span class="kicker">HTTP 慢请求</span>
+        <span class="kicker">入站请求分析</span>
         
         <span v-if="busy" class="hint" role="status">{{scanProgress||t('refreshing…')}}</span>
         <button class="sw-btn small ghost" type="button" data-testid="toggle-advanced" :aria-expanded="advanced" aria-controls="http-advanced-conditions" @click="advanced=!advanced">{{advanced?'收起条件':'更多条件'}}</button>

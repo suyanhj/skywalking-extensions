@@ -1,4 +1,4 @@
-# Horizon HTTP 慢请求扩展
+# Horizon 入站与出站请求分析扩展
 
 以 Horizon v1.1.0 固定提交为基线。前端通过原 BFF 的 native Trace API 和现有 traces:read 权限读取数据，不连接 ES/BanyanDB、不修改 OAP、Agent 或业务代码，不增加认证旁路。普通应用 Native Trace 下方菜单 `/layer/general/http-traces`（分组时保留分组路径）；复用 LayerShell 服务选择和缓存目录，旧 `/operate/http-traces` 重定向到普通应用。
 
@@ -33,7 +33,7 @@ Node 24+、pnpm 10.33.2，按上游文档配置 horizon.yaml 的 OAP 和认证�
 
 ## 使用与功能
 
-在普通应用中选择服务，打开 Trace 下方的 HTTP 慢请求页面。进入页面不会自动扫描 Trace，执行查询后才加载数据。
+在普通应用中选择服务，打开 Trace 下方的「入站请求分析」页面（Entry + HTTP）。进入页面不会自动扫描 Trace，执行查询后才加载数据。
 
 | 模块 | 当前能力 |
 | --- | --- |
