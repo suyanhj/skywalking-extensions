@@ -1,0 +1,683 @@
+diff --git a/apps/ui/src/shell/router/index.ts b/apps/ui/src/shell/router/index.ts
+--- a/apps/ui/src/shell/router/index.ts
++++ b/apps/ui/src/shell/router/index.ts
+@@ -77,7 +77,8 @@
+     // trace view or the Zipkin one. Both views read the shell-level
+     // service selection via `useSelectedService`, so `ownsServiceSelector`
+     // stays OFF and the LayerShell Switch picker stays visible.
+-    tab('trace', traces),
++    tab('trace', traces),
++    tab('http-traces', () => import('@/features/http-traces/HttpTracesView.vue'), { verb: 'traces:read' }),
+     // Second trace tab — only surfaced when the layer's `traces.source`
+     // is `both`. Native + Zipkin spans differ in format and query
+     // conditions, so they get separate tabs rather than an in-tab toggle.
+@@ -231,8 +232,13 @@
+     component: () => import('@/features/operate/explore/ExploreView.vue'),
+     meta: { verb: 'inspect:read' },
+   },
+-  {
+-    path: 'operate/log-inspect',
++  // Legacy extension link; actual page lives inside the native layer shell.
++  {
++    path: 'operate/http-traces',
++    redirect: (to) => ({ path: '/layer/general/http-traces', query: { ...to.query, httpService: to.query.service } }),
++  },
++  {
++    path: 'operate/log-inspect',
+     name: 'log-inspect',
+     component: () => import('@/features/operate/explore/ExploreLogView.vue'),
+     meta: { verb: 'inspect:read' },
+diff --git a/apps/ui/src/shell/SidebarLayerChildren.vue b/apps/ui/src/shell/SidebarLayerChildren.vue
+--- a/apps/ui/src/shell/SidebarLayerChildren.vue
++++ b/apps/ui/src/shell/SidebarLayerChildren.vue
+@@ -34,7 +34,8 @@
+ import { layerMenuRows } from '@/shell/useLayers';
+ import { useActiveEntry } from '@/shell/useLayerEntry';
+ import { useAuthStore } from '@/state/auth';
+-import { entryOf, layerPath } from '@/utils/layerRoute';
++import { entryOf, layerPath } from '@/utils/layerRoute';
++import { httpTraceMenuRows } from '@/features/http-traces/navigation';
+ 
+ const props = defineProps<{ layer: LayerDef; inGroup?: boolean }>();
+ 
+@@ -76,8 +77,8 @@
+ }
+ 
+ const rows = computed(() =>
+-  layerMenuRows(L.value)
+-    .filter((r) => r.path !== 'evaluation-record' || canReadLogs.value)
++  httpTraceMenuRows(L.value, layerMenuRows(L.value), auth.hasVerbOnLayer('traces:read', L.value.key))
++    .filter((r) => r.path !== 'evaluation-record' || canReadLogs.value)
+     .map((r) => ({
+     ...r,
+     to: layerPath(entryOf(L.value), r.path),
+diff --git a/apps/ui/src/render/widgets/TraceWaterfallView.vue b/apps/ui/src/render/widgets/TraceWaterfallView.vue
+--- a/apps/ui/src/render/widgets/TraceWaterfallView.vue
++++ b/apps/ui/src/render/widgets/TraceWaterfallView.vue
+@@ -33,19 +33,32 @@
+ 
+ const { t } = useI18n({ useScope: 'global' });
+ 
+-const props = defineProps<{ spans: NativeSpan[] }>();
+-const emit = defineEmits<{ (e: 'select-span', span: NativeSpan): void }>();
++const props = defineProps<{ spans: NativeSpan[]; displayRows?: WaterfallRow[]; displayDuration?: number; responseEndOffset?: number }>();
++const emit = defineEmits<{ (e: 'select-span', span: NativeSpan): void; (e: 'toggle-group', key: string): void; (e: 'toggle-branch', key: string): void }>();
+ 
+ interface WaterfallRow {
+   span: NativeSpan;
+   depth: number;
+   startOffset: number;
+   duration: number;
++  key?: string;
++  bands?: { startOffset: number; duration: number; outside?: boolean }[];
++  group?: { label: string; count: number; expanded: boolean };
++  expandedGroup?: { key: string; label: string; count: number };
++  branch?: { collapsed: boolean; count: number; errors: number; uncertain: boolean };
++  selected?: boolean;
++  matched?: boolean;
++  warning?: string;
++  responseNote?: string;
++  responsePercent?: number;
++  durationHint?: string;
++  invalidTime?: boolean;
+ }
+ const serviceColors = computed(() => buildServiceColors(props.spans));
+ function serviceColor(c: string): string { return serviceColorFrom(serviceColors.value, c); }
+ 
+ const nativeWaterfall = computed<WaterfallRow[]>(() => {
++  if (props.displayRows) return props.displayRows;
+   const spans = props.spans;
+   if (spans.length === 0) return [];
+   const minStart = Math.min(...spans.map((s) => s.startTime));
+@@ -93,10 +106,15 @@
+   return out;
+ });
+ const nativeWaterfallDuration = computed(() => {
++  if (props.displayDuration !== undefined) return props.displayDuration;
+   const rows = nativeWaterfall.value;
+   if (rows.length === 0) return 0;
+   return Math.max(...rows.map((r) => r.startOffset + r.duration));
+ });
++function pickRow(row: WaterfallRow) {
++  if (row.group && row.key) emit('toggle-group', row.key);
++  else emit('select-span', row.span);
++}
+ </script>
+ 
+ <template>
+@@ -104,10 +122,10 @@
+   <div v-else class="tr-default-list">
+     <div
+       v-for="row in nativeWaterfall"
+-      :key="`${row.span.segmentId}/${row.span.spanId}`"
++      :key="row.key ?? `${row.span.segmentId}/${row.span.spanId}`"
+       class="tr-default-row"
+-      :class="{ err: row.span.isError }"
+-      @click="emit('select-span', row.span)"
++      :class="{ err: row.span.isError, 'http-layout': displayRows !== undefined, 'http-group': row.group, 'http-selected': row.selected, 'http-match': row.matched }"
++      @click="pickRow(row)"
+     >
+       <span class="svc-stripe" :style="{ background: serviceColor(row.span.serviceCode) }" />
+       <span
+@@ -172,14 +190,19 @@
+            spacer that shifts the text right. -->
+       <div class="tr-name-band">
+         <span
++          v-for="(band, index) in (row.bands ?? [row])"
++          :key="'band-'+index"
+           class="tr-name-band-bg"
++          :class="{ 'http-after-band': 'outside' in band && band.outside }"
+           :style="{
+-            left: nativeWaterfallDuration > 0 ? (row.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
+-            width: nativeWaterfallDuration > 0 ? Math.max(0.8, row.duration / nativeWaterfallDuration * 100) + '%' : '0%',
++            left: nativeWaterfallDuration > 0 ? (band.startOffset / nativeWaterfallDuration * 100) + '%' : '0%',
++            width: nativeWaterfallDuration > 0 ? (row.bands ? Math.min(band.duration / nativeWaterfallDuration * 100, Math.max(0, 100-band.startOffset/nativeWaterfallDuration*100)) : Math.max(0.8, band.duration / nativeWaterfallDuration * 100)) + '%' : '0%',
+             background: serviceColor(row.span.serviceCode),
+             outlineColor: row.span.isError ? 'var(--sw-err)' : 'transparent',
+           }"
+         />
++        <span v-if="responseEndOffset !== undefined && nativeWaterfallDuration > 0" class="http-response-line"
++          :style="{left: Math.min(100,Math.max(0,responseEndOffset/nativeWaterfallDuration*100))+'%'}" title="HTTP 响应结束" />
+         <span
+           v-for="g in row.depth"
+           :key="g"
+@@ -187,25 +210,48 @@
+           :style="{ left: (g - 1) * 22 + 10 + 'px' }"
+         />
+         <span class="tr-name-indent" :style="{ width: row.depth * 22 + 'px' }" />
+-        <span
+-          class="tr-name mono"
+-          :title="row.span.endpointName || row.span.component || row.span.peer || '—'"
+-        >{{ row.span.endpointName || row.span.component || row.span.peer || '—' }}</span>
++        <!-- Reserve identical space for every HTTP row, including leaves.
++             Neither a second control nor a variable count moves the name. -->
++        <span v-if="displayRows !== undefined" class="http-toggle-slot">
++          <button v-if="row.group" type="button" class="tr-inline-toggle tr-group-toggle"
++            :aria-expanded="false" :aria-label="'展开 '+row.group.label+' ×'+row.group.count"
++            :title="'展开 '+row.group.label+' ×'+row.group.count" @click.stop="pickRow(row)">▸</button>
++          <button v-if="row.expandedGroup" type="button" class="tr-inline-toggle tr-group-toggle"
++            :aria-expanded="true" :aria-label="'收起 '+row.expandedGroup.label+' ×'+row.expandedGroup.count"
++            :title="'收起 '+row.expandedGroup.label+' ×'+row.expandedGroup.count"
++            @click.stop="emit('toggle-group',row.expandedGroup.key)">▾</button>
++          <button v-if="row.branch && row.key" type="button" class="tr-inline-toggle tr-branch-toggle"
++            :aria-expanded="!row.branch.collapsed" :aria-label="row.branch.collapsed?'展开子调用':'收起子调用'"
++            @click.stop="emit('toggle-branch',row.key)">{{row.branch.collapsed?'▸':'▾'}}</button>
++        </span>
++        <span class="tr-name mono"
++          :title="row.group ? row.group.label+' ×'+row.group.count : row.span.endpointName || row.span.component || row.span.peer || '—'"
++        >{{row.group ? row.group.label+' ×'+row.group.count : row.span.endpointName || row.span.component || row.span.peer || '—'}}</span>
++        <span v-if="row.branch?.collapsed" class="http-row-note" :class="{'hidden-errors':row.branch.errors>0}">
++          +{{row.branch.count}} Span<span v-if="row.branch.errors"> · {{row.branch.errors}} Error</span><span v-if="row.branch.uncertain"> · 不确定</span>
++        </span>
+         <span
+-          v-if="row.span.peer"
++          v-if="!row.group && row.span.peer"
+           class="tr-peer mono"
+           :title="t('peer · {peer}', { peer: row.span.peer })"
+         >→ {{ row.span.peer }}</span>
++        <span v-if="row.expandedGroup" class="http-group-count" :title="'已展开 '+row.expandedGroup.count+' 个同级调用'">×{{row.expandedGroup.count}}</span>
+         <span
+-          v-if="row.span.attachedEvents && row.span.attachedEvents.length > 0"
++          v-if="!row.group && row.span.attachedEvents && row.span.attachedEvents.length > 0"
+           class="evt-badge"
+           :title="t('{n} attached events', { n: row.span.attachedEvents.length })"
+         >
+           <span class="evt-flag">⚑</span>
+           <span class="evt-count">{{ row.span.attachedEvents.length }}</span>
+         </span>
++        <span v-if="row.matched" class="http-row-note">命中</span>
++        <span v-if="row.warning" class="http-row-note" :title="row.warning">引用不确定</span>
++        <span v-if="row.responseNote" class="http-response-note" title="按 Span 记录时间判断，正常异步任务也可能跨响应结束；跨实例时钟未校准，不代表阻塞">{{row.responseNote}}</span>
+       </div>
+-      <span class="tr-row-dur mono">{{ fmtMs(row.duration) }}</span>
++      <span class="tr-row-dur mono" :class="{'http-duration':displayRows !== undefined}" :title="row.durationHint">
++        <span>{{ fmtMs(row.invalidTime ? null : row.duration) }}</span>
++        <span v-if="row.responsePercent !== undefined && !row.invalidTime" class="http-percent">{{row.responsePercent < 1 && row.responsePercent > 0 ? '<1' : Math.round(row.responsePercent)}}%</span>
++      </span>
+     </div>
+   </div>
+ </template>
+@@ -356,4 +402,21 @@
+ }
+ .status-flag.flag-ok { background: rgba(34, 197, 94, 0.14); color: var(--sw-ok); }
+ .status-flag.flag-err { background: rgba(239, 68, 68, 0.18); color: var(--sw-err); }
++.tr-group-toggle:focus-visible, .tr-inline-toggle:focus-visible { outline: 1px solid var(--sw-accent); }
++.http-layout .tr-name-band { gap: 4px; }
++.http-layout .tr-name { padding-left: 0; }
++.http-toggle-slot { position: relative; display: flex; align-items: center; justify-content: flex-end; flex: 0 0 24px; width: 24px; min-width: 24px; height: 18px; box-sizing: border-box; gap: 0; }
++.tr-inline-toggle { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 12px; width: 12px; height: 18px; padding: 0; border: 0; background: transparent; color: var(--sw-fg-2); cursor: pointer; font: inherit; font-size: 11px; }
++.http-group-count { position: relative; flex: 0 0 auto; color: var(--sw-fg-3); font-size: 10px; white-space: nowrap; }
++.tr-inline-toggle:hover { color: var(--sw-fg-0); }
++.http-row-note.hidden-errors { color: var(--sw-err); }
++.tr-default-row.http-group { background: var(--sw-bg-2); }
++.tr-default-row.http-selected { box-shadow: inset 3px 0 0 var(--sw-accent); }
++.tr-default-row.http-match { outline: 1px solid var(--sw-accent); outline-offset: -1px; }
++.http-response-line { position: absolute; inset-block: 0; border-left: 1px dashed var(--sw-warn); pointer-events: none; }
++.http-row-note { position: relative; color: var(--sw-warn); flex: 0 0 auto; font-size: 10px; white-space: nowrap; }
++.http-layout .tr-name-band-bg.http-after-band { opacity: .12; outline: 1px dashed var(--sw-fg-3); }
++.http-response-note { position: relative; flex: 0 0 auto; color: var(--sw-fg-3); font-size: 10px; white-space: nowrap; }
++.http-duration { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 118px; }
++.http-percent { flex: 0 0 34px; color: var(--sw-fg-3); font-weight: 500; }
+ </style>
+diff --git a/apps/ui/src/components/primitives/TagInput.vue b/apps/ui/src/components/primitives/TagInput.vue
+--- a/apps/ui/src/components/primitives/TagInput.vue
++++ b/apps/ui/src/components/primitives/TagInput.vue
+@@ -17,6 +17,7 @@
+ <!--
+   On-theme tag input with custom (non-`<datalist>`) autocomplete.
+ 
++  Plain mode accepts caller-supplied suggestions without tag parsing or API reads.
+   Suggests OAP trace/log tag KEYS (rendered `key=`) before the operator
+   types `=`, and per-key VALUES (rendered `key=value`) after. The
+   suggestion targets the LAST comma-fragment of `modelValue`, so it works
+@@ -34,7 +35,10 @@
+ const props = withDefaults(
+   defineProps<{
+     modelValue: string;
+-    kind: 'trace' | 'log';
++    kind: 'trace' | 'log' | 'plain';
++    options?: readonly string[];
++    testId?: string;
++    description?: string;
+     windowMinutes?: number;
+     placeholder?: string;
+     disabled?: boolean;
+@@ -45,6 +49,8 @@
+ const emit = defineEmits<{
+   'update:modelValue': [string];
+   commit: [];
++  focus: [];
++  blur: [];
+ }>();
+ 
+ const root = ref<HTMLElement | null>(null);
+@@ -124,7 +130,7 @@
+ let valueDebounce: ReturnType<typeof setTimeout> | null = null;
+ 
+ async function ensureKeys(): Promise<void> {
+-  if (keyCache.value !== null) return;
++  if (props.kind === 'plain' || keyCache.value !== null) return;
+   keyCache.value = [];
+   try {
+     const res =
+@@ -138,7 +144,7 @@
+ }
+ 
+ async function ensureValues(key: string): Promise<void> {
+-  if (!key || valueCache.has(key) || loadingValuesFor.value === key) return;
++  if (props.kind === 'plain' || !key || valueCache.has(key) || loadingValuesFor.value === key) return;
+   loadingValuesFor.value = key;
+   try {
+     const res =
+@@ -162,6 +168,10 @@
+ // rendered `key=value`. Filter is case-insensitive prefix on the typed part.
+ const suggestions = computed<string[]>(() => {
+   if (!open.value) return [];
++  if (props.kind === 'plain') {
++    const q = props.modelValue.trim().toLowerCase();
++    return (props.options ?? []).filter(v => !q || v.toLowerCase().includes(q)).slice(0, 100);
++  }
+   const frag = fragment.value;
+   if (fragmentEq.value === -1) {
+     const q = frag.trim().toLowerCase();
+@@ -190,13 +200,18 @@
+ watch(
+   () => [props.modelValue, open.value] as const,
+   () => {
+-    if (!open.value) return;
++    if (!open.value || props.kind === 'plain') return;
+     if (fragmentEq.value === -1) void ensureKeys();
+     else if (fragmentKey.value) scheduleValueFetch(fragmentKey.value);
+   },
+ );
+ 
+ function applySuggestion(s: string): void {
++  if (props.kind === 'plain') {
++    emit('update:modelValue', s);
++    closePlain();
++    return;
++  }
+   const next = `${prefix.value}${prefix.value ? ' ' : ''}${s}`;
+   emit('update:modelValue', next);
+   activeIdx.value = -1;
+@@ -208,17 +223,52 @@
+   });
+ }
+ 
++function openPlain(): void {
++  if (props.disabled || open.value) return;
++  open.value = true;
++  emit('focus');
++}
++function closePlain(): void {
++  if (!open.value) return;
++  open.value = false;
++  activeIdx.value = -1;
++  emit('blur');
++}
+ function onInput(e: Event): void {
+   emit('update:modelValue', (e.target as HTMLInputElement).value);
+-  open.value = true;
++  if (props.kind === 'plain') openPlain();
++  else open.value = true;
+ }
+ 
+ function onFocus(): void {
+-  open.value = true;
+-  void ensureKeys();
++  if (props.kind === 'plain') openPlain();
++  else {
++    open.value = true;
++    void ensureKeys();
++  }
+ }
+ 
+ function onKeydown(e: KeyboardEvent): void {
++  if (props.kind === 'plain') {
++    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
++      e.preventDefault();
++      openPlain();
++      const n = suggestions.value.length;
++      if (n) activeIdx.value = e.key === 'ArrowDown'
++        ? (activeIdx.value + 1) % n : activeIdx.value < 0 ? n - 1 : (activeIdx.value - 1 + n) % n;
++      if (activeIdx.value >= 0) void nextTick(() => document.getElementById(props.testId + '-option-' + activeIdx.value)?.scrollIntoView?.({ block: 'nearest' }));
++    } else if (e.key === 'Enter' && open.value) {
++      e.preventDefault();
++      const choice = suggestions.value[activeIdx.value];
++      if (choice !== undefined) applySuggestion(choice);
++      else closePlain();
++    } else if (e.key === 'Escape' && open.value) {
++      e.preventDefault();
++      e.stopPropagation();
++      closePlain();
++    } else if (e.key === 'Tab') closePlain();
++    return;
++  }
+   const list = suggestions.value;
+   if (e.key === 'ArrowDown') {
+     if (!open.value) open.value = true;
+@@ -252,8 +302,11 @@
+ // A row pick uses `mousedown.prevent`, which keeps the input focused, so
+ // a real blur means focus left the field entirely — close the dropdown.
+ function onBlur(): void {
+-  open.value = false;
++  if (props.kind === 'plain') closePlain();
++  else open.value = false;
+ }
++watch(() => props.disabled, (v) => { if (v && props.kind === 'plain') closePlain(); });
++onBeforeUnmount(() => { if (props.kind === 'plain') closePlain(); });
+ 
+ // Clear the in-flight value-fetch debounce if the field unmounts mid-wait.
+ onBeforeUnmount(() => {
+@@ -262,7 +315,7 @@
+ </script>
+ 
+ <template>
+-  <div ref="root" class="tgi">
++  <div ref="root" class="tgi" :class="{ 'tgi--plain': kind === 'plain' }">
+     <input
+       ref="inputEl"
+       class="tgi__input mono"
+@@ -270,19 +323,29 @@
+       :value="modelValue"
+       :placeholder="placeholder"
+       :disabled="disabled"
++      :data-testid="testId"
++      :title="description"
++      :role="kind === 'plain' ? 'combobox' : undefined"
++      :aria-expanded="kind === 'plain' ? open : undefined"
++      :aria-autocomplete="kind === 'plain' ? 'list' : undefined"
++      :aria-controls="kind === 'plain' && open && testId ? testId + '-choices' : undefined"
++      :aria-activedescendant="kind === 'plain' && open && activeIdx >= 0 && testId ? testId + '-option-' + activeIdx : undefined"
+       autocomplete="off"
+       spellcheck="false"
+       @input="onInput"
+       @focus="onFocus"
++      @click="kind === 'plain' && openPlain()"
+       @blur="onBlur"
+       @keydown="onKeydown"
+     />
+     <Teleport to="body">
+-      <div v-if="open && suggestions.length > 0" class="tgi__panel" :style="panelStyle">
+-        <ul class="tgi__list" role="listbox">
++      <div v-if="open && (kind === 'plain' || suggestions.length > 0)" class="tgi__panel" :style="panelStyle" :data-testid="testId ? testId + '-panel' : undefined" @mousedown.prevent>
++        <ul :id="kind === 'plain' && testId ? testId + '-choices' : undefined" class="tgi__list" role="listbox">
++          <li v-if="kind === 'plain' && !suggestions.length" class="tgi__empty">无匹配建议，可直接输入</li>
+           <li
+             v-for="(s, i) in suggestions"
+             :key="s"
++            :id="kind === 'plain' && testId ? testId + '-option-' + i : undefined"
+             class="tgi__row"
+             role="option"
+             :aria-selected="i === activeIdx"
+@@ -327,5 +390,7 @@
+   font-family: var(--sw-mono); font-size: 11.5px; color: var(--sw-fg-1); cursor: pointer;
+ }
+ .tgi__row.is-active { background: var(--sw-bg-3); }
++.tgi__empty { padding: 6px 7px; color: var(--sw-fg-3); font-size: 11px; }
++.tgi--plain .tgi__input { font-family: inherit; }
+ .tgi__row-label { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+ </style>
+diff --git a/apps/ui/src/components/charts/TimeChart.vue b/apps/ui/src/components/charts/TimeChart.vue
+--- a/apps/ui/src/components/charts/TimeChart.vue
++++ b/apps/ui/src/components/charts/TimeChart.vue
+@@ -29,11 +29,11 @@
+ import { ENTITY_PALETTE } from '@/utils/metricColor';
+ import * as echarts from 'echarts/core';
+ import { LineChart } from 'echarts/charts';
+-import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
++import { GridComponent, LegendComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent } from 'echarts/components';
+ import { CanvasRenderer } from 'echarts/renderers';
+ import type { EChartsType } from 'echarts/core';
+ 
+-echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
++echarts.use([LineChart, GridComponent, LegendComponent, TooltipComponent, MarkLineComponent, MarkAreaComponent, CanvasRenderer]);
+ 
+ interface Series {
+   label: string;
+@@ -64,6 +64,8 @@
+      *  these replace the default relative `-Nm` markers — e.g. a caller
+      *  with a known window can pass `mm:ss` elapsed labels. */
+     xLabels?: string[];
++    /** Optional minute-bucket marker for an observed HTTP response. */
++    responseBuckets?: { from: number; to: number; startVisible: boolean; endVisible: boolean };
+     clickable?: boolean;
+     tipSuppressed?: boolean;
+   }>(),
+@@ -395,6 +397,18 @@
+             color: '#fff',
+           },
+         },
++        ...(i === 0 && props.responseBuckets ? (() => {
++          const b = props.responseBuckets!;
++          const marks = [...new Set([...(b.startVisible ? [b.from] : []), ...(b.endVisible ? [b.to] : [])])];
++          return {
++            markLine: { silent: true, symbol: 'none', label: { show: false },
++              lineStyle: { color: cssVar('var(--sw-info)'), type: 'dashed', width: 1 },
++              data: marks.map(xAxis => ({ xAxis })) },
++            ...(b.to > b.from ? { markArea: { silent: true, label: { show: false },
++              itemStyle: { color: cssVar('var(--sw-info)'), opacity: 0.10 },
++              data: [[{ xAxis: b.from }, { xAxis: b.to }]] } } : {}),
++          };
++        })() : {}),
+         areaStyle:
+           props.series.length === 1
+             ? { color: accentHex, opacity: 0.12 }
+@@ -483,6 +497,11 @@
+   { deep: true },
+ );
+ watch(
++  () => [props.xLabels, props.responseBuckets],
++  () => chart?.setOption(buildOption(), { replaceMerge: ['series'] }),
++  { deep: true },
++);
++watch(
+   () => props.unit,
+   () => chart?.setOption(buildOption()),
+ );
+diff --git a/apps/ui/src/render/widgets/TraceStatsView.vue b/apps/ui/src/render/widgets/TraceStatsView.vue
+--- a/apps/ui/src/render/widgets/TraceStatsView.vue
++++ b/apps/ui/src/render/widgets/TraceStatsView.vue
+@@ -29,12 +29,13 @@
+ 
+ const { t } = useI18n({ useScope: 'global' });
+ 
+-const props = defineProps<{ spans: NativeSpan[] }>();
++const props = defineProps<{ spans: NativeSpan[]; analysisRows?: StatRow[] }>();
++const emit = defineEmits<{ select: [span: NativeSpan] }>();
+ 
+ const serviceColors = computed(() => buildServiceColors(props.spans));
+ function serviceColor(c: string): string { return serviceColorFrom(serviceColors.value, c); }
+ 
+-type StatSortKey = 'total' | 'avg' | 'max';
++type StatSortKey = 'total' | 'avg' | 'max' | 'count' | 'covered';
+ const statSortKey = ref<StatSortKey>('total');
+ const statSortDir = ref<'asc' | 'desc'>('desc');
+ function toggleStatSort(key: StatSortKey): void {
+@@ -50,15 +51,30 @@
+   name: string;
+   service: string;
+   count: number;
+-  total: number;
+-  avg: number;
+-  max: number;
++  total: number | null;
++  avg: number | null;
++  max: number | null;
++  key?: string;
++  path?: string;
++  members?: NativeSpan[];
++  covered?: number | null;
++  percent?: number | null;
++  errors?: number;
++  unknownStatus?: number;
+   components: Array<{ name: string; count: number }>;
+ }
+ function spanGroupName(s: NativeSpan): string {
+   return s.endpointName || s.component || s.peer || '—';
+ }
+ const nativeStats = computed<StatRow[]>(() => {
++  if (props.analysisRows) {
++    const k = statSortKey.value, dir = statSortDir.value === 'asc' ? 1 : -1;
++    return [...props.analysisRows].sort((a,b) => {
++      const x=a[k],y=b[k];
++      if(x==null||y==null)return x==null?(y==null?0:1):-1;
++      return (x-y)*dir || a.name.localeCompare(b.name);
++    });
++  }
+   const spans = props.spans;
+   const groups = new Map<string, {
+     service: string;
+@@ -99,9 +115,10 @@
+   });
+   const k = statSortKey.value;
+   const dir = statSortDir.value === 'asc' ? 1 : -1;
+-  rows.sort((a, b) => (a[k] - b[k]) * dir);
++  rows.sort((a, b) => ((a[k] ?? 0) - (b[k] ?? 0)) * dir);
+   return rows;
+ });
++const showMs=(n:number|null|undefined)=>n==null?'—':fmtMs(n);
+ </script>
+ 
+ <template>
+@@ -112,7 +129,8 @@
+         <th class="endpoint-col">{{ t('Span name') }}</th>
+         <th>{{ t('Service') }}</th>
+         <th>{{ t('Components') }}</th>
+-        <th class="num">{{ t('Count') }}</th>
++        <th v-if="analysisRows" class="num sortable" :class="{on:statSortKey==='count'}" @click="toggleStatSort('count')">{{ t('Count') }} <span class="sort-ind">{{statSortKey==='count'?(statSortDir==='desc'?'↓':'↑'):'↕'}}</span></th>
++        <th v-else class="num">{{ t('Count') }}</th>
+         <th
+           class="num sortable"
+           :class="{ on: statSortKey === 'total' }"
+@@ -137,11 +155,18 @@
+           {{ t('Max') }}
+           <span class="sort-ind">{{ statSortKey === 'max' ? (statSortDir === 'desc' ? '↓' : '↑') : '↕' }}</span>
+         </th>
++        <th v-if="analysisRows" class="num sortable" title="同 Segment 同实例 HTTP 响应区间并集" :class="{on:statSortKey==='covered'}" @click="toggleStatSort('covered')">响应内覆盖 <span class="sort-ind">{{statSortKey==='covered'?(statSortDir==='desc'?'↓':'↑'):'↕'}}</span></th>
++        <th v-if="analysisRows" class="num">占比</th><th v-if="analysisRows" class="num">错误</th>
+       </tr>
+     </thead>
+     <tbody>
+-      <tr v-for="(r, i) in nativeStats" :key="i">
+-        <td class="mono endpoint-col" :title="r.name">{{ r.name }}</td>
++      <tr v-for="(r, i) in nativeStats" :key="r.key??i">
++        <td class="mono endpoint-col" :title="r.path||r.name">
++          <details v-if="analysisRows&&r.members" class="stat-members"><summary>{{r.name}}</summary>
++            <div v-if="r.path" class="stat-path">{{r.path}}</div>
++            <button v-for="(s,j) in r.members" :key="j" type="button" class="stat-member" @click="emit('select',s)">{{s.endpointName||s.component||'—'}} · {{showMs(Number.isFinite(s.startTime)&&Number.isFinite(s.endTime)&&s.endTime>=s.startTime?s.endTime-s.startTime:null)}}{{s.isError===true?' · Error':''}}</button>
++          </details><template v-else>{{r.name}}</template>
++        </td>
+         <td class="mono" :style="{ color: serviceColor(r.service) }" :title="r.service">
+           <span class="svc-swatch inline" :style="{ background: serviceColor(r.service) }" />
+           {{ r.service }}
+@@ -170,9 +195,12 @@
+           </span>
+         </td>
+         <td class="num mono">{{ r.count }}</td>
+-        <td class="num mono">{{ fmtMs(r.total) }}</td>
+-        <td class="num mono">{{ fmtMs(r.avg) }}</td>
+-        <td class="num mono">{{ fmtMs(r.max) }}</td>
++        <td class="num mono">{{ showMs(r.total) }}</td>
++        <td class="num mono">{{ showMs(r.avg) }}</td>
++        <td class="num mono"><button v-if="analysisRows&&r.members?.length&&r.max!==null" class="stat-member" type="button" @click="emit('select',r.members[0]!)">{{showMs(r.max)}}</button><template v-else>{{showMs(r.max)}}</template></td>
++        <td v-if="analysisRows" class="num mono">{{showMs(r.covered)}}</td>
++        <td v-if="analysisRows" class="num mono">{{r.percent==null?'—':r.percent.toFixed(1)+'%'}}</td>
++        <td v-if="analysisRows" class="num mono" :class="{ 'stat-error':r.errors }" :title="'状态未知 '+(r.unknownStatus??0)">{{r.errors??0}}</td>
+       </tr>
+     </tbody>
+   </table>
+@@ -267,4 +295,5 @@
+   opacity: 0.7;
+ }
+ .tr-table th.sortable.on .sort-ind { opacity: 1; }
++.stat-members{white-space:normal;overflow-wrap:anywhere;min-width:120px}.stat-members summary{cursor:pointer}.stat-path{color:var(--sw-fg-3);margin:6px 0}.stat-member{display:block;background:none;border:0;color:var(--sw-accent);font:inherit;text-align:left;cursor:pointer;padding:3px 0;white-space:normal;overflow-wrap:anywhere}.stat-error{color:var(--sw-err)}
+ </style>
+diff --git a/apps/ui/src/api/scopes/trace.ts b/apps/ui/src/api/scopes/trace.ts
+--- a/apps/ui/src/api/scopes/trace.ts
++++ b/apps/ui/src/api/scopes/trace.ts
+@@ -50,11 +50,14 @@
+       /** Admin preview: the operator's draft `traces` block (JSON string). */
+       previewConfig?: string;
+     } = {},
++    signal?: AbortSignal,
+   ): Promise<TraceListResponse> {
+     return this.bff.request<TraceListResponse>(
+       'POST',
+       `/api/layer/${encodeURIComponent(layerKey)}/traces`,
+       body,
++      undefined,
++      signal,
+     );
+   }
+ 
+@@ -67,6 +70,7 @@
+      *  trace ID returns null without it — and never the cold stage.
+      *  The BFF converts ms → OAP-server-TZ format. */
+     range?: { startMs: number; endMs: number; step: 'MINUTE' | 'HOUR' | 'DAY' },
++    signal?: AbortSignal,
+   ): Promise<TraceDetailResponse> {
+     const qs = new URLSearchParams({ source });
+     if (range) {
+@@ -77,6 +81,9 @@
+     return this.bff.request<TraceDetailResponse>(
+       'GET',
+       `/api/trace/${encodeURIComponent(traceId)}?${qs.toString()}`,
++      undefined,
++      undefined,
++      signal,
+     );
+   }
+ 
+diff --git a/apps/ui/src/api/scopes/layer.ts b/apps/ui/src/api/scopes/layer.ts
+--- a/apps/ui/src/api/scopes/layer.ts
++++ b/apps/ui/src/api/scopes/layer.ts
+@@ -167,6 +167,7 @@
+     service: ServiceRef,
+     query: string,
+     limit = 20,
++    signal?: AbortSignal,
+   ): Promise<{
+     layer: string;
+     service: string;
+@@ -188,6 +189,9 @@
+     return this.bff.request(
+       'GET',
+       `/api/layer/${encodeURIComponent(layerKey)}/endpoints?${qs.toString()}`,
++      undefined,
++      undefined,
++      signal,
+     );
+   }
+ 
+@@ -199,6 +203,7 @@
+     /** How far back an instance may have been active, in minutes. Omitted
+      *  means the BFF's recent default. */
+     opts: { windowMinutes?: number } = {},
++    signal?: AbortSignal,
+   ): Promise<{
+     layer: string;
+     service: string;
+@@ -217,6 +222,9 @@
+     return this.bff.request(
+       'GET',
+       `/api/layer/${encodeURIComponent(layerKey)}/instances?${qs.toString()}`,
++      undefined,
++      undefined,
++      signal,
+     );
+   }
+ 
+diff --git a/apps/ui/src/api/scopes/events.ts b/apps/ui/src/api/scopes/events.ts
+--- a/apps/ui/src/api/scopes/events.ts
++++ b/apps/ui/src/api/scopes/events.ts
+@@ -26,7 +26,7 @@
+ export class EventsApi {
+   constructor(private readonly bff: BffClient) {}
+ 
+-  query(body: EventsQueryRequest = {}): Promise<EventsResponse> {
+-    return this.bff.request<EventsResponse>('POST', '/api/events', body);
++  query(body: EventsQueryRequest = {}, signal?: AbortSignal): Promise<EventsResponse> {
++    return this.bff.request<EventsResponse>('POST', '/api/events', body, undefined, signal);
+   }
+ }

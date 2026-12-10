@@ -1,6 +1,6 @@
 # V1 设计约定
 
-当前状态：Spring Event、只读 Spring ThreadPool Monitor 已实现，处于评审阶段；Span Grouping 暂缓。维护规范见 [AGENTS.md](../AGENTS.md)。
+当前状态：Spring Event、只读 Spring ThreadPool Monitor 已实现，处于评审阶段；Span Grouping 已集成 Horizon HTTP 扩展。维护规范见 [AGENTS.md](../AGENTS.md)。
 
 ## 1. Spring Event 插件
 
@@ -33,14 +33,7 @@ V1 只读监控 Spring ThreadPoolTaskExecutor，在 createQueue 时记录标准�
 
 ## 4. Span Grouping
 
-V1 暂缓，保留后续研究原型。不提供独立查看器、不修改 Horizon。目标类似 ARMS，可展开大链路中重复的同级 Span，属于展示/分析功能，不是 Agent 插件。
-
-- 仅对同一已解析逻辑父节点下的 Span，按服务、实例、组件、操作名、Span 类型及 Peer 分组；父节点不明确或缺失时不合并。
-- 初期按原始展示顺序合并连续匹配的兄弟 Span，不跨父节点；保留跨 Segment 引用、原 ID、子节点及时间戳。
-- 错误 Span 单独展示。显示数量、累计耗时、最小/最大及可选平均值；累计耗时并非关键路径耗时。
-- 可展开每个已存储成员并关闭分组恢复原树，保留原始 Span 搜索与选择。
-- 检查目标 UI 版本后再评估 Horizon 集成或独立链路视图，不承诺运行时扩展 API。
-- V1 不修改 Agent、OAP、存储、采样或 Trace 协议。
+已由 Horizon HTTP 扩展实现，独立原型已退役。正式分组逻辑位于 `ui/horizon/frontend/http-traces/timeline.ts`，通过官方瀑布组件展示，保持原始 Span 和父子层级。组件、线程与 SQL 子树折叠的现行规则及验证边界见 [Horizon 扩展说明](../ui/horizon/README.md)。不修改 Agent、OAP、存储、采样或 Trace 协议。
 
 ### Span 上限
 
@@ -55,7 +48,7 @@ SW_AGENT_SPAN_LIMIT 限制单个 Segment 的 Span 数，而非整个分布式 Tr
 1. Spring Event 插件。
 2. ThreadPool Monitor 插件。
 3. 增强配置生成器。
-4. Span Grouping 暂缓。
+4. Horizon HTTP 扩展（包含 Span Grouping）。
 
 目标：Java 8 兼容插件、Boot 2.3/JDK 8 与 Boot 3.5/JDK 21、代表性 Spring 5.x 至最新稳定版本、初始 Agent 9.6.0、OAP 10.4.0/11.1.0。以验证为准，不假设兼容。Agent 升级测试在范围内；HTTP 载荷采集、业务状态码、任意动态增强及 Agent 端 Span 压缩不在范围内。
 

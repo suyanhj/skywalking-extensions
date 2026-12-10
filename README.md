@@ -7,9 +7,9 @@ Apache SkyWalking 独立扩展项目，补充 Spring 异步业务追踪、自定
 | Spring Event Plugin | 命令式 Spring 事件追踪，兼容性以真实 Agent CI 为准 |
 | ThreadPool Monitor Plugin | 基于原生 thread_pool 的只读 Spring 线程池监控 |
 | Enhance Generator | 离线 YAML 规则生成器，复用官方 Customize Enhance（默认）与 Spring Annotation（兼容） |
-| Span Grouping | 暂缓，保留原型，不随 Demo 发布 |
+| Horizon HTTP 慢请求扩展 | 独立 UI 扩展，包含 Span 分组与折叠 |
 
-详见[设计与验收标准](docs/design.md)。
+详见[设计与验收标准](docs/design.md)。Horizon HTTP 慢请求扩展的当前功能及构建部署见 [Horizon 扩展说明](ui/horizon/README.md)，早期规划见 [需求评审](docs/horizon-http-traces.md)。
 
 两个插件单独及同时启用时的吞吐、分配量和延迟见 [Spring 事件追踪和线程池监控压测](docs/benchmarks/2026-12/README.md)。新旧版本可通过 PR 的 benchmark 标签按需运行 [离线 CI 性能回归](docs/benchmarks/README.md)，普通 CI 不运行压测。
 
@@ -34,7 +34,7 @@ SW_AGENT_VERSION=9.7.0 bash scripts/build.sh
 
 离线构建可指定解压后的 `SW_AGENT_HOME` 和实际 `SW_AGENT_VERSION`，发行包及版本由使用者校验，Maven 依赖仍需可用。构建与部署的 Agent 版本必须一致，不假设二进制兼容。
 
-常规 PR/main CI 独立构建 Go 生成器一次，运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，验证真实 Agent、Demo HTTP 和配置（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项 Java 兼容性矩阵并指定候选 Agent 版本；PR 添加 `full-matrix` 标签也会触发全矩阵，后续提交保持全量验证。详见[升级指南](docs/agent-upgrade.md)。
+涉及 Agent/生成器构建输入的常规 PR/main CI 独立构建 Go 生成器一次，运行 Boot 2.3/JDK 8 与 Boot 3.5/JDK 21，验证真实 Agent、Demo HTTP 和配置（无需 OAP）。手动运行 Agent plugin compatibility 可执行完整九项 Java 兼容性矩阵并指定候选 Agent 版本；PR 添加 `full-matrix` 标签也会触发全矩阵，后续提交保持全量验证。详见[升级指南](docs/agent-upgrade.md)。
 
 ## Spring Event 插件
 
@@ -106,7 +106,7 @@ DEMO_ENHANCE=true bash scripts/start.sh    # 自动生成并加载规则
 
 ## 框架版本及测试策略
 
-常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch、带 `full-matrix` 标签的 PR 和正式 v* 标签执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件 JAR，每个 Boot 任务上传自己的 Demo。
+Agent 相关常规 CI 跑一个独立 Go 生成器构建任务及两个生产目标 Boot 任务，Boot 任务复用同一 Linux 二进制。手动 workflow_dispatch、带 `full-matrix` 标签的 PR 和正式 v* 标签执行九项 Java 兼容性任务及一个 Go 构建任务，覆盖 Spring 5.0 至 7.1 各小版本分支：Boot 集成覆盖 5.2、5.3、6.2，另外六项仅测试 Framework。发布或合并增强点、兼容逻辑、Agent/框架版本和 JVM 支持变更前，必须对准确候选提交运行完整矩阵；日常修改只需常规回归，工作流不自动判定重大变更。各任务使用按版本缓存且已校验的发行包，执行真实 Agent 检查；Boot 任务测试 Demo HTTP，两个生产目标执行配置覆盖回归。仅 Boot 2.3/JDK 8 任务上传标准插件 JAR，每个 Boot 任务上传自己的 Demo。
 
 不修改 Demo BOM 即可测试新 Framework 版本：
 
@@ -130,4 +130,4 @@ Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Age
 
 ## 正式发布
 
-生成器及两个插件统一在本仓库发布。普通 PR CI 仅上传 Artifacts；main 构建相关变更通过常规 CI 后自动创建带构建编号和提交号的预发布版本，同时发布生成器及四个插件 JAR，不要求手动打标签；纯文档改动不发布。`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布四个插件 JAR、五平台生成器与校验文件。详见[发布指南](docs/release.md)。
+生成器及两个插件统一在本仓库发布。普通 PR CI 仅上传 Artifacts；纯 UI 或文档 PR 仅进行 Agent 变更范围检查，不打包 Java/Go（显式 full-matrix 除外）；Horizon CI 独立按 ui/horizon 路径触发。main 构建相关变更通过常规 CI 后自动创建带构建编号和提交号的预发布版本，同时发布生成器及四个插件 JAR，不要求手动打标签；纯文档改动不发布。`generator-v*` 标签自动发布独立生成器，`v*` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布四个插件 JAR、五平台生成器与校验文件。详见[发布指南](docs/release.md)。
