@@ -133,3 +133,9 @@ CI 覆盖入口/子调用筛选、查询分页、时间范围与 Trace ID、分�
 功能基线已由用户在实际环境确认视觉及主要交互符合预期；新一轮代码收尾仍需 CI，并按部署环境验证权限、历史实例、虚拟实体和事件、极长 Trace 与大时间窗性能。保留上一个可用镜像，回滚只需恢复镜像并重启 UI，不迁移 OAP 数据。
 
 精确全量 HTTP Entry 排行/分页仍是查询层待研究能力。OAP 10.4.0/11.1.0 Native TraceQueryCondition 无独立入口排序字段；原生 TraceQL V2 依赖 BanyanDB，不能把它视为 ES/JDBC 的入口精确查询方案。参见 [10.4.0](https://github.com/apache/skywalking/blob/v10.4.0/docs/en/api/traceql-service.md) / [11.1.0](https://github.com/apache/skywalking/blob/v11.1.0/docs/en/api/traceql-service.md) 官方文档。
+
+## 出站请求分析（HTTP / RPC）
+
+普通应用 Trace 下新增独立出站页面，仅匹配当前服务已采集的 Exit + HTTP / RPCFramework，不将 DB/Cache/MQ 作为独立查询对象；完整 Trace 仍保留这些调用。共享候选分页、缓存、取消、时间线、散点和 Span 详情。目标 Peer/域名、操作包含、HTTP Method/状态码、组件、实例、状态、耗时、Tag、Trace ID 及下游 Entry 关联可组合；HTTP 特有条件只匹配 HTTP。列表不展示 URL 查询参数或片段。无 Entry 的后台任务只要 OAP 候选返回即可纳入。
+
+目标汇总仅计算已扫描并缓存的匹配样本，可按目标/操作细分；P95 为样本最近秩，错误状态未知独立计数。来源按可确认父引用回溯本服务最近 Entry，未确认不推断第三方；指标按明确下游 Entry 或精确虚拟 Peer 目录、对应权限加载官方 service_relation_client_*，前后各 10 分钟，表示服务关系聚合指标而非 URL 级指标。没有全局 Exit 排名保证；排除高频 DB/Cache/MQ 可减少列表结果，但底层仍扫描候选 Trace，低命中可能扫描更多。暂不新增 OAP/Agent/存储接口。
