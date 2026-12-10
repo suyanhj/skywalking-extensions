@@ -13,7 +13,7 @@
         <module>demo</module>
     </modules>
     <properties>
-        <!-- Published file names omit Maven's development qualifier. Update with project.version. -->
+        <!-- Release tag and image extension version; plugin filenames use only skywalking.version. Update with project.version. -->
         <extension.artifact.version>0.1.0</extension.artifact.version>
         <skywalking.version>9.6.0</skywalking.version>
         <spring.version>5.2.15.RELEASE</spring.version>

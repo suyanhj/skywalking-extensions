@@ -27,7 +27,7 @@
         </dependency>
     </dependencies>
     <build>
-        <finalName>threadpool-monitor-plugin-${extension.artifact.version}-agent-${skywalking.version}</finalName>
+        <finalName>threadpool-monitor-plugin-${skywalking.version}</finalName>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

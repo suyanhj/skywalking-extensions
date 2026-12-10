@@ -26,7 +26,7 @@ git push origin v0.1.0
 
 注意：生成器独立版本与项目完整版本使用不同标签；在两个插件合入 main 之前，不创建完整版本标签。发布前仍需人工确认完整 OAP 联调等验收项。
 
-插件 JAR 文件名采用根 POM 的 `extension.artifact.version`（例如 `0.1.0`）和 Agent 版本，不包含 `-SNAPSHOT`；内部 Maven 坐标保留开发版限定符。修改项目版本时同步维护该属性。PR 可添加 `full-matrix` 标签触发完整矩阵（包含后续提交），未标记的 Agent 相关 PR 只跑两个生产目标，纯 UI/文档 PR 仅执行轻量范围检查；正式发布仍由标签触发，不因 PR 兼容测试而发布。
+插件 JAR 文件名仅使用插件名与 Agent 版本，例如 `spring-event-5.3-plus-plugin-9.6.0.jar`；扩展版本由 Release Tag、镜像标签与根 POM 的 `extension.artifact.version` 标识，不再重复写入 JAR 文件名。内部 Maven 坐标保留开发版限定符；修改项目版本时同步维护该属性。升级时删除旧版扩展 JAR（包括 `*-plugin-<extension>-agent-<agent>.jar` 旧命名），再安装新文件，避免重复加载。已发布的历史附件不重命名。PR 可添加 `full-matrix` 标签触发完整矩阵（包含后续提交），未标记的 Agent 相关 PR 只跑两个生产目标，纯 UI/文档 PR 仅执行轻量范围检查；正式发布仍由标签触发，不因 PR 兼容测试而发布。
 
 ## GHCR 镜像
 
