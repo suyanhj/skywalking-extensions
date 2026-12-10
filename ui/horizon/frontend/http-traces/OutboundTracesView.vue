@@ -17,7 +17,7 @@ import {NO_TIME_RANGE} from '@/layer/traces/useTraceQueryMode';
 import {resolveRecordRange,recordRangeWarning,MAX_RECORD_RANGE_DAYS,SLOW_RECORD_RANGE_HOURS} from '@/utils/recordTimeRange';
 import {httpTraceMenuRows} from './navigation';
 import {readEntryPage,createEntryPaging,PAGE_SIZE,type Query,type Sample} from './query';
-import {exitInfo,matchesExit,callSource,linkedDestination,summarizeExits,targetKey,type ExitFilters} from './outbound';
+import {exitInfo,matchesExit,callSource,linkedDestination,summarizeExits,targetKey,outboundEntries,type ExitFilters} from './outbound';
 import {instanceSamples} from './analysis';
 import type {Entry} from './entry';
 const TraceDistribution=defineAsyncComponent(()=>import('@/render/widgets/TraceDistribution.vue'));
@@ -73,7 +73,7 @@ const traces=computed(()=>selected.value?paging.traces.get(selected.value.span.t
 const source=computed(()=>selected.value?callSource(traces.value,selected.value):null);
 const destination=computed(()=>selected.value?linkedDestination(traces.value,selected.value):null);
 const related=computed(()=>selected.value?cached.value.filter(r=>targetKey(r,true)===targetKey(selected.value!,true)):[]);
-const sameTrace=computed(()=>selected.value?related.value.filter(r=>r.span.traceId===selected.value!.span.traceId):[]);
+const sameTrace=computed(()=>selected.value?outboundEntries(traces.value,{service:selected.value.span.serviceCode,startMs:-Infinity,endMs:Infinity}).filter(r=>targetKey(r,true)===targetKey(selected.value!,true)):[]);
 const instances=computed(()=>instanceSamples(related.value));
 const colors=computed(()=>buildServiceColors(traces.value));
 const maxDuration=computed(()=>Math.max(1,...rows.value.map(r=>r.duration)));
@@ -120,6 +120,13 @@ function pickList(row:TraceListRow){const e=cached.value.find(r=>r.key===row.key
 function brushPage(keys:string[]){const valid=new Set(rows.value.map(r=>r.key));brush.value=[...new Set(keys.filter(k=>valid.has(k)))];if(selected.value&&brush.value.length&&!brush.value.includes(selected.value.key))close();}
 function chooseSummary(){close();view.value='summary';summaryTarget.value='';}
 function showGroup(key:string){summaryTarget.value=summaryTarget.value===key?'':key;}
+async function pickSummary(row:Entry){
+  if(busy.value||!query.value)return;
+  const index=paging.rows.findIndex(e=>e.key===row.key);if(index<0)return;
+  const n=Math.floor(index/PAGE_SIZE)+1;
+  if(n!==page.value)await fetchPage(query.value,n);
+  if(rows.value.some(e=>e.key===row.key)){brush.value=[];pick(row);}
+}
 const copyNotice=ref('');
 async function copyId(){if(selected.value)copyNotice.value=await copyText(selected.value.span.traceId)?'已复制 Trace ID':'复制失败';}
 watch(()=>selected.value?.key,()=>{copyNotice.value='';});
@@ -153,21 +160,22 @@ watch(()=>selected.value?.key,()=>{copyNotice.value='';});
     <section class="sw-card page-scatter"><header class="page-scatter-head"><span class="kicker">{{t('Distribution')}} · 当前页 Exit</span><button v-if="brush.length" class="sw-btn small ghost" type="button" @click="brush=[]">{{t('Reset')}}</button></header><TraceDistribution :rows="points" :max-duration="maxDuration" :selected-key="selected?.key??null" :highlight-keys="brush" @select="pickPoint" @brush="brushPage" /></section>
   </div>
   <div v-if="error||rosterError" class="banner err" role="alert">{{error||String(rosterError)}}</div>
-  <div v-if="sample" class="tr-api-banner">第 {{page}} 页 · 本页 {{rows.length}} 条 · 已缓存 {{cached.length}} 个匹配 Exit · {{sample.hasNext?'可继续查找':'候选已耗尽'}}<span v-if="sample.failed"> · 详情失败 {{sample.failed}}</span>。仅 HTTP/RPC 已采集样本；按 OAP 候选分页、页内排序，不是全量排行。</div>
+  <div v-if="sample&&query" class="tr-api-banner">{{query.noTimeRange?'Trace ID · 不限时间':clock(query.startMs)+' – '+clock(query.endMs)}} · 第 {{page}} 页 · 本页 {{rows.length}} 条 · 已缓存 {{cached.length}} 个匹配 Exit · {{sample.hasNext?'可继续查找':'候选已耗尽'}}<span v-if="sample.failed"> · 详情失败 {{sample.failed}}</span>。仅 HTTP/RPC 已采集样本；按 OAP 候选分页、页内排序，不是全量排行。</div>
   <div class="exit-switch"><button class="sw-btn small" type="button" :class="{primary:view==='list'}" @click="view='list'">请求明细</button><button class="sw-btn small" type="button" :class="{primary:view==='summary'}" @click="chooseSummary">目标汇总</button></div>
   <article v-if="view==='summary'" class="sw-card tr-list-card"><header class="tr-list-head"><h4>已缓存样本汇总</h4><label><input v-model="byOperation" type="checkbox" @change="summaryTarget=''" /> 按操作细分</label><label>排序 <select v-model="summarySort" class="cf-input"><option value="max">最大</option><option value="avg">平均</option><option value="p95">P95</option><option value="count">次数</option><option value="errors">错误数</option></select></label><span class="hint">不新增查询，不代表整个时间窗。</span></header>
     <div v-if="!groups.length" class="tr-empty">暂无已匹配样本。</div>
     <div v-else class="table-wrap"><table><thead><tr><th>协议</th><th>目标</th><th v-if="byOperation">操作</th><th>样本数</th><th>平均 ms</th><th>P95 ms</th><th>最大 ms</th><th>错误 / 未知</th></tr></thead><tbody><tr v-for="g in groups" :key="g.key" @click="showGroup(g.key)"><td>{{g.protocol}}</td><td><button class="link" type="button" @click.stop="showGroup(g.key)">{{g.target}}</button></td><td v-if="byOperation">{{g.operation}}</td><td>{{g.count}}</td><td>{{fmt(g.avg)}}</td><td>{{fmt(g.p95)}}</td><td>{{fmt(g.max)}}</td><td>{{g.errors}} / {{g.unknown}}</td></tr></tbody></table></div>
-    <div v-if="summaryTarget" class="table-wrap"><table><thead><tr><th>调用</th><th>耗时</th><th>开始</th></tr></thead><tbody><tr v-for="r in summaryRows" :key="r.key"><td><button class="link" type="button" @click="pick(r)">{{label(r)}}</button></td><td>{{r.duration}} ms</td><td>{{clock(r.span.startTime)}}</td></tr></tbody></table></div>
+    <div v-if="summaryTarget" class="table-wrap"><table><thead><tr><th>调用</th><th>耗时</th><th>开始</th></tr></thead><tbody><tr v-for="r in summaryRows" :key="r.key"><td><button class="link" type="button" @click="pickSummary(r)">{{label(r)}}</button></td><td>{{r.duration}} ms</td><td>{{clock(r.span.startTime)}}</td></tr></tbody></table></div>
+    <footer v-if="sample" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" @click="move(page-1)">上一页</button><span>第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" @click="move(page+1)">下一页</button></footer>
   </article>
   <article v-else-if="!selected" class="sw-card tr-list-card">
     <header class="tr-list-head"><h4>HTTP / RPC 出站请求</h4><span class="hint">{{pageRows.length}} 条</span></header>
     <div v-if="!service" class="tr-empty">{{isLoading?'读取服务目录…':'请选择服务'}}</div><div v-else-if="busy" class="tr-empty">{{t('Reading data…')}}</div><div v-else-if="!sample" class="tr-empty">选择条件后运行查询。</div><div v-else-if="!rows.length" class="tr-empty">未找到匹配的出站请求。</div>
-    <div v-else class="table-wrap"><table><thead><tr><th>协议</th><th>目标 Peer / 域名</th><th>操作</th><th>组件</th><th>状态</th><th>耗时 ms</th><th>实例</th><th>开始</th><th>Trace ID</th></tr></thead><tbody><tr v-for="row in pageRows" :key="row.key" @click="pick(row)"><td>{{exitInfo(row.span).protocol}}</td><td>{{exitInfo(row.span).peer||exitInfo(row.span).host||'—'}}</td><td><button class="link mono" type="button" @click.stop="pick(row)">{{row.method}} {{row.route||'—'}}</button></td><td>{{row.span.component}}</td><td :class="row.span.isError===true?'status-err':row.span.isError===false?'status-ok':'hint'">{{row.span.isError===true?'ERR':row.span.isError===false?'OK':'—'}} {{exitInfo(row.span).status}}</td><td class="mono">{{row.duration}}<div class="duration-track"><i :style="{width:100*row.duration/maxDuration+'%'}" /></div></td><td>{{row.span.serviceInstanceName}}</td><td>{{clock(row.span.startTime)}}</td><td>{{row.span.traceId}}</td></tr></tbody></table></div>
+    <div v-else class="table-wrap"><table><thead><tr><th>协议</th><th>目标 Peer / 域名</th><th>操作</th><th>组件</th><th>状态</th><th>耗时 ms</th><th>实例</th><th>开始</th><th>Trace ID</th></tr></thead><tbody><tr v-for="row in pageRows" :key="row.key" @click="pick(row)"><td>{{exitInfo(row.span).protocol}}</td><td>{{exitInfo(row.span).host||exitInfo(row.span).peer||'—'}}<div v-if="exitInfo(row.span).host&&exitInfo(row.span).peer&&exitInfo(row.span).host!==exitInfo(row.span).peer" class="hint">{{exitInfo(row.span).peer}}</div></td><td><button class="link mono" type="button" @click.stop="pick(row)">{{row.method}} {{row.route||'—'}}</button></td><td>{{row.span.component}}</td><td :class="row.span.isError===true?'status-err':row.span.isError===false?'status-ok':'hint'">{{row.span.isError===true?'ERR':row.span.isError===false?'OK':'—'}} {{exitInfo(row.span).status}}</td><td class="mono">{{row.duration}}<div class="duration-track"><i :style="{width:100*row.duration/maxDuration+'%'}" /></div></td><td>{{row.span.serviceInstanceName}}</td><td>{{clock(row.span.startTime)}}</td><td>{{row.span.traceId}}</td></tr></tbody></table></div>
     <footer v-if="sample" class="pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" @click="move(page-1)">上一页</button><span>第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" data-testid="exit-next" @click="move(page+1)">下一页</button></footer>
   </article>
   <section v-else class="tr-detail-split" :class="{'rail-collapsed':!railOpen}">
-    <aside class="rail"><TraceListPanel foldable :rail-open="railOpen" :rows="listRows" :selected-key="selected.key" :max-duration="maxDuration" title="出站请求" :count-hint="pageRows.length" @select="pickList" @toggle-rail="railOpen=!railOpen" /></aside>
+    <aside class="rail"><TraceListPanel foldable :rail-open="railOpen" :rows="listRows" :selected-key="selected.key" :max-duration="maxDuration" title="出站请求" :count-hint="pageRows.length" @select="pickList" @toggle-rail="railOpen=!railOpen" /><footer v-if="railOpen" class="pagination rail-pagination"><button class="sw-btn small ghost" type="button" :disabled="page===1||busy" @click="move(page-1)">上一页</button><span>第 {{page}} 页</span><button class="sw-btn small ghost" type="button" :disabled="!canNext" @click="move(page+1)">下一页</button></footer></aside>
     <article class="sw-card detail">
       <header class="detail-meta identity-bar"><strong class="mono">{{label(selected)}} · {{selected.duration}} ms</strong><button class="sw-btn small ghost" type="button" @click="detail=selected.span">Span 详情</button><button class="sw-btn small ghost" type="button" @click="copyId">复制 Trace ID</button><span class="hint">{{copyNotice}}</span><button class="sw-btn small ghost identity-close" type="button" @click="close">{{t('Close')}}</button></header>
       <div class="detail-meta">调用方 {{selected.span.serviceCode}} / {{selected.span.serviceInstanceName||'—'}} · {{clock(selected.span.startTime)}} · {{selected.span.traceId}} / {{selected.span.segmentId}} / {{selected.span.spanId}}</div>
@@ -178,7 +186,7 @@ watch(()=>selected.value?.key,()=>{copyNotice.value='';});
           <h4>调用来源</h4><p>{{source?.entry?source.entry.endpointName:'未确认所属入口（可能是后台任务或链路不完整）'}} <span v-if="source?.uncertain" class="hint">· 引用不确定</span></p>
           <div class="source-path"><button v-for="(s,i) in source?.path??[]" :key="i" type="button" class="link mono" @click="detail=s">{{s.endpointName||s.component||'—'}}</button></div>
           <p>下游 Entry：{{destination?.name||'未确认'}}。未关联不等于第三方。</p>
-          <h4>同目标 / 同操作样本</h4><p class="hint">当前已缓存 {{related.length}} 条，其中同 Trace {{sameTrace.length}} 条；不是重试次数或全量调用量。</p>
+          <h4>同目标 / 同操作样本</h4><p class="hint">当前已缓存 {{related.length}} 条；完整选中 Trace 内同服务同目标操作 {{sameTrace.length}} 条（不受列表过滤约束）。不是重试次数或全量调用量。</p>
           <div class="table-wrap"><table><thead><tr><th>调用方实例</th><th>样本数</th><th>中位耗时 ms</th><th>最大 ms</th><th>错误</th><th>未知</th></tr></thead><tbody><tr v-for="i in instances" :key="i.name"><td>{{i.name||'未知'}}</td><td>{{i.count}}</td><td>{{fmt(i.median)}}</td><td>{{i.max}}</td><td>{{i.errors}}</td><td>{{i.unknown}}</td></tr></tbody></table></div>
         </section>
         <OutboundMetrics v-else-if="tab==='metrics'&&query&&canMetrics" :row="selected" :spans="traces" :query="query" :services="services" />

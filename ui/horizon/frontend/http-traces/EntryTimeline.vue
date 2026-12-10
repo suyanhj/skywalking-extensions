@@ -123,10 +123,10 @@ function toggleBranch(key:string){
     <div class="waterfall-tools">
       <label title="折叠重复组件及正常 SQL 子树；关闭后展开全部调用"><input v-model="fold" type="checkbox" data-testid="fold-components" /> 按组件折叠</label>
       <label v-if="fold" title="汇总连续同级、同线程池的线程分支"><input v-model="foldThreads" type="checkbox" data-testid="fold-threads" /> 线程分支折叠</label>
-      <label title="聚焦与 HTTP 入口时间区间重叠的调用，保留跨响应 Span 的完整耗时及结束线右侧时间条"><input v-model="responseOnly" type="checkbox" data-testid="response-only" /> {{outbound?'仅调用区间':'仅响应区间'}}</label>
-      <span v-if="afterCount" class="hint" :title="'按记录时间，结束晚于 HTTP 入口的 Span（含正常异步调用）：'+fmtDateTime(entry.span.endTime)">{{outbound?'调用结束':'响应结束'}}后仍有 {{afterCount}} 个 Span</span>
+      <label :title="outbound?'聚焦与所选 Exit 时间区间重叠的调用':'聚焦与 HTTP 入口时间区间重叠的调用，保留跨响应 Span 的完整耗时及结束线右侧时间条'"><input v-model="responseOnly" type="checkbox" data-testid="response-only" /> {{outbound?'仅调用区间':'仅响应区间'}}</label>
+      <span v-if="afterCount" class="hint" :title="(outbound?'按记录时间，结束晚于所选 Exit 的 Span：':'按记录时间，结束晚于 HTTP 入口的 Span（含正常异步调用）：')+fmtDateTime(entry.span.endTime)">{{outbound?'调用结束':'响应结束'}}后仍有 {{afterCount}} 个 Span</span>
       <span v-if="responseOnly&&focusTail>0" class="hint" title="左侧为 HTTP 响应区间，右侧为可见跨响应 Span 的延伸区间；两侧时间比例不同">右侧时间轴压缩</span>
-      <span class="hint" title="区间覆盖比例以 HTTP Entry 耗时为分母；并行区间去重，不代表阻塞或关键路径">{{outbound?'耗时 · 调用区间占比':'耗时 · HTTP 区间占比'}}</span>
+      <span class="hint" :title="outbound?'区间覆盖比例以所选 Exit 耗时为分母；并行区间去重，不代表阻塞或关键路径':'区间覆盖比例以 HTTP Entry 耗时为分母；并行区间去重，不代表阻塞或关键路径'">{{outbound?'耗时 · 调用区间占比':'耗时 · HTTP 区间占比'}}</span>
       <span v-if="warningCount" class="hint">不确定引用/时间 {{warningCount}} 个</span>
     </div>
     <TraceWaterfallView :spans="spans" :display-rows="displayRows" :display-duration="width" :response-end-offset="responseEnd" @toggle-group="toggle" @toggle-branch="toggleBranch" @select-span="emit('select',$event)" />

@@ -127,3 +127,30 @@ describe('HTTP entry paging over OAP candidates',()=>{
     expect(list).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('outbound paging',()=>{
+  it('fills multiple UI pages from one Trace and never re-reads it for cached surplus',async()=>{
+    const query={...q,direction:'outbound' as const,endpointId:'must-not-be-sent'};
+    const root=span('a');
+    const exits=Array.from({length:43},(_,i)=>({...root,spanId:i+1,type:'Exit',layer:'Http',peer:'remote:443'} as NativeSpan));
+    list.mockResolvedValue(page(['a'],false));detail.mockResolvedValue({native:{reachable:true,spans:[root,...exits,{...root,spanId:90,type:'Exit',layer:'Cache'}]}});
+    const session=createEntryPaging(),match=()=>true;
+    const a=await readEntryPage(query,1,session,match,()=>true);
+    const b=await readEntryPage(query,2,session,match,()=>true);
+    const c=await readEntryPage(query,3,session,match,()=>true);
+    expect([a.rows.length,b.rows.length,c.rows.length]).toEqual([20,20,3]);
+    expect(new Set([...a.rows,...b.rows,...c.rows].map(e=>e.key)).size).toBe(43);
+    expect(c.hasNext).toBe(false);
+    expect(list).toHaveBeenCalledTimes(1);expect(detail).toHaveBeenCalledTimes(1);
+    expect(list.mock.calls[0]?.[1].endpointId).toBeUndefined();
+  });
+  it('reuses confirmed trace details across V1 candidate segments without duplicating Exit rows',async()=>{
+    const query={...q,direction:'outbound' as const};
+    const a={...span('t'),type:'Exit',layer:'Http'} as NativeSpan,b={...a,segmentId:'other'};
+    list.mockResolvedValueOnce(page(['t'],true)).mockResolvedValueOnce({native:{api:'queryBasicTraces',reachable:true,traces:[{traceIds:['t'],segmentId:'other'}],hasNext:false}});
+    detail.mockResolvedValue({native:{reachable:true,spans:[a,b]}});
+    const result=await readEntryPage(query,1,createEntryPaging(),()=>true,()=>true);
+    expect(result.rows.map(r=>r.span.segmentId).sort()).toEqual(['other','st']);
+    expect(detail).toHaveBeenCalledTimes(1);
+  });
+});

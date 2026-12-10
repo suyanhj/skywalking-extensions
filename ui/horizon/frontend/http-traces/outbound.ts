@@ -32,7 +32,8 @@ export function exitInfo(s:NativeSpan){
   const raw=uniqueTag(s,['url','http.url','url.full']);
   const url=httpUrl(raw)||httpUrl(prefix?.[2]??name);
   // Never display query strings, fragments or URL user information in lists.
-  const operation=url?.pathname||(prefix?.[2]??name).split(/[?#]/,1)[0]||'';
+  const fallback=(prefix?.[2]??name).split(/[?#]/,1)[0]??'';
+  const operation=url?.pathname||(/^[a-z][a-z0-9+.-]*:\/\//i.test(fallback)?'':fallback);
   const peerUrl=peer&&!/[/?#@]/.test(peer)?httpUrl('http://'+peer):null;
   const host=url?.hostname||peerUrl?.hostname||'';
   const code=uniqueTag(s,['http.status_code','http.response.status_code']);
