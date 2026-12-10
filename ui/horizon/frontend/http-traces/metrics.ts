@@ -3,6 +3,7 @@ import type { MqeEntity, ExpressionResult } from '@skywalking-horizon-ui/api-cli
 import type { NativeSpan } from '@/api/client';
 import { bffClient } from '@/api/client';
 import type { Query } from './query';
+import {descendants,type Entry} from './entry';
 
 /** Fixed minute-resolution context around the selected HTTP entry, independent
  * of the candidate query and of long-lived asynchronous spans. */
@@ -167,5 +168,104 @@ export async function readThreadPoolMetrics(service:{name:string;normal:boolean}
   try{
     const response=await bffClient.mqe.exec({expression:spec.expression,entity:spec.entity,step:'MINUTE',startMs:q.startMs,endMs:q.endMs},signal);
     return threadPoolCards(spec,response.result,q.startMs,q.endMs);
+  }catch(e){return {pools,error:String(e)};}
+}
+
+export type DependencyKind='database'|'cache'|'mq'|'downstream';
+export const dependencyLayers:Record<DependencyKind,string>={database:'virtual_database',cache:'virtual_cache',mq:'virtual_mq',downstream:'general'};
+export interface DependencyCandidate {kind:DependencyKind;name:string;count:number}
+export interface MetricService {id:string;name:string;normal:boolean|null;group?:string}
+/** OAP RPCAnalysisListener maps unaliased DB/cache/MQ peers to virtual service names.
+ * Only associated spans with the correct layer/type qualify. Never infer a
+ * virtual service from a component name, tag, partial address or an unrelated trace. */
+export function dependencyCandidates(spans:NativeSpan[],entry:Entry):DependencyCandidate[]{
+  const found=new Map<string,DependencyCandidate>();
+  function add(kind:DependencyKind,name:string){
+    if(!name||name==='No Peer')return;
+    const key=JSON.stringify([kind,name]),old=found.get(key);
+    if(old)old.count++;else found.set(key,{kind,name,count:1});
+  }
+  for(const s of descendants(spans,entry)){
+    const type=s.type?.toUpperCase(),layer=s.layer?.toUpperCase();
+    if(type==='EXIT'){
+      if(layer==='DATABASE')add('database',s.peer);
+      else if(layer==='CACHE')add('cache',s.peer);
+      else if(layer==='MQ')add('mq',s.peer);
+    }
+    if(type==='ENTRY'&&layer==='MQ')add('mq',s.peer);
+    if(type==='ENTRY'&&s.serviceCode!==entry.span.serviceCode)add('downstream',s.serviceCode);
+  }
+  return [...found.values()].sort((a,b)=>a.kind.localeCompare(b.kind)||b.count-a.count||a.name.localeCompare(b.name));
+}
+export function confirmDependency(candidate:DependencyCandidate,roster:readonly MetricService[]):MetricService|undefined{
+  const matches=roster.filter(s=>s.name===candidate.name&&s.normal===(candidate.kind==='downstream'));
+  return matches.length===1?matches[0]:undefined;
+}
+export function dependencyMetricSpecs(kind:DependencyKind,service:MetricService):MetricSpec[]{
+  if(!service.name||service.normal!==(kind==='downstream'))return [];
+  const entity={serviceName:service.name,normal:service.normal};
+  const spec=(title:string,expression:string,unit:string):MetricSpec=>({title,expression,unit,entity});
+  const access=(prefix:string,title:string,withPercentiles=true)=>[
+    spec(title+' · 请求量',prefix+'_cpm','RPM'),
+    spec(title+' · 平均延迟',prefix+'_resp_time','ms'),
+    spec(title+' · 成功率',prefix+'_sla/100','%'),
+    ...(withPercentiles?[spec(title+' · 延迟分位数',prefix+"_percentile{p='50,75,90,95,99'}",'ms')]:[]),
+  ];
+  if(kind==='database')return access('database_access','数据库');
+  if(kind==='cache')return [...access('cache_access','缓存'),...access('cache_read','读'),...access('cache_write','写')];
+  if(kind==='mq')return [
+    spec('生产量','mq_service_produce_cpm','RPM'),
+    spec('消费量','mq_service_consume_cpm','RPM'),
+    spec('平均传输延迟','mq_service_consume_latency','ms'),
+    spec('生产成功率','mq_service_produce_sla/100','%'),
+    spec('消费成功率','mq_service_consume_sla/100','%'),
+    spec('传输延迟分位数',"mq_service_consume_percentile{p='50,75,90,95,99'}",'ms'),
+  ];
+  return access('service','下游服务');
+}
+export function instanceHealthSpecs(service:{name:string;normal:boolean},span:NativeSpan):MetricSpec[]{
+  if(service.name!==span.serviceCode||!service.normal||!span.serviceInstanceName)return [];
+  const entity={serviceName:service.name,normal:true,serviceInstanceName:span.serviceInstanceName};
+  const data=[
+    ['实例 · 请求量','service_instance_cpm','RPM'],['实例 · 平均延迟','service_instance_resp_time','ms'],
+    ['实例 · 成功率','service_instance_sla/100','%'],
+    ['JVM Heap 上限','instance_jvm_memory_heap_max/1048576','MiB'],
+    ['JVM Non-heap','instance_jvm_memory_noheap/1048576','MiB'],
+    ['JVM Non-heap 上限','instance_jvm_memory_noheap_max/1048576','MiB'],
+    ['JVM 活跃线程','instance_jvm_thread_live_count','线程'],
+    ['JVM 守护线程','instance_jvm_thread_daemon_count','线程'],
+    ['JVM 峰值线程','instance_jvm_thread_peak_count','线程'],
+    ['JVM Runnable','instance_jvm_thread_runnable_state_thread_count','线程'],
+    ['JVM Blocked','instance_jvm_thread_blocked_state_thread_count','线程'],
+    ['JVM Waiting','instance_jvm_thread_waiting_state_thread_count','线程'],
+    ['JVM Timed waiting','instance_jvm_thread_timed_waiting_state_thread_count','线程'],
+  ];
+  return data.map(([title,expression,unit])=>({title:title!,expression:expression!,unit:unit!,entity}));
+}
+/** Official datasource meter uses name/status labels, all values are connection counts. */
+export function datasourceCards(spec:MetricSpec,result:ExpressionResult,startMs:number,endMs:number):PoolMetricResult{
+  const pools=new Map<string,MetricCard[]>();
+  if(result.type!=='TIME_SERIES_VALUES'||result.error)return {pools,error:result.error||'OAP 未返回连接池时间序列'};
+  for(const row of result.results??[]){
+    const name=row.metric?.labels?.find(x=>x.key==='name')?.value;
+    const status=row.metric?.labels?.find(x=>x.key==='status')?.value;
+    if(!name||!status)continue;
+    const s=metricSeries({...result,results:[row]},startMs,endMs)[0];
+    if(!s)continue;
+    const points:MetricSeries['points']=s.points.map(([at,n])=>[at,n!==null&&n>=0?n:null]);
+    if(!points.some(p=>p[1]!==null))continue;
+    const card=pools.get(name)?.[0]??{spec,series:[]};
+    if(!card.series.some(x=>x.name===status))card.series.push({name:status,points});
+    pools.set(name,[card]);
+  }
+  return {pools};
+}
+export async function readDatasourceMetrics(service:{name:string;normal:boolean},span:NativeSpan,q:Query,signal:AbortSignal):Promise<PoolMetricResult>{
+  const pools=new Map<string,MetricCard[]>();
+  if(service.name!==span.serviceCode||!service.normal||!span.serviceInstanceName)return {pools};
+  const spec:MetricSpec={title:'数据库连接池',expression:'meter_datasource',unit:'连接',entity:{serviceName:service.name,normal:true,serviceInstanceName:span.serviceInstanceName}};
+  try{
+    const response=await bffClient.mqe.exec({expression:spec.expression,entity:spec.entity,step:'MINUTE',startMs:q.startMs,endMs:q.endMs},signal);
+    return datasourceCards(spec,response.result,q.startMs,q.endMs);
   }catch(e){return {pools,error:String(e)};}
 }

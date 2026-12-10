@@ -3,12 +3,37 @@ import { describe,expect,it,vi } from 'vitest';
 import type { NativeSpan } from '@/api/client';
 import type { ExpressionResult } from '@skywalking-horizon-ui/api-client';
 vi.mock('@/api/client',()=>({bffClient:{}}));
-import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets,threadPoolCards } from './metrics';
+import { metricSpecs,metricSeries,instanceComparisonSpecs,combineInstanceMetrics,metricContextQuery,responseBuckets,threadPoolCards,dependencyCandidates,confirmDependency,dependencyMetricSpecs,instanceHealthSpecs,datasourceCards } from './metrics';
 import { parseShare,shareParams } from './share';
 import type { Entry } from './entry';
 const span={traceId:'t',segmentId:'s',spanId:0,serviceCode:'app',serviceInstanceName:'i',
   endpointName:'POST:/orders',startTime:120000,endTime:120263} as NativeSpan;
 describe('metric scope and time',()=>{
+  it('discovers only linked dependencies and requires exact layer catalogue identity',()=>{
+    const entry={span,key:JSON.stringify(['t','s',0]),method:'POST',route:'/orders',duration:263};
+    const exit=(id:number,layer:string,peer:string,parent=0):NativeSpan=>({...span,spanId:id,parentSpanId:parent,layer,peer,type:'Exit',refs:[]});
+    const deps=dependencyCandidates([span,exit(1,'Database','db:3306'),exit(2,'Database','db:3306'),
+      exit(3,'Cache','redis:6379'),exit(4,'MQ','broker:9092'),exit(5,'Database','unrelated:3306',999),
+      exit(6,'HTTP','not-a-database')],entry);
+    expect(deps).toEqual([{kind:'cache',name:'redis:6379',count:1},{kind:'database',name:'db:3306',count:2},{kind:'mq',name:'broker:9092',count:1}]);
+    const db=deps[1]!,svc={id:'db',name:'db:3306',normal:false};
+    expect(confirmDependency(db,[{...svc,name:'db:3307'}, {...svc,normal:true}])).toBeUndefined();
+    expect(confirmDependency(db,[svc,{...svc,id:'duplicate'}])).toBeUndefined();
+    expect(confirmDependency(db,[svc])).toEqual(svc);
+    expect(dependencyMetricSpecs('database',svc).map(s=>s.expression)).toEqual(['database_access_cpm','database_access_resp_time','database_access_sla/100',"database_access_percentile{p='50,75,90,95,99'}"]);
+    expect(dependencyMetricSpecs('cache',svc)).toHaveLength(12);
+    expect(dependencyMetricSpecs('mq',svc)).toHaveLength(6);
+    expect(dependencyMetricSpecs('database',{...svc,normal:true})).toEqual([]);
+    expect(instanceHealthSpecs({name:'app',normal:true},span).some(s=>s.expression==='instance_jvm_thread_blocked_state_thread_count')).toBe(true);
+  });
+  it('groups official datasource name/status labels by pool',()=>{
+    const spec={title:'连接池',expression:'meter_datasource',unit:'连接',entity:{serviceName:'app',normal:true,serviceInstanceName:'i'}};
+    const row=(name:string,status:string,value:string)=>({metric:{labels:[{key:'name',value:name},{key:'status',value:status}]},values:[{id:'120000',value}]});
+    const result:ExpressionResult={type:'TIME_SERIES_VALUES',results:[row('a','active','2'),row('a','idle','0'),row('b','active','3'),row('b','unknown','-1')]};
+    const data=datasourceCards(spec,result,120000,180000);
+    expect(data.pools.get('a')?.[0]?.series.map(s=>s.name)).toEqual(['active','idle']);
+    expect(data.pools.get('b')?.[0]?.series.map(s=>s.name)).toEqual(['active']);
+  });
   it('anchors metrics to a fixed twenty-minute window regardless of search size, no-time lookup or long trace tail',()=>{
     const q={layer:'general',serviceId:'a.1',service:'app',startMs:1,endMs:86400000,traceId:'t',noTimeRange:true};
     const response={...span,startTime:3600123,endTime:3600123+3000000};
