@@ -18,7 +18,7 @@ git tag v0.1.0
 git push origin v0.1.0
 ```
 
-也可在 GitHub Releases 网页点击 Draft a new release，选择 main，创建新 Tag `v0.1.0`，标题填写同名版本，填写说明并 Publish release。CI 自动复用已有 Release，保留标题、说明和发布状态，只上传或覆盖同名构建附件；失败后可在 Actions 重跑失败任务。不要求同时手工创建 Tag 和 Release，关联已存在的 Tag 不会再次触发构建。仅支持标准数字版本 `vX.Y.Z` / `generator-vX.Y.Z`（无前导零）；完整版本必须匹配根 POM 的 `extension.artifact.version`。请单次创建一个 Tag，不移动旧 Tag。
+也可在 GitHub Releases 网页点击 Draft a new release，选择 main，创建新 Tag `v0.1.0`，标题填写同名版本，填写说明并 Publish release。CI 自动复用已有 Release，保留标题、说明和发布状态，只上传或覆盖同名构建附件；失败后可在 Actions 重跑失败任务。不要求同时手工创建 Tag 和 Release，关联已存在的 Tag 不会再次触发构建。仅支持标准数字版本 `vX.Y.Z` / `generator-vX.Y.Z`（无前导零）；正式版本直接使用 Tag 作为唯一发布版本来源，无需提前修改 POM；Tag 必须指向 main 历史中的提交。请单次创建一个 Tag，不移动旧 Tag。
 
 推荐先推送 Tag 让 CI 创建 Release，测试通过前不会公开空 Release。网页直接 Publish release 会提前公开，必须等待 Actions 成功和附件完整后再使用；已启用 immutable releases 时不可向已公开 Release 补传/覆盖附件，应使用 CI 创建 Release 的方式。已有草稿会保留草稿状态，附件齐备后由维护者发布。
 
@@ -26,7 +26,7 @@ git push origin v0.1.0
 
 注意：生成器独立版本与项目完整版本使用不同标签；在两个插件合入 main 之前，不创建完整版本标签。发布前仍需人工确认完整 OAP 联调等验收项。
 
-插件 JAR 文件名仅使用插件名与 Agent 版本，例如 `spring-event-5.3-plus-plugin-9.6.0.jar`；扩展版本由 Release Tag、镜像标签与根 POM 的 `extension.artifact.version` 标识，不再重复写入 JAR 文件名。内部 Maven 坐标保留开发版限定符；修改项目版本时同步维护该属性。升级时删除旧版扩展 JAR（包括 `*-plugin-<extension>-agent-<agent>.jar` 旧命名），再安装新文件，避免重复加载。已发布的历史附件不重命名。PR 可添加 `full-matrix` 标签触发完整矩阵（包含后续提交），未标记的 Agent 相关 PR 只跑两个生产目标及基础冒烟；正式 Tag、手动 CI、full-matrix 的 Boot 任务执行完整 Demo 回归及两个生产目标的完整配置验证（--full），纯 UI/文档 PR 仅执行轻量范围检查；正式发布仍由标签触发，不因 PR 兼容测试而发布。
+插件 JAR 文件名仅使用插件名与 Agent 版本，例如 `spring-event-5.3-plus-plugin-9.6.0.jar`；扩展发布版本由 Release Tag 决定，正式镜像标签也从该 Tag 提取，不再重复写入 JAR 文件名或 POM。内部 Maven 坐标仍使用开发版本，与正式发布版本解耦。升级时删除旧版扩展 JAR（包括 `*-plugin-<extension>-agent-<agent>.jar` 旧命名），再安装新文件，避免重复加载。已发布的历史附件不重命名。PR 可添加 `full-matrix` 标签触发完整矩阵（包含后续提交），未标记的 Agent 相关 PR 只跑两个生产目标及基础冒烟；正式 Tag、手动 CI、full-matrix 的 Boot 任务执行完整 Demo 回归及两个生产目标的完整配置验证（--full），纯 UI/文档 PR 仅执行轻量范围检查；正式发布仍由标签触发，不因 PR 兼容测试而发布。
 
 ## GHCR 镜像
 
