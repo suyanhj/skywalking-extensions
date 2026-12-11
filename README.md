@@ -132,4 +132,4 @@ Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Age
 
 ## 正式发布
 
-生成器及两个插件统一在本仓库发布。普通 PR CI 仅上传 Artifacts；纯 UI 或文档 PR 仅进行 Agent 变更范围检查，不打包 Java/Go（显式 full-matrix 除外）；Horizon CI 独立按 UI 构建输入触发，正式 v* 标签同时触发两个模块。main 构建相关变更通过常规 CI 后保留 Actions Artifacts 和开发镜像，不再自动创建 GitHub Release；纯文档改动不发布。正式发布仅由新建版本 Tag 触发，支持 GitHub 网页创建同名 Release，CI 复用已有 Release 并上传附件。`generator-vX.Y.Z` 标签自动发布独立生成器，`vX.Y.Z` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布四个插件 JAR、五平台生成器与校验文件。Agent 和 Horizon 镜像同步发布至 GHCR（主线开发标签、正式版本标签，amd64/arm64）；Horizon 不再导出镜像压缩包，暂不做国内镜像同步。详见[发布指南](docs/release.md)。
+生成器及两个插件统一在本仓库发布。普通 PR CI 仅上传 Artifacts；纯 UI 或文档 PR 仅进行 Agent 变更范围检查，不打包 Java/Go（显式 full-matrix 除外）；Horizon CI 独立按 UI 构建输入触发，正式 v* 标签同时触发两个模块。main 构建相关变更通过常规 CI 后保留 Actions Artifacts 和开发镜像，不再自动创建 GitHub Release；纯文档改动不发布。正式发布仅由新建版本 Tag 触发，版本直接取自 Tag（无需修改 POM），支持 GitHub 网页创建同名 Release，CI 复用已有 Release 并上传附件。`generator-vX.Y.Z` 标签自动发布独立生成器，`vX.Y.Z` 标签通过 Go 测试与完整九项 Java 兼容性矩阵后自动发布四个插件 JAR、五平台生成器与校验文件。Agent 和 Horizon 镜像同步发布至 GHCR（主线开发标签、正式版本标签，amd64/arm64）；Horizon 不再导出镜像压缩包，暂不做国内镜像同步。详见[发布指南](docs/release.md)。
