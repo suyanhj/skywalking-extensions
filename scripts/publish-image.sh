@@ -3,8 +3,6 @@
 set -euo pipefail
 module="${1:?usage: publish-image.sh MODULE UPSTREAM_VERSION}"
 upstream="${2:?missing upstream version}"
-version="$(sed -n 's/.*<extension.artifact.version>\(.*\)<\/extension.artifact.version>.*/\1/p' pom.xml)"
-[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$upstream" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$module"
 case "$GITHUB_REF" in
@@ -12,8 +10,9 @@ case "$GITHUB_REF" in
     tags=("sha-$GITHUB_SHA" "$upstream-main")
     ;;
   refs/tags/v*)
-    [[ "$GITHUB_REF_NAME" == "v$version" ]]
-    git fetch origin main
+    [[ "$GITHUB_REF" == "refs/tags/$GITHUB_REF_NAME" ]]
+    bash "$(dirname "${BASH_SOURCE[0]}")/validate-release-tag.sh" "$GITHUB_REF_NAME"
+    version="${GITHUB_REF_NAME#v}"
     git merge-base --is-ancestor "$GITHUB_SHA" origin/main
     tags=("sha-$GITHUB_SHA" "$upstream-$version" "$upstream" latest)
     ;;
