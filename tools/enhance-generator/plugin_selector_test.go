@@ -46,7 +46,7 @@ func TestSelectorFatJarAndPOM(t *testing.T) {
 	jar:=selectorWrite(t,input,"app.jar",selectorZip(t,map[string][]byte{"BOOT-INF/lib/renamed.jar":nested}))
 	pom:=selectorWrite(t,input,"pom.xml",[]byte("<project xmlns=\"http://maven.apache.org/POM/4.0.0\"><dependencyManagement><dependencies><dependency><artifactId>jedis</artifactId></dependency></dependencies></dependencyManagement><dependencies><dependency><groupId>com.squareup.okhttp3</groupId><artifactId>okhttp</artifactId><version>4.7.2</version></dependency><dependency><artifactId>jedis</artifactId><scope>test</scope></dependency></dependencies></project>"))
 	output:=filepath.Join(agent,"plugins-lite")
-	args:=[]string{"plugins","--agent",agent,"--jar",jar,"--pom",pom,"--keep","*jdk-threadpool*","--output",output}
+	args:=[]string{"plugins","--agent",agent,"--no-maven","--jar",jar,"--pom",pom,"--keep","*jdk-threadpool*","--output",output}
 	var report, warnings bytes.Buffer
 	if err:=run(append(append([]string{},args...),"--dry-run"),&report,&warnings);err!=nil{t.Fatal(err)}
 	if _,err:=os.Stat(output);!os.IsNotExist(err){t.Fatal("dry-run wrote output")}
@@ -69,7 +69,7 @@ func TestSelectorIncompleteAndTree(t *testing.T){
 	input:=t.TempDir()
 	pom:=selectorWrite(t,input,"pom.xml",[]byte("<project><dependencies><dependency><artifactId>jedis</artifactId></dependency></dependencies></project>"))
 	var out,errs bytes.Buffer
-	args:=[]string{"plugins","--agent",agent,"--pom",pom}
+	args:=[]string{"plugins","--agent",agent,"--no-maven","--pom",pom}
 	if err:=run(args,&out,&errs);err!=nil{t.Fatal(err)}
 	if !strings.Contains(out.String(),"REVIEW")||!strings.Contains(errs.String(),"transitive"){t.Fatal(out.String(),errs.String())}
 	output:=filepath.Join(agent,"lite")
