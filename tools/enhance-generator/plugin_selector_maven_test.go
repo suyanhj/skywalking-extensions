@@ -18,7 +18,7 @@ func TestSelectorMavenPriorityAndFallback(t *testing.T) {
 	nested:=selectorZip(t,map[string][]byte{"com/mysql/cj/Driver.class":nil})
 	jar:=selectorWrite(t,dir,"app.jar",selectorZip(t,map[string][]byte{"BOOT-INF/lib/mysql.jar":nested}))
 	wrapper:=filepath.Join(dir,"mvnw")
-	script:="#!/bin/sh\nset -eu\nfor arg in \"$@\"; do\n case \"$arg\" in\n -DoutputFile=*) output=\${arg#*=};;\n -Pprod) profile=prod;;\n esac\ndone\ntest \"$profile\" = prod\nprintf '%s\\n' 'example:app:jar:1.0' '+- redis.clients:jedis:jar:3.9.0:compile' '\\- com.mysql:mysql-connector-j:jar:8.0.33:test' > \"$output\"\n"
+	script:="#!/bin/sh\nset -eu\nfor arg in \"$@\"; do\n case \"$arg\" in\n -DoutputFile=*) output=${arg#*=};;\n -Pprod) profile=prod;;\n esac\ndone\ntest \"$profile\" = prod\nprintf '%s\\n' 'example:app:jar:1.0' '+- redis.clients:jedis:jar:3.9.0:compile' '\\- com.mysql:mysql-connector-j:jar:8.0.33:test' > \"$output\"\n"
 	if err:=os.WriteFile(wrapper,[]byte(script),0755);err!=nil{t.Fatal(err)}
 	var out,errs bytes.Buffer
 	args:=[]string{"plugins","--agent",agent,"--pom",pom,"--jar",jar,"--profile","prod"}
