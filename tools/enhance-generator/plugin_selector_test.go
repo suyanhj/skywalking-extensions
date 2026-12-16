@@ -88,3 +88,21 @@ func TestSelectorSourceImports(t *testing.T){
 	if err:=e.source(d);err!=nil{t.Fatal(err)}
 	if len(e.hits["Jedis"])==0||len(e.hits["OkHttp"])==0||e.complete{t.Fatalf("%+v",e)}
 }
+
+
+func TestSelectorExternalLibDir(t *testing.T){
+	agent:=selectorFixture(t)
+	lib:=t.TempDir()
+	selectorWrite(t,lib,"renamed-jdbc.jar",selectorZip(t,map[string][]byte{"com/mysql/cj/Driver.class":nil}))
+	selectorWrite(t,lib,"redis.jar",selectorZip(t,map[string][]byte{"redis/clients/jedis/Jedis.class":nil}))
+	var out,errs bytes.Buffer
+	dest:=filepath.Join(agent,"plugins-external")
+	if err:=run([]string{"plugins","--agent",agent,"--no-maven","--lib-dir",lib,"--output",dest},&out,&errs);err!=nil{t.Fatal(err,errs.String())}
+	for _,want:=range []string{"runtime lib directory fallback","KEEP     plugins/apm-mysql-8","KEEP     plugins/jedis","OMIT     plugins/apm-okhttp","byte reduction:"}{
+		if !strings.Contains(out.String(),want){t.Fatal(want,out.String())}
+	}
+	if _,err:=os.Stat(filepath.Join(dest,"jedis-2.x-3.x-plugin-9.6.0.jar"));err!=nil{t.Fatal(err)}
+	if err:=run([]string{"plugins","--agent",agent,"--no-maven","--lib-dir",t.TempDir()},&out,&errs);err==nil{t.Fatal("empty lib directory accepted")}
+	selectorWrite(t,lib,"broken.jar",[]byte("bad"))
+	if err:=run([]string{"plugins","--agent",agent,"--no-maven","--lib-dir",lib},&out,&errs);err==nil{t.Fatal("broken dependency accepted")}
+}
