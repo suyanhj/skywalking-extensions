@@ -11,20 +11,29 @@
 | --tree dependencies.txt | Maven dependency:tree 文本中的直接与传递依赖，忽略 test |
 | --source DIR | 补充 Java import 证据，不解析业务调用、反射或动态加载 |
 
-以上参数均可重复且可组合，证据取并集。POM 中的版本仅按原始声明展示，不自行解析 Maven 父 POM、BOM、profile、占位符或下载依赖。需要解析后的依赖版本时，使用 Maven 生成有效 POM 或依赖树，选择和生产打包一致的 profile：
+默认优先级：显式 --tree（直接读取已导出的依赖树，不运行 Maven）→ 自动调用 Maven（显式 --pom 或当前目录 pom.xml，优先项目/父目录 mvnw，其次 PATH 中 mvn）→ JAR/WAR → 静态 POM/源码补充。Maven 成功后直接使用解析结果，不扫描其他输入；多 POM 的依赖树取并集。Maven 不存在或执行失败时明确告警，丢弃本次不完整的 Maven 输出，再使用显式 --jar 或 POM 同级 target 中唯一的候选 JAR/WAR；存在多个候选时提示显式指定。静态 POM/源码可补充回退证据。--no-maven 禁止执行 Maven 和自动发现当前目录 POM；显式 --pom 仍可静态读取。自动 Maven 使用 dependency:tree，不运行 package/test，输出到临时文件，包含所有 scope 后过滤 test，以保守保留 provided/system；可用 --profile prod（可重复）指定构建 profile。Maven 会按原生 settings、BOM、父 POM、依赖冲突和仓库配置解析，可能访问仓库；仅对可信项目使用自动模式。Windows 批处理路径若含 shell 特殊字符则回退，可手工导出 --tree。手动导出示例：
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
-mvn dependency:tree -Dscope=runtime -DoutputFile=dependencies.txt
+mvn dependency:tree -DoutputType=text -Dverbose=false -DoutputFile=dependencies.txt
+# 多模块合并输出可加 -DappendOutput=true，先删除旧文件
 ```
 
-选择器本身仍不依赖 Maven/JDK。多模块项目应提供实际部署模块的最终包和依赖树，而非仅聚合 POM；仅普通 POM、源码或 thin JAR 不允许生成裁剪目录。
+选择器二进制无需 Maven/JDK 即可离线运行；自动解析需要可用的 Maven 及 JDK。多模块项目应提供实际部署模块的最终包和依赖树，而非仅聚合 POM；只有未经过 Maven 成功解析的普通 POM、源码或 thin JAR 不允许生成裁剪目录。
 
 ## 使用
 
 ```bash
+ # 在 Maven 项目目录中直接运行（默认报告）
+enhance-generator plugins --agent /opt/skywalking-agent
+
+# 指定部署模块、Profile 和回退包
 enhance-generator plugins --agent /opt/skywalking-agent \
-  --jar app.jar --pom pom.xml --dry-run
+  --pom service/pom.xml --profile prod --jar service/target/app.jar --dry-run
+
+# 无需 Maven，直接分析部署包
+enhance-generator plugins --agent /opt/skywalking-agent \
+  --no-maven --jar app.jar --dry-run
 
 enhance-generator plugins --agent /opt/skywalking-agent \
   --tree dependencies.txt --jar app.jar \
