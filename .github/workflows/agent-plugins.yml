@@ -142,7 +142,14 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
+      - name: Cache Maven dependencies for Boot target
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-v2-${{ runner.os }}-boot-${{ matrix.boot }}-java-${{ matrix.java }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-v2-${{ runner.os }}-boot-${{ matrix.boot }}-java-${{ matrix.java }}-
+            setup-java-${{ runner.os }}-x64-maven-
       - name: Resolve Agent version
         id: agent
         env:
@@ -175,7 +182,7 @@ jobs:
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
           DEMO_BOOT: ${{ matrix.boot }}
-        run: bash scripts/build.sh -Pboot-$DEMO_BOOT
+        run: bash scripts/ci-maven-retry.sh bash scripts/build.sh -Pboot-$DEMO_BOOT
       - name: Smoke test with actual Agent
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
@@ -226,7 +233,14 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
+      - name: Cache Maven dependencies for Spring target
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-v2-${{ runner.os }}-spring-${{ matrix.spring }}-java-${{ matrix.java }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-v2-${{ runner.os }}-spring-${{ matrix.spring }}-java-${{ matrix.java }}-
+            setup-java-${{ runner.os }}-x64-maven-
       - name: Resolve Agent version
         id: agent
         env:
@@ -241,13 +255,55 @@ jobs:
           path: .agent/${{ steps.agent.outputs.version }}
           key: skywalking-agent-v3-${{ runner.os }}-${{ steps.agent.outputs.version }}
       - name: Build and test framework APIs
-        run: bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+        run: bash scripts/ci-maven-retry.sh bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
       - name: Smoke test with actual Agent
         run: bash scripts/smoke-test.sh
 
+  selector-solo:
+    needs: generator
+    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: 88250/solo
+          ref: f382dd973e78e324b60bfb903bd3a5dfae1e6d54 # v4.4.0
+          path: third-party/solo
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Cache Solo Maven dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-v2-${{ runner.os }}-solo-v4.4.0-dependency-3.8.1-${{ hashFiles('third-party/solo/pom.xml') }}
+          restore-keys: |
+            maven-v2-${{ runner.os }}-solo-v4.4.0-dependency-3.8.1-
+      - uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: selector-bin
+      - name: Compare real Maven and runtime lib analysis
+        run: |
+          (cd selector-bin && sha256sum -c SHA256SUMS)
+          chmod +x selector-bin/enhance-generator-linux-amd64
+          bash scripts/ci-maven-retry.sh bash scripts/selector-solo-smoke.sh
+      - name: Upload selector comparison reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selector-solo-reports
+          path: |
+            third-party/solo/selector-*.txt
+          if-no-files-found: ignore
+
   agent-image:
-    needs: [generator, build, framework-compatibility]
-    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
+    needs: [generator, build, framework-compatibility, selector-solo]
+    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && (needs.selector-solo.result == 'success' || needs.selector-solo.result == 'skipped') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
     permissions:
       contents: read
       packages: write
