@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const selectorUsage = "Usage: enhance-generator plugins --agent DIR [--jar APP.jar | --pom pom.xml | --tree dependencies.txt | --source DIR]... [--keep GLOB]... [--output DIR] [--dry-run]"
+const selectorUsage = "Usage: enhance-generator plugins --agent DIR [--pom pom.xml | --tree dependencies.txt | --jar APP.jar | --source DIR]... [--profile NAME]... [--no-maven] [--keep GLOB]... [--output DIR] [--dry-run]"
 
 type selectorArgs []string
 
@@ -237,27 +237,26 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	fs:=flag.NewFlagSet("plugins",flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage=func(){fmt.Fprintln(out,selectorUsage);fs.PrintDefaults()}
-	var jars,poms,trees,sources,keep selectorArgs
+	var jars,poms,trees,sources,keep,profiles selectorArgs
 	var agent,output string
-	var dry bool
+	var dry,noMaven bool
 	fs.StringVar(&agent,"agent","","Agent installation directory")
 	fs.Var(&jars,"jar","application JAR/WAR (repeatable)")
-	fs.Var(&poms,"pom","raw/effective Maven POM (repeatable)")
+	fs.Var(&poms,"pom","Maven project POM (defaults to current directory pom.xml; repeatable)")
+	fs.Var(&profiles,"profile","Maven profile to activate (repeatable)")
+	fs.BoolVar(&noMaven,"no-maven",false,"do not execute Maven or auto-discover POM")
 	fs.Var(&trees,"tree","Maven dependency:tree text (repeatable)")
 	fs.Var(&sources,"source","Java source directory (repeatable)")
 	fs.Var(&keep,"keep","explicit JAR filename glob, including optional/bootstrap (repeatable)")
 	fs.StringVar(&output,"output","","new direct child directory of Agent (opt-in)")
 	fs.BoolVar(&dry,"dry-run",false,"report only, even with --output")
 	if err:=fs.Parse(args);err!=nil {if err==flag.ErrHelp{return nil};return err}
-	if agent=="" || len(jars)+len(poms)+len(trees)+len(sources)==0 || fs.NArg()!=0 {return fmt.Errorf("agent and at least one input are required")}
+	if agent=="" || fs.NArg()!=0 {return fmt.Errorf("agent is required; unexpected positional arguments are not allowed")}
+	if len(profiles)>0 && (noMaven||len(trees)>0) {return fmt.Errorf("--profile requires automatic Maven resolution")}
 	agent,err:=filepath.Abs(agent);if err!=nil{return err}
 	agent,err=filepath.EvalSymlinks(agent);if err!=nil{return err}
 	if info,err:=os.Stat(filepath.Join(agent,"skywalking-agent.jar"));err!=nil||!info.Mode().IsRegular(){return fmt.Errorf("missing skywalking-agent.jar in %s",agent)}
-	e:=selectorEvidence{hits:map[string]map[string]bool{}}
-	for _,p:=range jars {if err:=e.archive(p);err!=nil{return err}}
-	for _,p:=range poms {if err:=e.pom(p);err!=nil{return err}}
-	for _,p:=range trees {if err:=e.tree(p);err!=nil{return err}}
-	for _,p:=range sources {if err:=e.source(p);err!=nil{return err}}
+	e,err:=collectSelectorEvidence(jars,poms,trees,sources,profiles,noMaven,out,errOut);if err!=nil{return err}
 	plugins,err:=selectPlugins(agent,e,keep);if err!=nil{return err}
 	fmt.Fprintln(out,"Plugin selection (family-level recommendations; review before deployment):")
 	counts:=map[string]int{}
