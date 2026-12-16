@@ -6,12 +6,13 @@
 
 | 输入 | 用途 |
 | --- | --- |
+| --lib-dir DIR | 扫描外置运行依赖目录下的所有直接 JAR（可重复），适用于普通 JAR + lib 部署 |
 | --jar APP.jar | 扫描 JAR/WAR 类路径和 BOOT-INF/lib、WEB-INF/lib 内的依赖 JAR 类名，适合最终交付包 |
 | --pom pom.xml | 读取直接 dependencies；支持原始 POM 或 effective POM，忽略 test/import，不把 dependencyManagement 当作实际依赖 |
 | --tree dependencies.txt | Maven dependency:tree 文本中的直接与传递依赖，忽略 test |
 | --source DIR | 补充 Java import 证据，不解析业务调用、反射或动态加载 |
 
-默认优先级：显式 --tree（直接读取已导出的依赖树，不运行 Maven）→ 自动调用 Maven（显式 --pom 或当前目录 pom.xml，优先项目/父目录 mvnw，其次 PATH 中 mvn）→ JAR/WAR → 静态 POM/源码补充。Maven 成功后直接使用解析结果，不扫描其他输入；多 POM 的依赖树取并集。Maven 不存在或执行失败时明确告警，丢弃本次不完整的 Maven 输出，再使用显式 --jar 或 POM 同级 target 中唯一的候选 JAR/WAR；存在多个候选时提示显式指定。静态 POM/源码可补充回退证据。--no-maven 禁止执行 Maven 和自动发现当前目录 POM；显式 --pom 仍可静态读取。自动 Maven 使用 dependency:tree，不运行 package/test，输出到临时文件，包含所有 scope 后过滤 test，以保守保留 provided/system；可用 --profile prod（可重复）指定构建 profile。Maven 会按原生 settings、BOM、父 POM、依赖冲突和仓库配置解析，可能访问仓库；仅对可信项目使用自动模式。Windows 批处理路径若含 shell 特殊字符则回退，可手工导出 --tree。手动导出示例：
+默认优先级：显式 --tree（直接读取已导出的依赖树，不运行 Maven）→ 自动调用 Maven（显式 --pom 或当前目录 pom.xml，优先项目/父目录 mvnw，其次 PATH 中 mvn）→ JAR/WAR 或外置 --lib-dir → 静态 POM/源码补充。Maven 成功后直接使用解析结果，不扫描其他输入；多 POM 的依赖树取并集。Maven 不存在或执行失败时明确告警，丢弃本次不完整的 Maven 输出，再使用显式 --jar 或 POM 同级 target 中唯一的候选 JAR/WAR；存在多个候选时提示显式指定。静态 POM/源码可补充回退证据。--no-maven 禁止执行 Maven 和自动发现当前目录 POM；显式 --pom 仍可静态读取。自动 Maven 使用固定版本 maven-dependency-plugin 3.8.1 的 dependency:tree，不运行 package/test，输出到临时文件，包含所有 scope 后过滤 test，以保守保留 provided/system；可用 --profile prod（可重复）指定构建 profile。Maven 会按原生 settings、BOM、父 POM、依赖冲突和仓库配置解析，可能访问仓库；仅对可信项目使用自动模式。Windows 批处理路径若含 shell 特殊字符则回退，可手工导出 --tree。手动导出示例：
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
@@ -66,7 +67,7 @@ enhance-generator plugins --agent /opt/skywalking-agent \
 | Spring MVC 3 / 4 / 5 / 6 | springmvc-annotation-3.x / 4.x / 5.x / 6.x-plugin |
 | Tomcat 7–9 / 10 | tomcat-7.x-8.x / tomcat-10x-plugin |
 
-规则依据 [官方 9.6.0 支持列表](https://github.com/apache/skywalking-java/blob/v9.6.0/docs/en/setup/service-agent/java-agent/Supported-list.md)、各模块 POM 和 [官方插件测试版本清单](https://github.com/apache/skywalking-java/tree/v9.6.0/test/plugin/scenarios)。这是版本族选择规则，不代表每个 patch 版本均已测试。仅 Maven 解析成功或显式导入依赖树时启用版本级裁剪；JAR/POM/源码回退只做组件级推荐。未验证的版本族不推断；显式 --keep 优先。Spring MVC 6 等可选插件仍须显式启用。
+规则依据 [官方 9.6.0 支持列表](https://github.com/apache/skywalking-java/blob/v9.6.0/docs/en/setup/service-agent/java-agent/Supported-list.md)、各模块 POM 和 [官方插件测试版本清单](https://github.com/apache/skywalking-java/tree/v9.6.0/test/plugin/scenarios)。这是版本族选择规则，不代表每个 patch 版本均已测试。仅 Maven 解析成功或显式导入依赖树时启用版本级裁剪；JAR/lib/POM/源码回退只做组件级推荐。未验证的版本族不推断；显式 --keep 优先。Spring MVC 6 等可选插件仍须显式启用。
 
 ## 生成与启动
 
@@ -109,3 +110,17 @@ ENTRYPOINT ["java","-javaagent:/opt/skywalking-agent/skywalking-agent.jar","-jar
 ```
 
 镜像模式不会生成完整 Agent，也不自动构建/发布业务镜像。上述方式保留原 plugins 与 activations，启动时只加载 plugins-lite，可通过恢复挂载目录回滚。它优化加载范围，不以缩小镜像体积为目标。若目标目录已存在，请由 Jenkins 清理自己的旧构建产物或使用新目录；工具不覆盖已有文件。
+
+
+## 外置依赖目录与 CI
+
+```bash
+enhance-generator plugins --agent-image "$AGENT_IMAGE" --no-maven \\
+  --jar app.jar --lib-dir lib --output target/plugins-lite
+```
+
+`--lib-dir` 可以重复使用；每个目录应包含实际部署的依赖 JAR，不要传整个 ~/.m2/repository。目录为空或 JAR 损坏时报错。Maven 成功时仍优先使用解析结果；若要直接扫描部署目录，指定 --no-maven（不指定 --tree）。报告统计默认 plugins 目录与计划加载的插件数、JAR 字节总量和净减少比例，不含 activations；REVIEW 项按保留计算，显式启用的额外插件计入计划总量。这是加载候选统计，不代表启动耗时或整个镜像体积。
+
+日常 CI 对两个 Boot Demo 验证真实 Maven 自动解析、Fat JAR 回退；现有双架构 Agent 镜像测试保留。full-matrix、手动工作流和正式标签新增 Solo v4.4.0（固定 commit f382dd973e78e324b60bfb903bd3a5dfae1e6d54）验证，使用 JDK 11、ci Profile，不构建或启动 Solo。先自动解析 Maven，再通过同版本 Maven Dependency Plugin copy-dependencies 获得实际运行库，离线扫描 lib，比较组件覆盖和所选插件差异，输出报告为 CI Artifact。外部项目的源码和依赖不随项目发布。
+
+CI Maven 缓存路径为 ~/.m2/repository，按 Boot/Spring/Java 测试目标及 POM hash 区分 key，并回退同目标旧缓存或原 setup-java 缓存，Solo 使用独立缓存。仅遇到明确 HTTP 429 才最多重试两次（间隔 30/60 秒），清理负缓存 .lastUpdated 而不删除已下载依赖；普通编译或测试失败直接退出。不强制 offline、不改变依赖版本、不默认切换第三方 Maven 镜像。缓存和重试无法保证彻底消除首次下载限流；Jenkins 可复用持久化 Maven 本地仓库或企业 Nexus/Artifactory 代理。
