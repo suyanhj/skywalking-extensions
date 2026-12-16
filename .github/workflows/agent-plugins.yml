@@ -301,6 +301,29 @@ jobs:
           while IFS= read -r line; do
             case "$line" in plugin.*) grep -Fxq "$line" "$RUNNER_TEMP/actual-config";; esac
           done < ../agent.config
+      - uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: selector-bin
+      - name: Verify plugin selector against the built Agent image
+        env:
+          ARCH: ${{ matrix.arch }}
+          AGENT_VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          selector="selector-bin/enhance-generator-linux-$ARCH"
+          chmod +x "$selector"
+          printf '%s\n' 'example:app:jar:1.0' '+- com.mysql:mysql-connector-j:jar:8.0.33:runtime' '\- com.squareup.okhttp3:okhttp:jar:4.7.2:compile' > "$RUNNER_TEMP/selector-tree.txt"
+          out="$RUNNER_TEMP/plugins-lite"
+          "$selector" plugins --agent-image skywalking-agent-extension:ci --tree "$RUNNER_TEMP/selector-tree.txt" --output "$out"
+          (cd "$out" && sha256sum -c "$RUNNER_TEMP/expected-jars")
+          if [[ "$AGENT_VERSION" == 9.6.0 ]]; then
+            test -f "$out/apm-mysql-8.x-plugin-9.6.0.jar"
+            test -f "$out/apm-mysql-commons-9.6.0.jar"
+            test -f "$out/apm-okhttp-4.x-plugin-9.6.0.jar"
+            test ! -e "$out/apm-mysql-5.x-plugin-9.6.0.jar"
+            test ! -e "$out/apm-mysql-6.x-plugin-9.6.0.jar"
+            test ! -e "$out/apm-okhttp-3.x-plugin-9.6.0.jar"
+          fi
       - uses: docker/login-action@v3
         if: github.event_name == 'push' || github.event_name == 'create'
         with:
