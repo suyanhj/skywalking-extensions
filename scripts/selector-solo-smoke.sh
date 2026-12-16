@@ -5,9 +5,8 @@ cd "$(dirname "$0")/.."
 root="$PWD"
 selector="$root/selector-bin/enhance-generator-linux-amd64"
 version="$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)"
+version="${SW_AGENT_VERSION:-$version}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-
-
 image="apache/skywalking-java-agent:$version-alpine"
 solo="$root/third-party/solo"
 [[ "$(git -C "$solo" rev-parse HEAD)" == f382dd973e78e324b60bfb903bd3a5dfae1e6d54 ]]
