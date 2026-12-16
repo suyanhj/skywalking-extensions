@@ -37,7 +37,7 @@ func selectorMavenTree(pom string, profiles []string, out io.Writer) (selectorEv
 	tmp,err:=os.MkdirTemp("","sw-selector-maven-");if err!=nil{return e,err}
 	defer os.RemoveAll(tmp)
 	tree:=filepath.Join(tmp,"dependencies.txt")
-	args:=[]string{"-B","-f",pom,"dependency:tree","-DoutputType=text","-Dtokens=standard","-Dverbose=false","-DappendOutput=true","-DoutputFile="+tree}
+	args:=[]string{"-B","-f",pom,"org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree","-DoutputType=text","-Dtokens=standard","-Dverbose=false","-DappendOutput=true","-DoutputFile="+tree}
 	if len(profiles)>0 {args=append(args,"-P"+strings.Join(profiles,","))}
 	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Minute);defer cancel()
 	var cmd *exec.Cmd
@@ -99,7 +99,7 @@ func selectorLocalArchive(pom string) (string,error) {
 // Exported dependency trees are authoritative offline inputs. Otherwise resolve
 // with Maven first. On failure, discard partial Maven output and fall back to
 // packaged runtime classes. Raw POM/imports are weaker evidence only.
-func collectSelectorEvidence(jars,poms,trees,sources,profiles []string,noMaven bool,out,errOut io.Writer) (selectorEvidence,error) {
+func collectSelectorEvidence(jars,poms,trees,sources,profiles,libs []string,noMaven bool,out,errOut io.Writer) (selectorEvidence,error) {
 	e:=selectorEvidence{hits:map[string]map[string]bool{}}
 	if len(trees)>0 {
 		for _,p:=range trees {if err:=e.tree(p);err!=nil{return e,err}}
@@ -117,7 +117,7 @@ func collectSelectorEvidence(jars,poms,trees,sources,profiles []string,noMaven b
 		}
 		if ok {fmt.Fprintln(out,"Dependency source: Maven dependency:tree");return resolved,nil}
 	}
-	if len(jars)==0 {
+	if len(jars)==0&&len(libs)==0 {
 		for _,p:=range poms {
 			jar,err:=selectorLocalArchive(p)
 			if err!=nil {fmt.Fprintf(errOut,"[WARN] %v\n",err);continue}
@@ -125,11 +125,12 @@ func collectSelectorEvidence(jars,poms,trees,sources,profiles []string,noMaven b
 		}
 	}
 	for _,p:=range jars {if err:=e.archive(p);err!=nil{return e,err}}
+	for _,p:=range libs {if err:=e.libDir(p);err!=nil{return e,err}}
 	// For archive fallback, declared dependencies and explicit source evidence
 	// may preserve extra plugins (e.g. provided container dependencies).
 	for _,p:=range poms {if err:=e.pom(p);err!=nil{return e,err}}
 	for _,p:=range sources {if err:=e.source(p);err!=nil{return e,err}}
-	if len(jars)+len(poms)+len(sources)==0 {return e,fmt.Errorf("no pom.xml or dependency input; specify --pom, --jar, --tree or --source")}
-	if len(jars)>0 {fmt.Fprintln(out,"Dependency source: JAR/WAR fallback (POM/source supplement)")} else {fmt.Fprintln(out,"Dependency source: POM/source fallback (incomplete)")}
+	if len(jars)+len(poms)+len(sources)+len(libs)==0 {return e,fmt.Errorf("no pom.xml or dependency input; specify --pom, --jar, --lib-dir, --tree or --source")}
+	if len(libs)>0 {fmt.Fprintln(out,"Dependency source: runtime lib directory fallback (JAR/POM/source supplement)")} else if len(jars)>0 {fmt.Fprintln(out,"Dependency source: JAR/WAR fallback (POM/source supplement)")} else {fmt.Fprintln(out,"Dependency source: POM/source fallback (incomplete)")}
 	return e,nil
 }
