@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const selectorUsage = "Usage: enhance-generator plugins (--agent DIR | --agent-image IMAGE) [--agent-path PATH] [--pom pom.xml | --tree dependencies.txt | --jar APP.jar | --source DIR]... [--profile NAME]... [--no-maven] [--keep GLOB]... [--output DIR] [--dry-run]"
+const selectorUsage = "Usage: enhance-generator plugins (--agent DIR | --agent-image IMAGE) [--agent-path PATH] [--pom pom.xml | --tree dependencies.txt | --jar APP.jar | --source DIR]... [--lib-dir DIR]... [--profile NAME]... [--no-maven] [--keep GLOB]... [--output DIR] [--dry-run]"
 
 type selectorArgs []string
 
@@ -156,6 +156,24 @@ func (e *selectorEvidence) archive(path string) error {
 	}
 	return nil
 }
+// A supplied lib directory represents the deployment classpath, not an arbitrary
+// Maven cache. Scan direct JAR entries without unpacking them to disk.
+func (e *selectorEvidence) libDir(dir string) error {
+	entries,err:=os.ReadDir(dir);if err!=nil{return err}
+	count:=0
+	for _,f:=range entries{
+		if f.IsDir()||!strings.HasSuffix(strings.ToLower(f.Name()),".jar"){continue}
+		p:=filepath.Join(dir,f.Name())
+		info,err:=os.Stat(p);if err!=nil{return err}
+		if !info.Mode().IsRegular(){return fmt.Errorf("not a regular dependency JAR: %s",p)}
+		if err:=e.archive(p);err!=nil{return fmt.Errorf("%s: %w",p,err)}
+		count++
+	}
+	if count==0{return fmt.Errorf("no dependency JARs in %s",dir)}
+	e.complete=true
+	return nil
+}
+
 var selectorImport = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z0-9_.$]+)(?:\.\*)?\s*;`)
 func (e *selectorEvidence) source(path string) error {
 	return filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
@@ -242,13 +260,14 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	fs:=flag.NewFlagSet("plugins",flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	fs.Usage=func(){fmt.Fprintln(out,selectorUsage);fs.PrintDefaults()}
-	var jars,poms,trees,sources,keep,profiles selectorArgs
+	var jars,poms,trees,sources,keep,profiles,libs selectorArgs
 	var agent,output,agentImage,agentPath string
 	var dry,noMaven bool
 	fs.StringVar(&agent,"agent","","Agent installation directory")
 	fs.StringVar(&agentImage,"agent-image","","Docker image containing Agent")
 	fs.StringVar(&agentPath,"agent-path","/skywalking/agent","Agent directory inside Docker image")
 	fs.Var(&jars,"jar","application JAR/WAR (repeatable)")
+	fs.Var(&libs,"lib-dir","directory of external runtime dependency JARs (repeatable; fallback)")
 	fs.Var(&poms,"pom","Maven project POM (defaults to current directory pom.xml; repeatable)")
 	fs.Var(&profiles,"profile","Maven profile to activate (repeatable)")
 	fs.BoolVar(&noMaven,"no-maven",false,"do not execute Maven or auto-discover POM")
@@ -269,14 +288,25 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	agent,err:=filepath.Abs(agent);if err!=nil{return err}
 	agent,err=filepath.EvalSymlinks(agent);if err!=nil{return err}
 	if info,err:=os.Stat(filepath.Join(agent,"skywalking-agent.jar"));err!=nil||!info.Mode().IsRegular(){return fmt.Errorf("missing skywalking-agent.jar in %s",agent)}
-	e,err:=collectSelectorEvidence(jars,poms,trees,sources,profiles,noMaven,out,errOut);if err!=nil{return err}
+	e,err:=collectSelectorEvidence(jars,poms,trees,sources,profiles,libs,noMaven,out,errOut);if err!=nil{return err}
 	plugins,err:=selectPlugins(agent,e,keep);if err!=nil{return err}
 	fmt.Fprintln(out,"Plugin selection (resolved-version and family recommendations; review before deployment):")
 	counts:=map[string]int{}
 	for _,p:=range plugins {counts[p.action]++;fmt.Fprintf(out,"%-8s %s/%s  %s\n",p.action,p.dir,p.name,p.reason)}
 	fmt.Fprintf(out,"KEEP=%d OMIT=%d REVIEW=%d OPTIONAL=%d INACTIVE=%d\n",counts["KEEP"],counts["OMIT"],counts["REVIEW"],counts["OPTIONAL"],counts["INACTIVE"])
+	var before,after int64
+	var baseline int
+	for _,p:=range plugins{
+		if p.dir!="plugins"&&p.action!="KEEP"{continue}
+		info,err:=os.Stat(filepath.Join(agent,p.dir,p.name));if err!=nil{return err}
+		if p.dir=="plugins"{baseline++;before+=info.Size()}
+		if p.action=="KEEP"||p.action=="REVIEW"{after+=info.Size()}
+	}
+	fmt.Fprintf(out,"Plugin load candidates (activations excluded): %d -> %d; bytes: %d -> %d",baseline,counts["KEEP"]+counts["REVIEW"],before,after)
+	if before>0{fmt.Fprintf(out,"; byte reduction: %.1f%%",100*(1-float64(after)/float64(before)))}
+	fmt.Fprintln(out)
 	fmt.Fprintln(out,"Activations are not changed. Unknown version variants and shared JARs are retained; optional/bootstrap plugins require explicit --keep.")
-	if !e.complete {fmt.Fprintln(errOut,"[WARN] POM/source/thin JAR may miss transitive dependencies; provide a packaged Fat JAR/WAR or runtime dependency tree before generating.")}
+	if !e.complete {fmt.Fprintln(errOut,"[WARN] POM/source/thin JAR may miss transitive dependencies; provide a packaged Fat JAR/WAR, runtime lib directory or dependency tree before generating.")}
 	if output==""||dry {fmt.Fprintln(out,"Report only: no files written.");return nil}
 	if !e.complete || len(e.hits)==0 {return fmt.Errorf("refusing output without runtime dependency evidence; review the report")}
 	output,err=filepath.Abs(output);if err!=nil{return err}
