@@ -65,6 +65,11 @@ func selectorMavenTree(pom string, profiles []string, out io.Writer) (selectorEv
 
 func selectorMergeEvidence(dst *selectorEvidence,src selectorEvidence) {
 	for rule,hits:=range src.hits {for reason:=range hits {dst.add(rule,reason)}}
+	if dst.versions==nil{dst.versions=map[string]map[string]bool{}}
+	for family,versions:=range src.versions{
+		if dst.versions[family]==nil{dst.versions[family]=map[string]bool{}}
+		for version:=range versions{dst.versions[family][version]=true}
+	}
 	dst.complete=dst.complete||src.complete
 }
 
