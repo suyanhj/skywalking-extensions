@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const selectorUsage = "Usage: enhance-generator plugins --agent DIR [--pom pom.xml | --tree dependencies.txt | --jar APP.jar | --source DIR]... [--profile NAME]... [--no-maven] [--keep GLOB]... [--output DIR] [--dry-run]"
+const selectorUsage = "Usage: enhance-generator plugins (--agent DIR | --agent-image IMAGE) [--agent-path PATH] [--pom pom.xml | --tree dependencies.txt | --jar APP.jar | --source DIR]... [--profile NAME]... [--no-maven] [--keep GLOB]... [--output DIR] [--dry-run]"
 
 type selectorArgs []string
 
@@ -243,9 +243,11 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	fs.SetOutput(errOut)
 	fs.Usage=func(){fmt.Fprintln(out,selectorUsage);fs.PrintDefaults()}
 	var jars,poms,trees,sources,keep,profiles selectorArgs
-	var agent,output string
+	var agent,output,agentImage,agentPath string
 	var dry,noMaven bool
 	fs.StringVar(&agent,"agent","","Agent installation directory")
+	fs.StringVar(&agentImage,"agent-image","","Docker image containing Agent")
+	fs.StringVar(&agentPath,"agent-path","/skywalking/agent","Agent directory inside Docker image")
 	fs.Var(&jars,"jar","application JAR/WAR (repeatable)")
 	fs.Var(&poms,"pom","Maven project POM (defaults to current directory pom.xml; repeatable)")
 	fs.Var(&profiles,"profile","Maven profile to activate (repeatable)")
@@ -253,11 +255,17 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	fs.Var(&trees,"tree","Maven dependency:tree text (repeatable)")
 	fs.Var(&sources,"source","Java source directory (repeatable)")
 	fs.Var(&keep,"keep","explicit JAR filename glob, including optional/bootstrap (repeatable)")
-	fs.StringVar(&output,"output","","new direct child directory of Agent (opt-in)")
+	fs.StringVar(&output,"output","","new plugin directory (local Agent: direct child; image: workspace path)")
 	fs.BoolVar(&dry,"dry-run",false,"report only, even with --output")
 	if err:=fs.Parse(args);err!=nil {if err==flag.ErrHelp{return nil};return err}
-	if agent=="" || fs.NArg()!=0 {return fmt.Errorf("agent is required; unexpected positional arguments are not allowed")}
+	if (agent=="")== (agentImage=="") || fs.NArg()!=0 {return fmt.Errorf("exactly one of --agent or --agent-image is required; unexpected positional arguments are not allowed")}
+	if agentImage=="" && agentPath!="/skywalking/agent" {return fmt.Errorf("--agent-path requires --agent-image")}
 	if len(profiles)>0 && (noMaven||len(trees)>0) {return fmt.Errorf("--profile requires automatic Maven resolution")}
+	if agentImage!="" {
+		var cleanup func()
+		var err error
+		agent,cleanup,err=selectorDockerAgent(agentImage,agentPath,errOut);if err!=nil{return err};defer cleanup()
+	}
 	agent,err:=filepath.Abs(agent);if err!=nil{return err}
 	agent,err=filepath.EvalSymlinks(agent);if err!=nil{return err}
 	if info,err:=os.Stat(filepath.Join(agent,"skywalking-agent.jar"));err!=nil||!info.Mode().IsRegular(){return fmt.Errorf("missing skywalking-agent.jar in %s",agent)}
@@ -273,7 +281,8 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	if !e.complete || len(e.hits)==0 {return fmt.Errorf("refusing output without runtime dependency evidence; review the report")}
 	output,err=filepath.Abs(output);if err!=nil{return err}
 	parent,err:=filepath.EvalSymlinks(filepath.Dir(output));if err!=nil{return err}
-	if parent!=agent {return fmt.Errorf("--output must be a new direct child directory of --agent")}
+	if agentImage=="" && parent!=agent {return fmt.Errorf("--output must be a new direct child directory of --agent")}
+	if agentImage!="" && (parent==agent||strings.HasPrefix(parent,agent+string(filepath.Separator))) {return fmt.Errorf("image output must be outside the temporary Agent directory")}
 	output=filepath.Join(parent,filepath.Base(output))
 	name:=filepath.Base(output)
 	if strings.ContainsAny(name,",\r\n") {return fmt.Errorf("invalid mount directory name")}
@@ -281,5 +290,6 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	if counts["KEEP"]==0{return fmt.Errorf("no selected JARs")}
 	if err:=writeSelectedPlugins(agent,output,plugins);err!=nil{return err}
 	fmt.Fprintf(out,"Generated: %s\nSW_MOUNT_FOLDERS=%s,activations\n",output,name)
+	if agentImage!="" {fmt.Fprintf(out,"Copy this directory to %s/%s in the deployment image, retaining the same source Agent image and activations.\n",agentPath,name)}
 	return nil
 }
