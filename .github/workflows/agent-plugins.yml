@@ -195,6 +195,11 @@ jobs:
           else
             bash scripts/smoke-test.sh
           fi
+      - name: Verify Demo Maven and packaged JAR selection
+        env:
+          AGENT_VERSION: ${{ steps.agent.outputs.version }}
+          DEMO_BOOT: ${{ matrix.boot }}
+        run: bash scripts/ci-maven-retry.sh bash scripts/selector-demo-smoke.sh
       - name: Upload canonical plugin artifacts
         if: matrix.boot == '2.3'
         uses: actions/upload-artifact@v4
@@ -288,6 +293,8 @@ jobs:
           name: enhance-generator
           path: selector-bin
       - name: Compare real Maven and runtime lib analysis
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
         run: |
           (cd selector-bin && sha256sum -c SHA256SUMS)
           chmod +x selector-bin/enhance-generator-linux-amd64
