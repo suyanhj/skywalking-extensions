@@ -27,9 +27,11 @@ V1 只读监控 Spring ThreadPoolTaskExecutor，在 createQueue 时记录标准�
 
 独立纯 Go 离线 CLI：使用 Class 文件元数据及 ZIP 读取器扫描业务字节码，不执行 JVM 指令；仅根据 YAML 生成官方 Spring Annotation/Customize Enhance 规则，不读取 Agent 配置或其他插件状态，不新增运行时增强。按类独占分配官方插件，避免同一类被两者重复覆盖。方法级排除、标签等使用精确规则。数据采集默认关闭。
 
-部署环境固定，生成器仅简化上述两个官方插件的原生配置，不承担全局插件冲突分析、配置漂移检测或运行时管理，不扩展官方插件的运行时能力。手写官方原生配置无需使用生成器。
+部署环境固定，默认增强生成命令仅简化上述两个官方插件的原生配置，不承担全局插件冲突分析、配置漂移检测或运行时管理，不扩展官方插件的运行时能力。手写官方原生配置无需使用生成器。
 
 验收：规则单测、真实 Agent Demo HTTP 验证；OAP 完整链路与生产开销仍需验证。详见[生成器指南](enhance-generator.md)。
+
+独立 plugins 子命令按业务 JAR/WAR、POM、Maven 依赖树及 Java import 提供保守插件选择，保留未识别和公共插件，不修改官方 Agent 或原目录；使用新挂载目录，默认不启用可选/Bootstrap 插件。详见[插件选择器](plugin-selector.md)。
 
 ## 4. Span Grouping
 
