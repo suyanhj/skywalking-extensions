@@ -182,6 +182,7 @@ func selectorFamily(name string) string {
 func selectPlugins(agent string, e selectorEvidence, keep []string) ([]selectorPlugin,error) {
 	var result []selectorPlugin
 	matched := make([]bool,len(keep))
+	active := map[string]bool{}
 	for _, dir := range []string{"plugins","optional-plugins","bootstrap-plugins"} {
 		entries,err := os.ReadDir(filepath.Join(agent,dir))
 		if os.IsNotExist(err) && dir!="plugins" { continue }
@@ -189,6 +190,7 @@ func selectPlugins(agent string, e selectorEvidence, keep []string) ([]selectorP
 		for _, f := range entries {
 			if f.IsDir() || !strings.HasSuffix(f.Name(),".jar") { continue }
 			p := selectorPlugin{name:f.Name(),dir:dir,family:selectorFamily(f.Name())}
+			if dir=="plugins" { active[p.name]=true }
 			hits := e.hits[p.family]
 			if dir == "plugins" {
 				switch {
@@ -205,6 +207,7 @@ func selectPlugins(agent string, e selectorEvidence, keep []string) ([]selectorP
 				ok,err := filepath.Match(glob,p.name); if err!=nil {return nil,err}
 				if ok { matched[i]=true; p.action,p.reason="KEEP","explicit --keep "+glob }
 			}
+			if dir!="plugins" && active[p.name] { p.action,p.reason="INACTIVE","same filename already in active plugins directory; prefer active copy" }
 			result=append(result,p)
 		}
 	}
