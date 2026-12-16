@@ -67,6 +67,7 @@ var componentRules = []componentRule{
 
 type selectorEvidence struct {
 	hits map[string]map[string]bool
+	versions map[string]map[string]bool
 	complete bool
 }
 
@@ -124,7 +125,10 @@ func (e *selectorEvidence) tree(path string) error {
 		scope := parts[len(parts)-1]
 		switch scope { case "compile", "runtime", "provided", "system", "test": default: continue }
 		count++
-		if scope != "test" { e.artifact(parts[1], "tree: "+m[1]) }
+		if scope != "test" {
+			e.artifact(parts[1], "tree: "+m[1])
+			e.resolvedVersion(parts[0],parts[1],parts[len(parts)-2])
+		}
 	}
 	if err := s.Err(); err != nil { return err }
 	if count == 0 { return fmt.Errorf("%s: no Maven dependency tree entries found", path) }
@@ -212,6 +216,7 @@ func selectPlugins(agent string, e selectorEvidence, keep []string) ([]selectorP
 		}
 	}
 	for i,ok := range matched { if !ok { return nil,fmt.Errorf("--keep pattern matched no JAR: %s",keep[i]) } }
+	selectPluginVersions(result,e)
 	return result,nil
 }
 func writeSelectedPlugins(agent, output string, plugins []selectorPlugin) error {
@@ -258,11 +263,11 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	if info,err:=os.Stat(filepath.Join(agent,"skywalking-agent.jar"));err!=nil||!info.Mode().IsRegular(){return fmt.Errorf("missing skywalking-agent.jar in %s",agent)}
 	e,err:=collectSelectorEvidence(jars,poms,trees,sources,profiles,noMaven,out,errOut);if err!=nil{return err}
 	plugins,err:=selectPlugins(agent,e,keep);if err!=nil{return err}
-	fmt.Fprintln(out,"Plugin selection (family-level recommendations; review before deployment):")
+	fmt.Fprintln(out,"Plugin selection (resolved-version and family recommendations; review before deployment):")
 	counts:=map[string]int{}
 	for _,p:=range plugins {counts[p.action]++;fmt.Fprintf(out,"%-8s %s/%s  %s\n",p.action,p.dir,p.name,p.reason)}
 	fmt.Fprintf(out,"KEEP=%d OMIT=%d REVIEW=%d OPTIONAL=%d INACTIVE=%d\n",counts["KEEP"],counts["OMIT"],counts["REVIEW"],counts["OPTIONAL"],counts["INACTIVE"])
-	fmt.Fprintln(out,"Activations are not changed. Version variants and shared JARs are retained; optional/bootstrap plugins require explicit --keep.")
+	fmt.Fprintln(out,"Activations are not changed. Unknown version variants and shared JARs are retained; optional/bootstrap plugins require explicit --keep.")
 	if !e.complete {fmt.Fprintln(errOut,"[WARN] POM/source/thin JAR may miss transitive dependencies; provide a packaged Fat JAR/WAR or runtime dependency tree before generating.")}
 	if output==""||dry {fmt.Fprintln(out,"Report only: no files written.");return nil}
 	if !e.complete || len(e.hits)==0 {return fmt.Errorf("refusing output without runtime dependency evidence; review the report")}
