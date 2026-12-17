@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 )
-const usage="Usage: enhance-generator --jar APP.jar [--jar OTHER.jar | --classes DIR] --config RULES.yml [--output DIR] [--dry-run]"
+const usage="Usage: enhance-generator --jar APP.jar [--jar OTHER.jar | --classes DIR] --config RULES.yml [--output DIR] [--dry-run]\n       "+selectorUsage
 func run(args []string,out,errOut io.Writer)error{
+	if len(args)>0 && args[0]=="plugins" { return runPluginSelector(args[1:],out,errOut) }
 	var inputs []string
 	var configPath,output string
 	dry:=false
