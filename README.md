@@ -136,4 +136,4 @@ Java 8 兼容插件、Boot 2.3/2.7/3.5、代表性 Spring 5.x～7.1、初始 Age
 
 ## Agent 插件选择器
 
-复用同一 Go 二进制的独立 `plugins` 子命令，可根据业务 JAR/WAR、POM、Maven 依赖树或源码 import 分析插件，生成独立的精简挂载目录。默认仅报告，保守保留未知和公共插件，不修改原有 Agent。详见[插件选择器](docs/plugin-selector.md)。
+复用同一 Go 二进制的独立 `plugins` 子命令，可根据业务 JAR/WAR、POM、Maven 依赖树、Gradle runtimeClasspath 或源码 import 分析插件，生成独立的精简挂载目录。默认仅报告，保守保留未知和公共插件，不修改原有 Agent。详见[插件选择器](docs/plugin-selector.md)。

@@ -40,17 +40,8 @@ func selectorMavenTree(pom string, profiles []string, out io.Writer) (selectorEv
 	args:=[]string{"-B","-f",pom,"org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree","-DoutputType=text","-Dtokens=standard","-Dverbose=false","-DappendOutput=true","-DoutputFile="+tree}
 	if len(profiles)>0 {args=append(args,"-P"+strings.Join(profiles,","))}
 	ctx,cancel:=context.WithTimeout(context.Background(),5*time.Minute);defer cancel()
-	var cmd *exec.Cmd
-	if runtime.GOOS=="windows" && (strings.HasSuffix(strings.ToLower(maven),".cmd")||strings.HasSuffix(strings.ToLower(maven),".bat")) {
-		// cmd's expansion differs from normal argv. Reject shell metacharacters
-		// rather than interpret arbitrary filenames/profile strings as commands.
-		for _,arg:=range append([]string{maven},args...) {
-			if strings.ContainsAny(arg,"&|<>^()%!\"\r\n") {return e,fmt.Errorf("Maven batch path/argument requires manual --tree export")}
-		}
-		cmd=exec.CommandContext(ctx,"cmd.exe",append([]string{"/d","/v:off","/c","call",maven},args...)...)
-	} else {
-		cmd=exec.CommandContext(ctx,maven,args...)
-	}
+	cmd,err:=selectorBuildCommand(ctx,maven,args)
+	if err!=nil{return e,err}
 	cmd.Dir=project
 	cmd.Stdout=out
 	cmd.Stderr=out
@@ -61,6 +52,18 @@ func selectorMavenTree(pom string, profiles []string, out io.Writer) (selectorEv
 	}
 	if err=e.tree(tree);err!=nil{return e,fmt.Errorf("Maven tree unavailable: %w",err)}
 	return e,nil
+}
+
+// Windows wrappers are batch scripts. Reject shell metacharacters in paths
+// rather than allowing cmd.exe to reinterpret caller-provided arguments.
+func selectorBuildCommand(ctx context.Context, command string, args []string) (*exec.Cmd,error) {
+	if runtime.GOOS=="windows" && (strings.HasSuffix(strings.ToLower(command),".cmd")||strings.HasSuffix(strings.ToLower(command),".bat")) {
+		for _,arg:=range append([]string{command},args...) {
+			if strings.ContainsAny(arg,"&|<>^()%!\"\r\n") {return nil,fmt.Errorf("build wrapper path/argument requires offline dependency input")}
+		}
+		return exec.CommandContext(ctx,"cmd.exe",append([]string{"/d","/v:off","/c","call",command},args...)...),nil
+	}
+	return exec.CommandContext(ctx,command,args...),nil
 }
 
 func selectorMergeEvidence(dst *selectorEvidence,src selectorEvidence) {
@@ -81,7 +84,10 @@ func selectorLocalPOM() []string {
 // Only guess a local build artifact when exactly one candidate is present.
 // A multi-module deployment or ambiguous target requires an explicit --jar.
 func selectorLocalArchive(pom string) (string,error) {
-	target:=filepath.Join(filepath.Dir(pom),"target")
+	return selectorUniqueArchive(filepath.Join(filepath.Dir(pom),"target"))
+}
+
+func selectorUniqueArchive(target string) (string,error) {
 	files,err:=os.ReadDir(target);if os.IsNotExist(err){return "",nil};if err!=nil{return "",err}
 	var candidates []string
 	for _,f:=range files {
@@ -91,23 +97,45 @@ func selectorLocalArchive(pom string) (string,error) {
 			strings.HasSuffix(n,"-tests.jar") || strings.HasSuffix(n,"-test.jar") || strings.HasSuffix(n,"-plain.jar") {continue}
 		candidates=append(candidates,filepath.Join(target,n))
 	}
-	if len(candidates)>1{return "",fmt.Errorf("multiple target archives in %s; specify --jar",target)}
+	if len(candidates)>1{return "",fmt.Errorf("multiple candidate archives in %s; specify --jar",target)}
 	if len(candidates)==1{return candidates[0],nil}
 	return "",nil
 }
 
 // Exported dependency trees are authoritative offline inputs. Otherwise resolve
-// with Maven first. On failure, discard partial Maven output and fall back to
+// with the detected build tool first. On failure, discard partial output and fall back to
 // packaged runtime classes. Raw POM/imports are weaker evidence only.
-func collectSelectorEvidence(jars,poms,trees,sources,profiles,libs []string,noMaven bool,out,errOut io.Writer) (selectorEvidence,error) {
+func collectSelectorEvidence(jars,poms,trees,sources,profiles,libs []string,gradle,module string,noResolve bool,out,errOut io.Writer) (selectorEvidence,error) {
 	e:=selectorEvidence{hits:map[string]map[string]bool{}}
 	if len(trees)>0 {
 		for _,p:=range trees {if err:=e.tree(p);err!=nil{return e,err}}
 		fmt.Fprintln(out,"Dependency source: exported Maven tree")
 		return e,nil
 	}
-	if len(poms)==0&&!noMaven {poms=selectorLocalPOM()}
-	if len(poms)>0&&!noMaven {
+	if len(poms)==0 && gradle=="" && !noResolve {
+		poms=selectorLocalPOM()
+		if selectorGradleProject(".") {
+			if len(poms)>0 && len(profiles)==0 && module=="" {return e,fmt.Errorf("both Maven and Gradle projects found; specify --pom or --gradle")}
+			if len(poms)==0 || module!="" {gradle=".";poms=nil}
+		}
+	}
+	if module!="" && gradle=="" {return e,fmt.Errorf("--module requires a Gradle project")}
+	if len(profiles)>0 && len(poms)==0 {return e,fmt.Errorf("--profile requires a Maven project")}
+	if gradle!="" {
+		if module=="" {module=":"}
+		if !noResolve {
+			resolved,err:=selectorGradleTree(gradle,module,errOut)
+			if err==nil {fmt.Fprintln(out,"Dependency source: Gradle runtimeClasspath");return resolved,nil}
+			fmt.Fprintf(errOut,"[WARN] %v; falling back to packaged dependencies.\n",err)
+		}
+		// Non-root deployment modules may have custom projectDir/buildDir.
+		// Require explicit fallback artifacts rather than guessing their location.
+		if module==":" && len(jars)==0 && len(libs)==0 {
+			jar,err:=selectorUniqueArchive(filepath.Join(gradle,"build","libs"))
+			if err!=nil {fmt.Fprintf(errOut,"[WARN] %v\n",err)} else if jar!="" {jars=append(jars,jar)}
+		}
+	}
+	if len(poms)>0&&!noResolve {
 		resolved:=selectorEvidence{hits:map[string]map[string]bool{}}
 		ok:=true
 		for _,p:=range poms {
@@ -130,7 +158,7 @@ func collectSelectorEvidence(jars,poms,trees,sources,profiles,libs []string,noMa
 	// may preserve extra plugins (e.g. provided container dependencies).
 	for _,p:=range poms {if err:=e.pom(p);err!=nil{return e,err}}
 	for _,p:=range sources {if err:=e.source(p);err!=nil{return e,err}}
-	if len(jars)+len(poms)+len(sources)+len(libs)==0 {return e,fmt.Errorf("no pom.xml or dependency input; specify --pom, --jar, --lib-dir, --tree or --source")}
+	if len(jars)+len(poms)+len(sources)+len(libs)==0 {return e,fmt.Errorf("no resolved dependencies or fallback input; specify --pom, --gradle, --jar, --lib-dir, --tree or --source")}
 	if len(libs)>0 {fmt.Fprintln(out,"Dependency source: runtime lib directory fallback (JAR/POM/source supplement)")} else if len(jars)>0 {fmt.Fprintln(out,"Dependency source: JAR/WAR fallback (POM/source supplement)")} else {fmt.Fprintln(out,"Dependency source: POM/source fallback (incomplete)")}
 	return e,nil
 }

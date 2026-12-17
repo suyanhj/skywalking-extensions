@@ -308,9 +308,61 @@ jobs:
             third-party/solo/selector-*.txt
           if-no-files-found: ignore
 
+  selector-gradle:
+    needs: generator
+    if: needs.generator.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.8.0'
+          cache-read-only: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: selector-bin
+      - name: Verify real Gradle resolution using local fixture
+        run: |
+          (cd selector-bin && sha256sum -c SHA256SUMS)
+          chmod +x selector-bin/enhance-generator-linux-amd64
+          bash scripts/selector-gradle-smoke.sh
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        with:
+          repository: halo-dev/halo
+          ref: 5a63f78a726e0ebe127edc32ea88d31e7adbc8d2 # v2.27.4
+          path: third-party/halo
+          persist-credentials: false
+      - name: Cache Halo release JAR
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sw-selector/halo-2.27.4.jar
+          key: selector-halo-2.27.4-ee0f1284c3db27d0
+      - name: Compare Halo Gradle and release JAR analysis
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+        run: bash scripts/ci-dependency-retry.sh bash scripts/selector-halo-smoke.sh
+      - name: Upload Gradle selector reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selector-gradle-reports
+          path: |
+            selector-gradle.txt
+            third-party/halo/selector-*.txt
+          if-no-files-found: ignore
+
   agent-image:
-    needs: [generator, build, framework-compatibility, selector-solo]
-    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && (needs.selector-solo.result == 'success' || needs.selector-solo.result == 'skipped') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
+    needs: [generator, build, framework-compatibility, selector-solo, selector-gradle]
+    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && needs.selector-gradle.result == 'success' && (needs.selector-solo.result == 'success' || needs.selector-solo.result == 'skipped') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -426,9 +478,9 @@ jobs:
           bash scripts/publish-image.sh skywalking-java-agent "$version"
 
   release:
-    needs: [generator, build, framework-compatibility, publish-image]
+    needs: [generator, build, framework-compatibility, publish-image, selector-gradle]
     if: ${{ always() && github.event_name == 'create' && github.event.ref_type == 'tag' &&
-      needs.generator.result == 'success' && (startsWith(github.ref_name, 'generator-v') ||
+      needs.generator.result == 'success' && needs.selector-gradle.result == 'success' && (startsWith(github.ref_name, 'generator-v') ||
       (startsWith(github.ref_name, 'v') && needs.build.result == 'success' &&
       needs.framework-compatibility.result == 'success' && needs.publish-image.result == 'success')) }}
     runs-on: ubuntu-latest

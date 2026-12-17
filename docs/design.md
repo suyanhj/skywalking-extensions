@@ -31,7 +31,7 @@ V1 只读监控 Spring ThreadPoolTaskExecutor，在 createQueue 时记录标准�
 
 验收：规则单测、真实 Agent Demo HTTP 验证；OAP 完整链路与生产开销仍需验证。详见[生成器指南](enhance-generator.md)。
 
-独立 plugins 子命令按业务 JAR/WAR、POM、Maven 依赖树及 Java import 提供保守插件选择，保留未识别和公共插件，不修改官方 Agent 或原目录；使用新挂载目录，默认不启用可选/Bootstrap 插件。详见[插件选择器](plugin-selector.md)。
+独立 plugins 子命令按业务 JAR/WAR、POM、Maven/Gradle 已解析依赖及 Java import 提供保守插件选择，保留未识别和公共插件，不修改官方 Agent 或原目录；使用新挂载目录，默认不启用可选/Bootstrap 插件。详见[插件选择器](plugin-selector.md)。
 
 ## 4. Span Grouping
 

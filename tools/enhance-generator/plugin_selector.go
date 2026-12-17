@@ -15,7 +15,7 @@ import (
 	"strings"
 )
 
-const selectorUsage = "Usage: enhance-generator plugins (--agent DIR | --agent-image IMAGE) [--agent-path PATH] [--pom pom.xml | --tree dependencies.txt | --jar APP.jar | --source DIR]... [--lib-dir DIR]... [--profile NAME]... [--no-maven] [--keep GLOB]... [--output DIR] [--dry-run]"
+const selectorUsage = "Usage: enhance-generator plugins (--agent DIR | --agent-image IMAGE) [--agent-path PATH] [--pom pom.xml | --gradle DIR] [--module :app] [--tree dependencies.txt | --jar APP.jar | --source DIR]... [--lib-dir DIR]... [--profile NAME]... [--no-resolve] [--keep GLOB]... [--output DIR] [--dry-run]"
 
 type selectorArgs []string
 
@@ -178,7 +178,7 @@ var selectorImport = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z
 func (e *selectorEvidence) source(path string) error {
 	return filepath.WalkDir(path, func(p string, d os.DirEntry, err error) error {
 		if err != nil { return err }
-		if d.IsDir() && p != path && (d.Name()=="target" || d.Name()==".git" || d.Name()=="test") { return filepath.SkipDir }
+		if d.IsDir() && p != path && (d.Name()=="target" || d.Name()=="build" || d.Name()==".gradle" || d.Name()==".git" || d.Name()=="test") { return filepath.SkipDir }
 		if !d.Type().IsRegular() || !strings.HasSuffix(p,".java") { return nil }
 		b, err := os.ReadFile(p); if err != nil { return err }
 		for _, m := range selectorImport.FindAllStringSubmatch(string(b),-1) {
@@ -261,8 +261,8 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	fs.SetOutput(errOut)
 	fs.Usage=func(){fmt.Fprintln(out,selectorUsage);fs.PrintDefaults()}
 	var jars,poms,trees,sources,keep,profiles,libs selectorArgs
-	var agent,output,agentImage,agentPath string
-	var dry,noMaven bool
+	var agent,output,agentImage,agentPath,gradle,module string
+	var dry,noResolve bool
 	fs.StringVar(&agent,"agent","","Agent installation directory")
 	fs.StringVar(&agentImage,"agent-image","","Docker image containing Agent")
 	fs.StringVar(&agentPath,"agent-path","/skywalking/agent","Agent directory inside Docker image")
@@ -270,7 +270,10 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	fs.Var(&libs,"lib-dir","directory of external runtime dependency JARs (repeatable; fallback)")
 	fs.Var(&poms,"pom","Maven project POM (defaults to current directory pom.xml; repeatable)")
 	fs.Var(&profiles,"profile","Maven profile to activate (repeatable)")
-	fs.BoolVar(&noMaven,"no-maven",false,"do not execute Maven or auto-discover POM")
+	fs.StringVar(&gradle,"gradle","","Gradle project root (auto-detected from current directory)")
+	fs.StringVar(&module,"module","","Gradle deployment module path (default : for root)")
+	fs.BoolVar(&noResolve,"no-resolve",false,"do not execute or auto-discover Maven/Gradle")
+	fs.BoolVar(&noResolve,"no-maven",false,"legacy alias for --no-resolve")
 	fs.Var(&trees,"tree","Maven dependency:tree text (repeatable)")
 	fs.Var(&sources,"source","Java source directory (repeatable)")
 	fs.Var(&keep,"keep","explicit JAR filename glob, including optional/bootstrap (repeatable)")
@@ -279,7 +282,10 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	if err:=fs.Parse(args);err!=nil {if err==flag.ErrHelp{return nil};return err}
 	if (agent=="")== (agentImage=="") || fs.NArg()!=0 {return fmt.Errorf("exactly one of --agent or --agent-image is required; unexpected positional arguments are not allowed")}
 	if agentImage=="" && agentPath!="/skywalking/agent" {return fmt.Errorf("--agent-path requires --agent-image")}
-	if len(profiles)>0 && (noMaven||len(trees)>0) {return fmt.Errorf("--profile requires automatic Maven resolution")}
+	if len(profiles)>0 && (noResolve||len(trees)>0||gradle!="") {return fmt.Errorf("--profile requires automatic Maven resolution")}
+	if gradle!="" && (len(poms)>0||len(trees)>0) {return fmt.Errorf("--gradle cannot be combined with --pom or --tree")}
+	if module!="" && (!selectorGradleModule(module)||len(poms)>0||len(trees)>0||len(profiles)>0) {return fmt.Errorf("--module requires a Gradle module path such as :app")}
+	if gradle!="" && !selectorGradleProject(gradle) {return fmt.Errorf("no Gradle project in %s",gradle)}
 	if agentImage!="" {
 		var cleanup func()
 		var err error
@@ -288,7 +294,7 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	agent,err:=filepath.Abs(agent);if err!=nil{return err}
 	agent,err=filepath.EvalSymlinks(agent);if err!=nil{return err}
 	if info,err:=os.Stat(filepath.Join(agent,"skywalking-agent.jar"));err!=nil||!info.Mode().IsRegular(){return fmt.Errorf("missing skywalking-agent.jar in %s",agent)}
-	e,err:=collectSelectorEvidence(jars,poms,trees,sources,profiles,libs,noMaven,out,errOut);if err!=nil{return err}
+	e,err:=collectSelectorEvidence(jars,poms,trees,sources,profiles,libs,gradle,module,noResolve,out,errOut);if err!=nil{return err}
 	plugins,err:=selectPlugins(agent,e,keep);if err!=nil{return err}
 	fmt.Fprintln(out,"Plugin selection (resolved-version and family recommendations; review before deployment):")
 	counts:=map[string]int{}
@@ -306,7 +312,7 @@ func runPluginSelector(args []string,out,errOut io.Writer) error {
 	if before>0{fmt.Fprintf(out,"; byte reduction: %.1f%%",100*(1-float64(after)/float64(before)))}
 	fmt.Fprintln(out)
 	fmt.Fprintln(out,"Activations are not changed. Unknown version variants and shared JARs are retained; optional/bootstrap plugins require explicit --keep.")
-	if !e.complete {fmt.Fprintln(errOut,"[WARN] POM/source/thin JAR may miss transitive dependencies; provide a packaged Fat JAR/WAR, runtime lib directory or dependency tree before generating.")}
+	if !e.complete {fmt.Fprintln(errOut,"[WARN] Incomplete dependency evidence (POM/source/thin JAR) may miss transitive dependencies; provide a packaged Fat JAR/WAR, runtime lib directory or dependency tree before generating.")}
 	if output==""||dry {fmt.Fprintln(out,"Report only: no files written.");return nil}
 	if !e.complete || len(e.hits)==0 {return fmt.Errorf("refusing output without runtime dependency evidence; review the report")}
 	output,err=filepath.Abs(output);if err!=nil{return err}

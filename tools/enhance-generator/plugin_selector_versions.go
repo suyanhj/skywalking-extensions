@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-// Only resolved Maven coordinates are used for version pruning. POM property
+// Only resolved Maven/Gradle coordinates are used for version pruning. POM property
 // expressions and class names alone cannot establish a library version.
 func (e *selectorEvidence) resolvedVersion(group, artifact, version string) {
 	var family string
