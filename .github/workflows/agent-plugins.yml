@@ -142,7 +142,14 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
+      - name: Cache Maven dependencies for Boot target
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-v2-${{ runner.os }}-boot-${{ matrix.boot }}-java-${{ matrix.java }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-v2-${{ runner.os }}-boot-${{ matrix.boot }}-java-${{ matrix.java }}-
+            setup-java-${{ runner.os }}-x64-maven-
       - name: Resolve Agent version
         id: agent
         env:
@@ -175,7 +182,7 @@ jobs:
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
           DEMO_BOOT: ${{ matrix.boot }}
-        run: bash scripts/build.sh -Pboot-$DEMO_BOOT
+        run: bash scripts/ci-maven-retry.sh bash scripts/build.sh -Pboot-$DEMO_BOOT
       - name: Smoke test with actual Agent
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
@@ -188,6 +195,11 @@ jobs:
           else
             bash scripts/smoke-test.sh
           fi
+      - name: Verify Demo Maven and packaged JAR selection
+        env:
+          AGENT_VERSION: ${{ steps.agent.outputs.version }}
+          DEMO_BOOT: ${{ matrix.boot }}
+        run: bash scripts/ci-maven-retry.sh bash scripts/selector-demo-smoke.sh
       - name: Upload canonical plugin artifacts
         if: matrix.boot == '2.3'
         uses: actions/upload-artifact@v4
@@ -226,7 +238,14 @@ jobs:
         with:
           distribution: temurin
           java-version: ${{ matrix.java }}
-          cache: maven
+      - name: Cache Maven dependencies for Spring target
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-v2-${{ runner.os }}-spring-${{ matrix.spring }}-java-${{ matrix.java }}-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-v2-${{ runner.os }}-spring-${{ matrix.spring }}-java-${{ matrix.java }}-
+            setup-java-${{ runner.os }}-x64-maven-
       - name: Resolve Agent version
         id: agent
         env:
@@ -241,13 +260,109 @@ jobs:
           path: .agent/${{ steps.agent.outputs.version }}
           key: skywalking-agent-v3-${{ runner.os }}-${{ steps.agent.outputs.version }}
       - name: Build and test framework APIs
-        run: bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
+        run: bash scripts/ci-maven-retry.sh bash scripts/build.sh -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor -Dspring.version="$SPRING_VERSION"
       - name: Smoke test with actual Agent
         run: bash scripts/smoke-test.sh
 
+  selector-solo:
+    needs: generator
+    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: 88250/solo
+          ref: f382dd973e78e324b60bfb903bd3a5dfae1e6d54 # v4.4.0
+          path: third-party/solo
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '11'
+      - name: Cache Solo Maven dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-v2-${{ runner.os }}-solo-v4.4.0-dependency-3.8.1-${{ hashFiles('third-party/solo/pom.xml') }}
+          restore-keys: |
+            maven-v2-${{ runner.os }}-solo-v4.4.0-dependency-3.8.1-
+      - uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: selector-bin
+      - name: Compare real Maven and runtime lib analysis
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+        run: |
+          (cd selector-bin && sha256sum -c SHA256SUMS)
+          chmod +x selector-bin/enhance-generator-linux-amd64
+          bash scripts/ci-maven-retry.sh bash scripts/selector-solo-smoke.sh
+      - name: Upload selector comparison reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selector-solo-reports
+          path: |
+            third-party/solo/selector-*.txt
+          if-no-files-found: ignore
+
+  selector-gradle:
+    needs: generator
+    if: needs.generator.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.8.0'
+          cache-read-only: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: selector-bin
+      - name: Verify real Gradle resolution using local fixture
+        run: |
+          (cd selector-bin && sha256sum -c SHA256SUMS)
+          chmod +x selector-bin/enhance-generator-linux-amd64
+          bash scripts/selector-gradle-smoke.sh
+      - uses: actions/checkout@v4
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        with:
+          repository: halo-dev/halo
+          ref: 5a63f78a726e0ebe127edc32ea88d31e7adbc8d2 # v2.27.4
+          path: third-party/halo
+          persist-credentials: false
+      - name: Cache Halo release JAR
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/sw-selector/halo-2.27.4.jar
+          key: selector-halo-2.27.4-ee0f1284c3db27d0
+      - name: Compare Halo Gradle and release JAR analysis
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        env:
+          SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
+        run: bash scripts/ci-dependency-retry.sh bash scripts/selector-halo-smoke.sh
+      - name: Upload Gradle selector reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selector-gradle-reports
+          path: |
+            selector-gradle.txt
+            third-party/halo/selector-*.txt
+          if-no-files-found: ignore
+
   agent-image:
-    needs: [generator, build, framework-compatibility]
-    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
+    needs: [generator, build, framework-compatibility, selector-solo, selector-gradle]
+    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && needs.selector-gradle.result == 'success' && (needs.selector-solo.result == 'success' || needs.selector-solo.result == 'skipped') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -301,6 +416,29 @@ jobs:
           while IFS= read -r line; do
             case "$line" in plugin.*) grep -Fxq "$line" "$RUNNER_TEMP/actual-config";; esac
           done < ../agent.config
+      - uses: actions/download-artifact@v4
+        with:
+          name: enhance-generator
+          path: selector-bin
+      - name: Verify plugin selector against the built Agent image
+        env:
+          ARCH: ${{ matrix.arch }}
+          AGENT_VERSION: ${{ steps.prepare.outputs.version }}
+        run: |
+          selector="selector-bin/enhance-generator-linux-$ARCH"
+          chmod +x "$selector"
+          printf '%s\n' 'example:app:jar:1.0' '+- com.mysql:mysql-connector-j:jar:8.0.33:runtime' '\- com.squareup.okhttp3:okhttp:jar:4.7.2:compile' > "$RUNNER_TEMP/selector-tree.txt"
+          out="$RUNNER_TEMP/plugins-lite"
+          "$selector" plugins --agent-image skywalking-agent-extension:ci --tree "$RUNNER_TEMP/selector-tree.txt" --output "$out"
+          (cd "$out" && sha256sum -c "$RUNNER_TEMP/expected-jars")
+          if [[ "$AGENT_VERSION" == 9.6.0 ]]; then
+            test -f "$out/apm-mysql-8.x-plugin-9.6.0.jar"
+            test -f "$out/apm-mysql-commons-9.6.0.jar"
+            test -f "$out/apm-okhttp-4.x-plugin-9.6.0.jar"
+            test ! -e "$out/apm-mysql-5.x-plugin-9.6.0.jar"
+            test ! -e "$out/apm-mysql-6.x-plugin-9.6.0.jar"
+            test ! -e "$out/apm-okhttp-3.x-plugin-9.6.0.jar"
+          fi
       - uses: docker/login-action@v3
         if: github.event_name == 'push' || github.event_name == 'create'
         with:
@@ -340,9 +478,9 @@ jobs:
           bash scripts/publish-image.sh skywalking-java-agent "$version"
 
   release:
-    needs: [generator, build, framework-compatibility, publish-image]
+    needs: [generator, build, framework-compatibility, publish-image, selector-gradle]
     if: ${{ always() && github.event_name == 'create' && github.event.ref_type == 'tag' &&
-      needs.generator.result == 'success' && (startsWith(github.ref_name, 'generator-v') ||
+      needs.generator.result == 'success' && needs.selector-gradle.result == 'success' && (startsWith(github.ref_name, 'generator-v') ||
       (startsWith(github.ref_name, 'v') && needs.build.result == 'success' &&
       needs.framework-compatibility.result == 'success' && needs.publish-image.result == 'success')) }}
     runs-on: ubuntu-latest
