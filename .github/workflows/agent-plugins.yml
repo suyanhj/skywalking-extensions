@@ -17,6 +17,15 @@ on:
   create:
   workflow_dispatch:
     inputs:
+      test_scope:
+        description: "Validation only (no publication)"
+        type: choice
+        default: basic
+        options:
+          - basic
+          - full-matrix
+          - selector-integration
+          - all
       agent_version:
         description: "Official Java Agent version (empty uses pom.xml)"
         required: false
@@ -24,48 +33,34 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.action || 'manual' }}-${{ github.event.label.name || 'none' }}-${{ github.ref }}-${{ inputs.agent_version || 'default' }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}-${{ (github.event.action == 'labeled' && github.event.label.name != 'full-matrix' && github.event.label.name != 'selector-integration' && github.run_id) || inputs.test_scope || 'auto' }}-${{ inputs.agent_version || 'default' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   changes:
-    # Keep a lightweight PR check even on UI-only changes. Explicit full
-    # matrix labels, manual runs, release tags and main builds still run.
-    if: (github.event_name != 'create' || (github.event.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'generator-v')))) && (github.event.action != 'labeled' || github.event.label.name == 'full-matrix')
+    # Skip unrelated labels; PR validation and publication have distinct scopes.
+    if: (github.event_name != 'create' || (github.event.ref_type == 'tag' && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'generator-v')))) && (github.event.action != 'labeled' || github.event.label.name == 'full-matrix' || github.event.label.name == 'selector-integration')
     runs-on: ubuntu-latest
     outputs:
       agent: ${{ steps.scope.outputs.agent }}
+      validate: ${{ steps.scope.outputs.validate }}
+      test_java: ${{ steps.scope.outputs.test_java }}
+      full: ${{ steps.scope.outputs.full }}
+      integration: ${{ steps.scope.outputs.integration }}
+      package: ${{ steps.scope.outputs.package }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-matrix')
         with:
           fetch-depth: 0
-      - name: Determine whether Agent or generator validation is needed
+      - name: Determine validation and publication scope
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           FULL_MATRIX: ${{ contains(github.event.pull_request.labels.*.name, 'full-matrix') }}
+          SELECTOR_INTEGRATION: ${{ contains(github.event.pull_request.labels.*.name, 'selector-integration') }}
+          TEST_SCOPE: ${{ inputs.test_scope }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          agent=true
-          if [[ "$EVENT" == pull_request && "$FULL_MATRIX" != true ]]; then
-            agent=false
-            # Compare the complete PR, including removed/renamed paths.
-            # A diff error fails the check rather than skipping validation.
-            git diff --name-only --no-renames -z "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/agent-changes"
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                tools/enhance-generator/*|plugins/*|docker/agent/*|demo/*|scripts/*|config/*|pom.xml|.github/workflows/agent-plugins.yml)
-                  agent=true
-                  break
-                  ;;
-              esac
-            done < "$RUNNER_TEMP/agent-changes"
-          fi
-          echo "agent=$agent" >> "$GITHUB_OUTPUT"
-          if [[ "$agent" == false ]]; then
-            echo "No Agent/generator build inputs changed; skipping Java and Go builds."
-          fi
+        run: bash scripts/ci-agent-scope.sh
 
   generator:
     needs: changes
@@ -99,6 +94,7 @@ jobs:
           fi
           echo "java=$java" >> "$GITHUB_OUTPUT"
       - name: Test release tag and upload logic
+        if: needs.changes.outputs.validate == 'true'
         working-directory: .
         run: bash scripts/release-smoke.sh
       - uses: actions/setup-go@v5
@@ -106,6 +102,7 @@ jobs:
           go-version: '1.25.x'
           cache-dependency-path: tools/enhance-generator/go.sum
       - name: Test generator
+        if: needs.changes.outputs.validate == 'true'
         run: go test -mod=readonly ./...
       - name: Build standalone binaries
         run: |
@@ -128,14 +125,15 @@ jobs:
           if-no-files-found: error
 
   build:
-    needs: generator
-    if: needs.generator.outputs.java == 'true'
+    needs: [changes, generator]
+    if: needs.generator.outputs.java == 'true' && needs.changes.outputs.test_java == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        # Daily regression: two production targets. Manual runs, labeled PRs and release tags add intermediate Boot.
-        include: ${{ fromJSON((github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))) && '[{"java":8,"boot":"2.3"},{"java":8,"boot":"2.7"},{"java":21,"boot":"3.5"}]' || '[{"java":8,"boot":"2.3"},{"java":21,"boot":"3.5"}]') }}
+        # Daily PR: two production targets. Full validation adds intermediate Boot.
+        include: ${{ fromJSON((needs.changes.outputs.full == 'true') && '[{"java":8,"boot":"2.3"},{"java":8,"boot":"2.7"},{"java":21,"boot":"3.5"}]' || '[{"java":8,"boot":"2.3"},{"java":21,"boot":"3.5"}]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -149,6 +147,8 @@ jobs:
           key: maven-v2-${{ runner.os }}-boot-${{ matrix.boot }}-java-${{ matrix.java }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-v2-${{ runner.os }}-boot-${{ matrix.boot }}-java-${{ matrix.java }}-
+            maven-v3-${{ runner.os }}-package-
+            maven-v2-${{ runner.os }}-boot-2.3-java-8-
             setup-java-${{ runner.os }}-x64-maven-
       - name: Resolve Agent version
         id: agent
@@ -188,7 +188,7 @@ jobs:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
           DEMO_BOOT: ${{ matrix.boot }}
           SW_TEST_CONFIG: ${{ matrix.boot != '2.7' }}
-          FULL_SMOKE: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix')) }}
+          FULL_SMOKE: ${{ needs.changes.outputs.full == 'true' }}
         run: |
           if [[ "$FULL_SMOKE" == true ]]; then
             bash scripts/smoke-test.sh --full
@@ -216,11 +216,12 @@ jobs:
           if-no-files-found: error
 
   framework-compatibility:
-    needs: generator
-    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix')))
+    needs: [changes, generator, build]
+    if: needs.generator.outputs.java == 'true' && needs.changes.outputs.full == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         include:
           - {java: 8, spring: '5.0.20.RELEASE'}
@@ -245,6 +246,8 @@ jobs:
           key: maven-v2-${{ runner.os }}-spring-${{ matrix.spring }}-java-${{ matrix.java }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-v2-${{ runner.os }}-spring-${{ matrix.spring }}-java-${{ matrix.java }}-
+            maven-v3-${{ runner.os }}-package-
+            maven-v2-${{ runner.os }}-boot-2.3-java-8-
             setup-java-${{ runner.os }}-x64-maven-
       - name: Resolve Agent version
         id: agent
@@ -265,8 +268,8 @@ jobs:
         run: bash scripts/smoke-test.sh
 
   selector-solo:
-    needs: generator
-    if: needs.generator.outputs.java == 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix')))
+    needs: [changes, generator]
+    if: needs.generator.outputs.java == 'true' && needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -288,6 +291,8 @@ jobs:
           key: maven-v2-${{ runner.os }}-solo-v4.4.0-dependency-3.8.1-${{ hashFiles('third-party/solo/pom.xml') }}
           restore-keys: |
             maven-v2-${{ runner.os }}-solo-v4.4.0-dependency-3.8.1-
+            maven-v3-${{ runner.os }}-package-
+            maven-v2-${{ runner.os }}-boot-2.3-java-8-
       - uses: actions/download-artifact@v4
         with:
           name: enhance-generator
@@ -309,8 +314,8 @@ jobs:
           if-no-files-found: ignore
 
   selector-gradle:
-    needs: generator
-    if: needs.generator.result == 'success'
+    needs: [changes, generator]
+    if: needs.generator.result == 'success' && needs.changes.outputs.validate == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -333,20 +338,20 @@ jobs:
           chmod +x selector-bin/enhance-generator-linux-amd64
           bash scripts/selector-gradle-smoke.sh
       - uses: actions/checkout@v4
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        if: needs.changes.outputs.integration == 'true'
         with:
           repository: halo-dev/halo
           ref: 5a63f78a726e0ebe127edc32ea88d31e7adbc8d2 # v2.27.4
           path: third-party/halo
           persist-credentials: false
       - name: Cache Halo release JAR
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        if: needs.changes.outputs.integration == 'true'
         uses: actions/cache@v4
         with:
           path: ~/.cache/sw-selector/halo-2.27.4.jar
           key: selector-halo-2.27.4-ee0f1284c3db27d0
       - name: Compare Halo Gradle and release JAR analysis
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'full-matrix'))
+        if: needs.changes.outputs.integration == 'true'
         env:
           SW_AGENT_VERSION: ${{ inputs.agent_version || '' }}
         run: bash scripts/ci-dependency-retry.sh bash scripts/selector-halo-smoke.sh
@@ -360,9 +365,75 @@ jobs:
             third-party/halo/selector-*.txt
           if-no-files-found: ignore
 
+  package:
+    needs: [changes, generator]
+    if: needs.generator.outputs.java == 'true' && needs.changes.outputs.package == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve default Agent version
+        id: agent
+        run: |
+          version="$(sed -n 's/.*<skywalking.version>\(.*\)<\/skywalking.version>.*/\1/p' pom.xml)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Reuse exact-commit main plugin artifact
+        id: reuse
+        if: github.event_name == 'create'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AGENT_VERSION: ${{ steps.agent.outputs.version }}
+        run: bash scripts/ci-plugin-artifact.sh reuse "$AGENT_VERSION" packaged-plugins
+      - uses: actions/setup-java@v4
+        if: steps.reuse.outputs.reused != 'true'
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Cache Maven packaging dependencies
+        if: steps.reuse.outputs.reused != 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-v3-${{ runner.os }}-package-${{ hashFiles('pom.xml', 'plugins/**/pom.xml') }}
+          restore-keys: |
+            maven-v3-${{ runner.os }}-package-
+            maven-v2-${{ runner.os }}-boot-2.3-java-8-
+            setup-java-${{ runner.os }}-x64-maven-
+      - name: Cache verified Agent distribution
+        if: steps.reuse.outputs.reused != 'true'
+        uses: actions/cache@v4
+        with:
+          path: .agent/${{ steps.agent.outputs.version }}
+          key: skywalking-agent-v3-${{ runner.os }}-${{ steps.agent.outputs.version }}
+      - name: Package canonical plugins only (no Demo or tests)
+        if: steps.reuse.outputs.reused != 'true'
+        run: |
+          bash scripts/ci-maven-retry.sh bash scripts/build.sh -Pboot-2.3 \
+            -pl plugins/spring-event,plugins/spring-event-5.0-5.2,plugins/spring-event-5.3-plus,plugins/threadpool-monitor \
+            -am -Dmaven.test.skip=true
+      - name: Record and verify plugin checksums
+        if: steps.reuse.outputs.reused != 'true'
+        env:
+          AGENT_VERSION: ${{ steps.agent.outputs.version }}
+        run: bash scripts/ci-plugin-artifact.sh stage "$AGENT_VERSION" packaged-plugins
+      - name: Upload canonical plugin package
+        uses: actions/upload-artifact@v4
+        with:
+          name: extension-plugins-agent-${{ steps.agent.outputs.version }}-packaged
+          path: packaged-plugins/
+          if-no-files-found: error
+
   agent-image:
-    needs: [generator, build, framework-compatibility, selector-solo, selector-gradle]
-    if: ${{ always() && needs.generator.result == 'success' && needs.build.result == 'success' && needs.selector-gradle.result == 'success' && (needs.selector-solo.result == 'success' || needs.selector-solo.result == 'skipped') && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'create' && startsWith(github.ref, 'refs/tags/v') && needs.framework-compatibility.result == 'success')) }}
+    needs: [changes, generator, build, package, framework-compatibility, selector-solo, selector-gradle]
+    if: ${{ always() && needs.generator.result == 'success' &&
+      ((github.event_name == 'pull_request' && needs.build.result == 'success' &&
+      (needs.framework-compatibility.result == 'success' || needs.framework-compatibility.result == 'skipped') &&
+      (needs.selector-solo.result == 'success' || needs.selector-solo.result == 'skipped') &&
+      needs.selector-gradle.result == 'success') ||
+      (needs.changes.outputs.package == 'true' && needs.package.result == 'success')) }}
     permissions:
       contents: read
       packages: write
@@ -417,10 +488,12 @@ jobs:
             case "$line" in plugin.*) grep -Fxq "$line" "$RUNNER_TEMP/actual-config";; esac
           done < ../agent.config
       - uses: actions/download-artifact@v4
+        if: github.event_name == 'pull_request'
         with:
           name: enhance-generator
           path: selector-bin
       - name: Verify plugin selector against the built Agent image
+        if: github.event_name == 'pull_request'
         env:
           ARCH: ${{ matrix.arch }}
           AGENT_VERSION: ${{ steps.prepare.outputs.version }}
@@ -478,11 +551,11 @@ jobs:
           bash scripts/publish-image.sh skywalking-java-agent "$version"
 
   release:
-    needs: [generator, build, framework-compatibility, publish-image, selector-gradle]
+    needs: [generator, package, publish-image]
     if: ${{ always() && github.event_name == 'create' && github.event.ref_type == 'tag' &&
-      needs.generator.result == 'success' && needs.selector-gradle.result == 'success' && (startsWith(github.ref_name, 'generator-v') ||
-      (startsWith(github.ref_name, 'v') && needs.build.result == 'success' &&
-      needs.framework-compatibility.result == 'success' && needs.publish-image.result == 'success')) }}
+      needs.generator.result == 'success' && (startsWith(github.ref_name, 'generator-v') ||
+      (startsWith(github.ref_name, 'v') && needs.package.result == 'success' &&
+      needs.publish-image.result == 'success')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -133,9 +133,11 @@ enhance-generator plugins --agent-image "$AGENT_IMAGE" --no-resolve \\
 
 `--lib-dir` 可以重复使用；每个目录应包含实际部署的依赖 JAR，不要传整个 ~/.m2/repository。目录为空或 JAR 损坏时报错。构建工具成功时仍优先使用解析结果；若要直接扫描部署目录，指定 --no-resolve（不指定 --tree）。报告统计默认 plugins 目录与计划加载的插件数、JAR 字节总量和净减少比例，不含 activations；REVIEW 项按保留计算，显式启用的额外插件计入计划总量。这是加载候选统计，不代表启动耗时或整个镜像体积。
 
-日常 CI 对两个 Boot Demo 验证真实 Maven 自动解析、Fat JAR 回退；现有双架构 Agent 镜像测试保留。full-matrix、手动工作流和正式标签新增 Solo v4.4.0（固定 commit f382dd973e78e324b60bfb903bd3a5dfae1e6d54）验证，使用 JDK 11、ci Profile，不构建或启动 Solo。先自动解析 Maven，再通过同版本 Maven Dependency Plugin copy-dependencies 获得实际运行库，离线扫描 lib，比较组件覆盖和所选插件差异，输出报告为 CI Artifact。外部项目的源码和依赖不随项目发布。
+日常 PR CI 对两个 Boot Demo 验证真实 Maven 自动解析、Fat JAR 回退；现有双架构 Agent 镜像测试保留。PR 的 selector-integration 标签或手动 test_scope=selector-integration/all 执行 Solo v4.4.0（固定 commit f382dd973e78e324b60bfb903bd3a5dfae1e6d54）验证，使用 JDK 11、ci Profile，不构建或启动 Solo。先自动解析 Maven，再通过同版本 Maven Dependency Plugin copy-dependencies 获得实际运行库，离线扫描 lib，比较组件覆盖和所选插件差异，输出报告为 CI Artifact。外部项目的源码和依赖不随项目发布。
 
-CI Maven 缓存路径为 ~/.m2/repository，按 Boot/Spring/Java 测试目标及 POM hash 区分 key，并回退同目标旧缓存或原 setup-java 缓存，Solo 使用独立缓存。仅遇到明确 HTTP 429 才最多重试两次（间隔 30/60 秒），清理负缓存 .lastUpdated 而不删除已下载依赖；普通编译或测试失败直接退出。不强制 offline、不改变依赖版本、不默认切换第三方 Maven 镜像。缓存和重试无法保证彻底消除首次下载限流；Jenkins 可复用持久化 Maven 本地仓库或企业 Nexus/Artifactory 代理。
+CI Maven 缓存路径为 ~/.m2/repository，按 Boot/Spring/Java 测试目标及 POM hash 区分 key，并回退同目标旧缓存、标准打包/Boot 2.3 公共依赖缓存或原 setup-java 缓存，Solo 使用独立缓存。仅遇到明确 HTTP 429 才最多重试两次（间隔 30/60 秒），清理负缓存 .lastUpdated 而不删除已下载依赖；普通编译或测试失败直接退出。不强制 offline、不改变依赖版本、不默认切换第三方 Maven 镜像。缓存和重试无法保证彻底消除首次下载限流；Jenkins 可复用持久化 Maven 本地仓库或企业 Nexus/Artifactory 代理。
 
 
-Gradle 日常 CI 使用本地合成仓库的最小混合 Groovy/Kotlin 多模块工程，验证传递依赖、版本冲突、测试 scope 排除及未解析依赖拒绝，不下载测试项目运行库。full-matrix、手动工作流和正式 v* 标签额外验证 Halo v2.27.4（固定 commit 5a63f78a726e0ebe127edc32ea88d31e7adbc8d2），JDK 21、Gradle Wrapper 9.8.0、:application 模块；与固定 SHA-256 的同版本官方发布 JAR 对照，上传报告，不编译或启动 Halo/前端。Gradle 使用 gradle/actions/setup-gradle 缓存 Gradle User Home（含依赖元数据、构建插件和 Wrapper 分发）；Halo Release JAR 独立按版本及摘要缓存。CI 对明确 HTTP 429 使用同一有界重试逻辑，Gradle 不清理 Maven 缓存。首次下载仍可能限流。
+Gradle 日常 PR CI 使用本地合成仓库的最小混合 Groovy/Kotlin 多模块工程，验证传递依赖、版本冲突、测试 scope 排除及未解析依赖拒绝，不下载测试项目运行库。PR 的 selector-integration 标签或手动 test_scope=selector-integration/all 额外验证 Halo v2.27.4（固定 commit 5a63f78a726e0ebe127edc32ea88d31e7adbc8d2），JDK 21、Gradle Wrapper 9.8.0、:application 模块；与固定 SHA-256 的同版本官方发布 JAR 对照，上传报告，不编译或启动 Halo/前端。Gradle 使用 gradle/actions/setup-gradle 缓存 Gradle User Home（含依赖元数据、构建插件和 Wrapper 分发）；Halo Release JAR 独立按版本及摘要缓存。CI 对明确 HTTP 429 使用同一有界重试逻辑，Gradle 不清理 Maven 缓存。首次下载仍可能限流。
+
+main 与正式 Tag 均不再执行选择器集成测试；应在 PR 或手动 CI 提前完成所需验证。仅发布镜像时仍核对安装的插件 JAR 和配置。
