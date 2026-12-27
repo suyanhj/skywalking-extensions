@@ -69,3 +69,120 @@ export GITHUB_REF=refs/heads/main GITHUB_REF_NAME=main
 bash "$here/publish-image.sh" skywalking-java-agent 9.6.0
 grep -Fxq "buildx imagetools create -t ghcr.io/testowner/skywalking-java-agent:sha-$GITHUB_SHA -t ghcr.io/testowner/skywalking-java-agent:9.6.0-main ghcr.io/testowner/skywalking-java-agent:sha-$GITHUB_SHA-amd64 ghcr.io/testowner/skywalking-java-agent:sha-$GITHUB_SHA-arm64" "$DOCKER_TEST_LOG"
 echo 'Release validation, image tags and create/reuse paths passed.'
+
+# Test validation/publishing scope without Maven, Gradle or network.
+export GITHUB_OUTPUT="$tmp/scope.txt" RUNNER_TEMP="$tmp"
+scope() {
+    : > "$GITHUB_OUTPUT"
+    EVENT="$1" TEST_SCOPE="${2:-basic}" FULL_MATRIX="${3:-false}" SELECTOR_INTEGRATION="${4:-false}" \
+        bash "$here/ci-agent-scope.sh"
+}
+scope push
+grep -Fxq 'package=true' "$GITHUB_OUTPUT"
+grep -Fxq 'validate=false' "$GITHUB_OUTPUT"
+grep -Fxq 'test_java=false' "$GITHUB_OUTPUT"
+export GITHUB_REF=refs/tags/v0.1.0
+scope create
+grep -Fxq 'package=true' "$GITHUB_OUTPUT"
+grep -Fxq 'full=false' "$GITHUB_OUTPUT"
+grep -Fxq 'integration=false' "$GITHUB_OUTPUT"
+export GITHUB_REF=refs/tags/generator-v0.1.0
+scope create
+grep -Fxq 'package=false' "$GITHUB_OUTPUT"
+grep -Fxq 'validate=false' "$GITHUB_OUTPUT"
+scope workflow_dispatch full-matrix
+grep -Fxq 'test_java=true' "$GITHUB_OUTPUT"
+grep -Fxq 'full=true' "$GITHUB_OUTPUT"
+grep -Fxq 'integration=false' "$GITHUB_OUTPUT"
+grep -Fxq 'package=false' "$GITHUB_OUTPUT"
+scope workflow_dispatch selector-integration
+grep -Fxq 'test_java=false' "$GITHUB_OUTPUT"
+grep -Fxq 'integration=true' "$GITHUB_OUTPUT"
+scope workflow_dispatch all
+grep -Fxq 'test_java=true' "$GITHUB_OUTPUT"
+grep -Fxq 'full=true' "$GITHUB_OUTPUT"
+grep -Fxq 'integration=true' "$GITHUB_OUTPUT"
+export BASE_SHA="$(git rev-parse HEAD)"
+mkdir -p docs
+echo docs > docs/test.md
+git add docs/test.md
+git commit -qm docs
+export HEAD_SHA="$(git rev-parse HEAD)"
+scope pull_request
+grep -Fxq 'agent=false' "$GITHUB_OUTPUT"
+scope pull_request basic true
+grep -Fxq 'agent=true' "$GITHUB_OUTPUT"
+grep -Fxq 'full=true' "$GITHUB_OUTPUT"
+scope pull_request basic false true
+grep -Fxq 'agent=true' "$GITHUB_OUTPUT"
+grep -Fxq 'integration=true' "$GITHUB_OUTPUT"
+echo agent > pom.xml
+git add pom.xml
+git commit -qm agent
+export HEAD_SHA="$(git rev-parse HEAD)"
+scope pull_request
+grep -Fxq 'agent=true' "$GITHUB_OUTPUT"
+grep -Fxq 'test_java=true' "$GITHUB_OUTPUT"
+grep -Fxq 'package=false' "$GITHUB_OUTPUT"
+
+# Verify stage/reuse using a known set of fixture JARs, exact main SHA and
+# a mocked GitHub CLI. Missing artifacts permit one packaging fallback;
+# mismatched commits or damaged downloaded artifacts must not be promoted.
+for plugin in spring-event spring-event-5.0-5.2 spring-event-5.3-plus threadpool-monitor; do
+    mkdir -p "plugins/$plugin/target"
+    printf '%s
+' "$plugin" > "plugins/$plugin/target/$plugin-plugin-9.6.0.jar"
+done
+bash "$here/ci-plugin-artifact.sh" stage 9.6.0 "$tmp/canonical"
+export GITHUB_REPOSITORY=TestOwner/TestRepo
+export FIXTURE_ARTIFACT="$tmp/canonical"
+export FIXTURE_SHA="$(git rev-parse HEAD)"
+cat > "$tmp/bin/gh" <<'MOCK'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  api)
+    case "$4" in
+      */workflows/agent-plugins.yml/runs)
+        sha="$FIXTURE_SHA"
+        if [[ "$CASE" == wrong-commit ]]; then sha=not-the-tagged-commit; fi
+        jq -n --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" '{workflow_runs:[{id:123,head_sha:$sha,head_branch:"main",event:"push",conclusion:"success",head_repository:{full_name:$repo}}]}'
+        ;;
+      */runs/123/artifacts)
+        expired=false
+        if [[ "$CASE" == expired ]]; then expired=true; fi
+        jq -n --argjson expired "$expired" '{artifacts:[{name:"extension-plugins-agent-9.6.0-packaged",expired:$expired}]}'
+        ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  run)
+    [[ "$2 $3" == "download 123" ]]
+    while [[ $# -gt 0 ]]; do
+      if [[ "$1" == --dir ]]; then dest="$2"; shift; fi
+      shift
+    done
+    cp "$FIXTURE_ARTIFACT"/* "$dest/"
+    if [[ "$CASE" == corrupt ]]; then echo corrupt >> "$dest/spring-event-plugin-9.6.0.jar"; fi
+    ;;
+  *) exit 1 ;;
+esac
+MOCK
+chmod +x "$tmp/bin/gh"
+: > "$GITHUB_OUTPUT"
+CASE=valid bash "$here/ci-plugin-artifact.sh" reuse 9.6.0 "$tmp/reused"
+diff -ru "$tmp/canonical" "$tmp/reused"
+grep -Fxq 'reused=true' "$GITHUB_OUTPUT"
+for scenario in wrong-commit expired; do
+    : > "$GITHUB_OUTPUT"
+    CASE="$scenario" bash "$here/ci-plugin-artifact.sh" reuse 9.6.0 "$tmp/$scenario"
+    grep -Fxq 'reused=false' "$GITHUB_OUTPUT"
+    [[ ! -e "$tmp/$scenario" ]]
+done
+: > "$GITHUB_OUTPUT"
+if CASE=corrupt bash "$here/ci-plugin-artifact.sh" reuse 9.6.0 "$tmp/corrupt"; then
+    echo "Corrupt artifact was accepted" >&2
+    exit 1
+fi
+[[ ! -e "$tmp/corrupt" ]]
+echo 'CI scope and exact-commit plugin artifact reuse passed.'
